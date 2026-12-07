@@ -38,6 +38,7 @@ export interface MatchEngineOptions {
   captainId: string;
   opponent: OpponentTeam;
   totalMatchSeconds: number;
+  startPaused?: boolean;
   onScoreboardUpdate: (state: LiveScoreboardState) => void;
   onContextLost?: () => void;
 }
@@ -286,11 +287,11 @@ export class MatchEngine3D {
   private smoothInputX = 0;
   private smoothInputZ = 0;
   private sprintHeld = false;
-  private chargingShot = false;
-  private shotCharge = 0;
-  private passQueued = false;
-  private throughQueued = false;
+  private activeChargeType: 'none' | 'shot' | 'pass' | 'through' | 'lob' = 'none';
+  private activeChargeLob = false;
+  private chargeLevel = 0;
   private tackleQueued = false;
+  private kickoffWhistlePending = false;
   private idleInputTimer = 0;
   private lastHudEmit = 0;
   private aiDecisionTimer = 0;
@@ -379,9 +380,13 @@ export class MatchEngine3D {
       this.renderer.compile(this.scene, this.camera);
     }
 
+    this.status = options.startPaused ? 'paused' : 'playing';
+    this.kickoffWhistlePending = Boolean(options.startPaused);
     this.setupResizeHandling();
     this.emitHud(true);
-    matchAudio.playWhistle(false);
+    if (!options.startPaused) {
+      matchAudio.playWhistle(false);
+    }
     this.startLoop();
   }
 
@@ -917,28 +922,96 @@ export class MatchEngine3D {
     this.sprintHeld = held;
   }
 
-  public setChargingShot(charging: boolean): void {
+  public startActionCharge(type: 'shot' | 'pass' | 'through' | 'lob', isLob = false): void {
     if (this.status !== 'playing') return;
     this.idleInputTimer = 0;
+
+    const distBall = Math.hypot(
+      this.controlledPlayer.x - this.ballPos.x,
+      this.controlledPlayer.z - this.ballPos.z
+    );
+    const canReach = distBall < 2.35 && this.ballPos.y < 1.65;
+    const isHomeIncoming =
+      this.lastTouchTeam === 'home' &&
+      this.ballVel.lengthSq() > 1.5 &&
+      distBall < 4.6;
+
+    if (type === 'pass' && !canReach && !isHomeIncoming) {
+      const closest = this.findClosestPlayerToBall('home', false, this.controlledPlayer);
+      if (closest) this.controlledPlayer = closest;
+      this.activeChargeType = 'none';
+      this.activeChargeLob = false;
+      this.chargeLevel = 0;
+      this.emitHud(true);
+      return;
+    }
+
+    this.activeChargeType = type;
+    this.activeChargeLob = isLob || type === 'lob';
+    this.chargeLevel = 0.08;
+    this.emitHud(true);
+  }
+
+  public setChargeLob(isLob: boolean): void {
+    if (this.activeChargeType === 'none') return;
+    const next = this.activeChargeType === 'lob' ? true : isLob;
+    if (this.activeChargeLob !== next) {
+      this.activeChargeLob = next;
+      this.emitHud(true);
+    }
+  }
+
+  public releaseActionCharge(expectedType?: 'shot' | 'pass' | 'through' | 'lob'): void {
+    if (this.activeChargeType === 'none') return;
+    if (expectedType && this.activeChargeType !== expectedType) return;
+
+    const action = this.activeChargeType;
+    const power = this.chargeLevel;
+    const isLob = this.activeChargeLob || action === 'lob';
+
+    this.activeChargeType = 'none';
+    this.activeChargeLob = false;
+    this.chargeLevel = 0;
+
+    if (this.status !== 'playing') {
+      this.emitHud(true);
+      return;
+    }
+
+    if (action === 'shot') {
+      this.executeShotOrTackle(power, isLob);
+    } else if (action === 'pass') {
+      this.executePlayerPass(power, false, isLob);
+    } else if (action === 'through') {
+      this.executePlayerPass(power, true, isLob);
+    } else if (action === 'lob') {
+      const p = this.controlledPlayer;
+      const inShootingZone = p.x > 11.5 && Math.abs(p.z) < 12.8;
+      if (inShootingZone) {
+        this.executeShotOrTackle(power, true);
+      } else {
+        this.executePlayerPass(power, true, true);
+      }
+    }
+    this.emitHud(true);
+  }
+
+  public setChargingShot(charging: boolean): void {
     if (charging) {
-      this.chargingShot = true;
-    } else if (this.chargingShot) {
-      this.chargingShot = false;
-      this.executeShotOrTackle(Math.max(0.25, this.shotCharge));
-      this.shotCharge = 0;
+      this.startActionCharge('shot', false);
+    } else {
+      this.releaseActionCharge('shot');
     }
   }
 
   public triggerPassOrSwitch(): void {
-    if (this.status !== 'playing') return;
-    this.idleInputTimer = 0;
-    this.passQueued = true;
+    this.startActionCharge('pass', false);
+    this.releaseActionCharge('pass');
   }
 
   public triggerThroughOrTackle(): void {
-    if (this.status !== 'playing') return;
-    this.idleInputTimer = 0;
-    this.throughQueued = true;
+    this.startActionCharge('through', false);
+    this.releaseActionCharge('through');
   }
 
   public triggerTackle(): void {
@@ -958,6 +1031,14 @@ export class MatchEngine3D {
   public setPaused(paused: boolean): void {
     if (this.status === 'fulltime' || this.status === 'halftime') return;
     this.status = paused ? 'paused' : 'playing';
+    if (paused) {
+      this.activeChargeType = 'none';
+      this.activeChargeLob = false;
+      this.chargeLevel = 0;
+    } else if (this.kickoffWhistlePending) {
+      this.kickoffWhistlePending = false;
+      matchAudio.playWhistle(false);
+    }
     this.emitHud(true);
   }
 
@@ -1213,27 +1294,147 @@ export class MatchEngine3D {
     }
   }
 
-  private executeShotOrTackle(power: number): void {
+  private executePlayerPass(power: number, isThrough: boolean, isLob: boolean): void {
+    const p = this.controlledPlayer;
+    const distBall = Math.hypot(p.x - this.ballPos.x, p.z - this.ballPos.z);
+    if (distBall > 2.35 || this.ballPos.y >= 1.65) {
+      if (isThrough) {
+        this.performSlidingTackle(p);
+      } else {
+        const closest = this.findClosestPlayerToBall('home', false, p);
+        if (closest) this.controlledPlayer = closest;
+      }
+      return;
+    }
+
+    const target = this.findBestPassTarget(p, false);
+    const inputMag = Math.hypot(this.moveInput.x, this.moveInput.z);
+    let dirX = inputMag > 0.2 ? this.moveInput.x / inputMag : Math.sin(p.facing);
+    let dirZ = inputMag > 0.2 ? this.moveInput.z / inputMag : Math.cos(p.facing);
+
+    if (target) {
+      const leadX = isThrough ? 3.2 : target.vx * 0.35;
+      const leadZ = target.vz * 0.35;
+      const dx = target.x + leadX - this.ballPos.x;
+      const dz = target.z + leadZ - this.ballPos.z;
+      const dist = Math.hypot(dx, dz) || 1;
+      dirX = dx / dist;
+      dirZ = dz / dist;
+    }
+
+    const overcharged = power > 0.84;
+    let speed: number;
+    let vy: number;
+
+    if (overcharged) {
+      const excess = (power - 0.84) / 0.16;
+      const spray = (Math.random() - 0.5) * (0.20 + excess * 0.28);
+      const cosS = Math.cos(spray);
+      const sinS = Math.sin(spray);
+      const sx = dirX * cosS - dirZ * sinS;
+      const sz = dirX * sinS + dirZ * cosS;
+      dirX = sx;
+      dirZ = sz;
+
+      speed = (isLob ? 13.6 : isThrough ? 18.0 : 16.4) + excess * 4.4;
+      vy = isLob ? 9.2 + excess * 3.6 : isThrough ? 3.1 : 1.35 + excess * 1.4;
+      this.passTargetPlayer = null;
+      this.passTargetTimer = 0;
+      this.commentary = `Veel te hard gepasst van ${p.name}!`;
+    } else {
+      const norm = THREE.MathUtils.clamp(power / 0.82, 0.08, 1.0);
+      if (isLob) {
+        const baseDist = target ? Math.hypot(target.x - this.ballPos.x, target.z - this.ballPos.z) : 13;
+        speed = THREE.MathUtils.clamp(5.8 + norm * 6.8 + baseDist * 0.10, 6.4, 13.0);
+        vy = 5.4 + norm * 4.0;
+        this.commentary = target
+          ? `Fraaie boogpass van ${p.name} op ${target.name}!`
+          : `Hoge lobpass van ${p.name}!`;
+      } else {
+        speed = THREE.MathUtils.lerp(isThrough ? 8.0 : 6.6, isThrough ? 15.6 : 13.6, norm);
+        vy = isThrough ? 1.55 + norm * 1.25 : 0.45 + norm * 0.65;
+        this.commentary = target
+          ? isThrough
+            ? `${p.name} met een steekpass op ${target.name}!`
+            : norm > 0.65
+              ? `Strakke crosspass van ${p.name} naar ${target.name}!`
+              : `Korte pass van ${p.name} naar ${target.name}.`
+          : `Pass van ${p.name}.`;
+      }
+
+      if (target && !target.isGK) {
+        this.passTargetPlayer = target;
+        this.passTargetTimer = 1.65;
+        this.controlledPlayer = target;
+      } else {
+        this.passTargetPlayer = null;
+        this.passTargetTimer = 0;
+      }
+    }
+
+    this.kickBall(p, dirX * speed, vy, dirZ * speed, overcharged ? 0.88 : 0.65, 'pass');
+    this.homePasses++;
+    const st = this.playerStatsMap.get(p.id);
+    if (st) st.passes++;
+    this.addPlayerRating(p.id, overcharged ? 0.02 : 0.08);
+    if (isLob || isThrough) matchAudio.speakCommentary(this.commentary);
+  }
+
+  private executeShotOrTackle(power: number, isLob = false): void {
     const p = this.controlledPlayer;
     const distBall = Math.hypot(p.x - this.ballPos.x, p.z - this.ballPos.z);
 
-    if (distBall < 1.95 && this.ballPos.y < 1.65) {
-      const aimZ = THREE.MathUtils.clamp(this.moveInput.z * 3.1, -3.1, 3.1);
-      const dx = PITCH_HALF_X + 0.5 - this.ballPos.x;
-      const dz = aimZ - this.ballPos.z;
-      const dist = Math.hypot(dx, dz) || 1;
-      const shotSpeed = 12.2 + power * 8.4 + (p.shootStat - 75) * 0.065;
-      const loft = 1.4 + power * 3.6;
+    if (distBall < 2.35 && this.ballPos.y < 1.65) {
+      const aimInputZ = Math.abs(this.moveInput.z) > 0.08 ? this.moveInput.z : this.smoothInputZ;
+      const aimZ = THREE.MathUtils.clamp(aimInputZ * 3.1, -3.1, 3.1);
+      const overcharged = power > 0.84;
+      const excess = overcharged ? (power - 0.84) / 0.16 : 0;
+      const sprayZ = overcharged ? (Math.random() - 0.5) * (1.8 + excess * 3.0) : 0;
 
-      this.kickBall(p, (dx / dist) * shotSpeed, loft, (dz / dist) * shotSpeed, 0.98, 'shoot');
+      const dx = PITCH_HALF_X + 0.5 - this.ballPos.x;
+      const dz = aimZ + sprayZ - this.ballPos.z;
+      const dist = Math.hypot(dx, dz) || 1;
+
+      let shotSpeed: number;
+      let loft: number;
+
+      if (isLob) {
+        if (overcharged) {
+          shotSpeed = 12.8 + excess * 3.8;
+          const tFlight = THREE.MathUtils.clamp(dist / (shotSpeed * 0.9), 0.6, 1.4);
+          const targetY = 3.0 + excess * 2.2;
+          loft = (targetY - this.ballPos.y + 0.5 * 18.5 * tFlight * tFlight) / tFlight;
+          this.commentary = `Te lang ingehouden! De lob van ${p.name} vliegt over!`;
+        } else {
+          const norm = THREE.MathUtils.clamp(power / 0.82, 0.15, 1.0);
+          shotSpeed = 8.2 + norm * 4.4;
+          const tFlight = THREE.MathUtils.clamp(dist / Math.max(6.0, shotSpeed * 0.90), 0.62, 1.50);
+          const targetY = norm < 0.30 ? 1.18 : 1.68;
+          loft = (targetY - this.ballPos.y + 0.5 * 18.5 * tFlight * tFlight) / tFlight;
+          this.commentary = `Prachtige stiftbal van ${p.name} over de keeper!`;
+        }
+      } else if (overcharged) {
+        shotSpeed = 17.5 + excess * 4.8;
+        loft = 4.6 + excess * 5.0;
+        this.commentary = `Veel te hard! ${p.name} schiet hoog over het doel!`;
+      } else {
+        const norm = THREE.MathUtils.clamp(power / 0.82, 0.12, 1.0);
+        shotSpeed = 9.4 + norm * 7.2 + (p.shootStat - 75) * 0.055;
+        loft = 0.65 + norm * 2.15;
+        this.commentary =
+          norm > 0.65
+            ? `Snoeiharde pegel van ${p.name} richting de kruising!`
+            : `${p.name} plaatst de bal gericht op doel!`;
+      }
+
+      this.kickBall(p, (dx / dist) * shotSpeed, loft, (dz / dist) * shotSpeed, overcharged ? 1.0 : 0.92, 'shoot');
       this.homeShots++;
-      if (Math.abs(aimZ) <= GOAL_HALF_Z) {
+      if (!overcharged && Math.abs(aimZ) <= GOAL_HALF_Z) {
         this.homeShotsOnTarget++;
       }
       const st = this.playerStatsMap.get(p.id);
       if (st) st.shots++;
-      this.addPlayerRating(p.id, 0.12);
-      this.commentary = `${p.name} haalt uit richting de kruising!`;
+      this.addPlayerRating(p.id, overcharged ? 0.02 : 0.12);
       matchAudio.speakCommentary(this.commentary);
     } else {
       this.performSlidingTackle(p);
@@ -1484,8 +1685,8 @@ export class MatchEngine3D {
       return;
     }
 
-    if (this.chargingShot) {
-      this.shotCharge = Math.min(1, this.shotCharge + dt * 1.45);
+    if (this.activeChargeType !== 'none') {
+      this.chargeLevel = Math.min(1, this.chargeLevel + dt * 0.88);
     }
 
     // Detect active ball controller (any outfielder in close ball control)
@@ -1513,27 +1714,8 @@ export class MatchEngine3D {
       this.performSlidingTackle(this.controlledPlayer);
     }
 
-    if (this.passQueued) {
-      this.passQueued = false;
-      if (distControlledToBall < 1.95 && this.ballPos.y < 1.45) {
-        this.executePass(this.controlledPlayer, false, false);
-      } else {
-        const closest = this.findClosestPlayerToBall('home', false, this.controlledPlayer);
-        if (closest) this.controlledPlayer = closest;
-      }
-    }
-
-    if (this.throughQueued) {
-      this.throughQueued = false;
-      if (distControlledToBall < 1.95 && this.ballPos.y < 1.45) {
-        this.executePass(this.controlledPlayer, true, false);
-      } else {
-        this.performSlidingTackle(this.controlledPlayer);
-      }
-    }
-
     this.passCandidate =
-      distControlledToBall < 1.95 && this.ballPos.y < 1.45
+      distControlledToBall < 2.25 && this.ballPos.y < 1.65
         ? this.findBestPassTarget(this.controlledPlayer, false)
         : null;
 
@@ -2323,7 +2505,8 @@ export class MatchEngine3D {
 
   private emitHud(force = false): void {
     const now = performance.now();
-    if (!force && now - this.lastHudEmit < 140) return;
+    const throttleMs = this.activeChargeType !== 'none' ? 45 : 140;
+    if (!force && now - this.lastHudEmit < throttleMs) return;
     this.lastHudEmit = now;
 
     const totalTicks = this.homePossessionTicks + this.awayPossessionTicks;
@@ -2362,7 +2545,9 @@ export class MatchEngine3D {
       controlledPlayerNumber: this.controlledPlayer?.number || 10,
       controlledStamina: Math.round(this.controlledPlayer?.stamina ?? 100),
       homeHasBall,
-      shotCharge: this.shotCharge,
+      shotCharge: this.chargeLevel,
+      chargeAction: this.activeChargeType,
+      chargeLob: this.activeChargeLob,
       cameraMode: this.cameraMode,
       isReplay: this.replayActive,
       coachMood: this.coachMood,

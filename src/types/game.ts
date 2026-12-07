@@ -90,6 +90,8 @@ export interface LiveScoreboardState {
   controlledStamina: number;
   homeHasBall: boolean;
   shotCharge: number;
+  chargeAction: 'none' | 'shot' | 'pass' | 'through' | 'lob';
+  chargeLob: boolean;
   cameraMode: CameraPreset;
   isReplay: boolean;
   coachMood: 'neutral' | 'happy' | 'sad';
