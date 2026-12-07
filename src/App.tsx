@@ -59,21 +59,14 @@ function sanitizeStarterIds(ids: string[], captainId: string): string[] {
     if (unique.length >= 8) break;
     if (!unique.includes(defId)) unique.push(defId);
   }
-  // Never allow Bram as GK (slot 0)
+  // Never place defender Bram in GK slot 0
   if (unique[0] === 'bram') {
     const gkCandidate = unique.findIndex((id) => id === 'robin' || id === 'yahya' || id === 'mehdi');
     if (gkCandidate > 0) {
       [unique[0], unique[gkCandidate]] = [unique[gkCandidate], unique[0]];
     } else {
       unique[0] = 'robin';
-      if (!unique.includes('bram')) unique[unique.length - 1] = 'bram';
     }
-  }
-  // Ensure Bram is always included as defender
-  if (!unique.includes('bram')) {
-    let replaceIdx = unique.length - 1;
-    while (replaceIdx > 1 && unique[replaceIdx] === captainId) replaceIdx--;
-    unique[replaceIdx] = 'bram';
   }
   return unique;
 }
@@ -213,8 +206,7 @@ export default function App() {
     // Ensure captain is in the starting 8
     let nextStarters = [...starterIds];
     if (!nextStarters.includes(id)) {
-      let swapIdx = nextStarters.length - 1;
-      while (swapIdx > 1 && nextStarters[swapIdx] === 'bram') swapIdx--;
+      const swapIdx = nextStarters.length - 1;
       nextStarters[swapIdx] = id;
       nextStarters = sanitizeStarterIds(nextStarters, id);
       setStarterIds(nextStarters);
@@ -233,27 +225,26 @@ export default function App() {
   const handleToggleStarter = (id: string) => {
     matchAudio.playUiSelect();
     if (starterIds.includes(id)) {
-      if (id === 'bram') {
-        showToast('Bram blijft altijd als vaste verdediger in de opstelling.');
-        return;
-      }
       if (id === captainId) {
         showToast('Kies eerst een andere kapitein voordat je deze speler op de bank zet.');
         return;
       }
-      const replacement = HOUTHALEN_U12_SQUAD.find((p) => !starterIds.includes(p.id));
+      if (starterIds[0] === id) {
+        showToast('Kies eerst een andere doelman (Robin of Yahya) voordat je de keeper wisselt.');
+        return;
+      }
+      const replacement = HOUTHALEN_U12_SQUAD.find(
+        (p) => !starterIds.includes(p.id) && p.role !== 'DM'
+      ) || HOUTHALEN_U12_SQUAD.find((p) => !starterIds.includes(p.id));
       if (!replacement) return;
       const next = starterIds.map((s) => (s === id ? replacement.id : s));
       setStarterIds(next);
       persistSquadConfig(captainId, formation, next);
       showToast(`${replacement.name} ingebracht in de basis 8.`);
     } else {
-      // Swap into the last non-captain, non-Bram outfield slot
+      // Swap into the last non-captain outfield slot
       let swapIdx = starterIds.length - 1;
-      while (
-        swapIdx > 1 &&
-        (starterIds[swapIdx] === captainId || starterIds[swapIdx] === 'bram')
-      ) {
+      while (swapIdx > 1 && starterIds[swapIdx] === captainId) {
         swapIdx--;
       }
       const next = [...starterIds];
@@ -271,7 +262,7 @@ export default function App() {
     matchAudio.unlock();
     matchAudio.playUiSelect();
     if (gkId === 'bram') {
-      showToast('Bram is altijd verdediger.');
+      showToast('Bram is verdediger, geen doelman.');
       return;
     }
     if (starterIds[0] === gkId) {
@@ -292,8 +283,7 @@ export default function App() {
       if (next[0] === captainId) {
         const prevGk = next[0];
         next[0] = gkId;
-        let outIdx = next.length - 1;
-        while (outIdx > 1 && next[outIdx] === 'bram') outIdx--;
+        const outIdx = next.length - 1;
         next[outIdx] = prevGk;
       } else {
         next[0] = gkId;

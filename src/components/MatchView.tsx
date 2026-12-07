@@ -342,7 +342,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
   };
 
   const handleSwapSub = (benchId: string) => {
-    if (!selectedSubOut || selectedSubOut === 'bram') return;
+    if (!selectedSubOut) return;
     const nextStarters = starterIds.map((id) => (id === selectedSubOut ? benchId : id));
     onUpdateLineup(nextStarters, captainId);
     setSelectedSubOut(null);
@@ -801,32 +801,22 @@ export const MatchView: React.FC<MatchViewProps> = ({
                 </h3>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {starters.map((p, idx) => {
-                    const lockedDef = p.id === 'bram';
                     return (
                       <button
                         key={p.id}
                         type="button"
-                        disabled={lockedDef}
-                        onClick={() => {
-                          if (!lockedDef) setSelectedSubOut(selectedSubOut === p.id ? null : p.id);
-                        }}
+                        onClick={() => setSelectedSubOut(selectedSubOut === p.id ? null : p.id)}
                         className={`p-2 rounded-lg border text-left text-xs transition-colors ${
-                          lockedDef
-                            ? 'bg-[#0B1018]/70 border-slate-800/80 text-slate-400 cursor-not-allowed'
-                            : selectedSubOut === p.id
-                              ? 'bg-[#F4C430]/20 border-[#F4C430] text-white'
-                              : 'bg-[#0B1018] border-slate-800 text-slate-200'
+                          selectedSubOut === p.id
+                            ? 'bg-[#F4C430]/20 border-[#F4C430] text-white'
+                            : 'bg-[#0B1018] border-slate-800 text-slate-200'
                         }`}
                       >
                         <span className="font-semibold block truncate">
                           {p.name} {p.id === captainId ? '(C)' : ''}
                         </span>
                         <span className={`text-[10px] ${idx === 0 ? 'text-[#D4E830]' : 'text-slate-400'}`}>
-                          {idx === 0
-                            ? 'DM · Doelman'
-                            : lockedDef
-                              ? 'VER · Vaste verdediger'
-                              : `${p.role} · Basis`}
+                          {idx === 0 ? 'DM · Doelman' : `${p.role} · Basis`}
                         </span>
                       </button>
                     );

@@ -22,7 +22,7 @@ const TOWERS: TowerDef[] = [
 ];
 
 const FLOOD_COLOR = 0xfff2df;
-const FLOOD_INTENSITY = 14800; // scaled cleanly for ~64m diagonal throw to keep grass p50 ~138
+const FLOOD_INTENSITY = 10800; // balanced night floodlight intensity without blown-out turf/kits
 const FLOOD_ANGLE = 0.80;
 const FLOOD_PENUMBRA = 0.72;
 const AIM_X = 10;
@@ -406,8 +406,8 @@ export function createFifacherLighting(
       `,
     });
 
-  const beamMatOuter = makeBeamMat(0.09);
-  const beamMatInner = makeBeamMat(0.14);
+  const beamMatOuter = makeBeamMat(0.05);
+  const beamMatInner = makeBeamMat(0.08);
   const beamMats = [beamMatOuter, beamMatInner];
   const DOWN = new THREE.Vector3(0, -1, 0);
   for (let i = 0; i < TOWERS.length; i++) {

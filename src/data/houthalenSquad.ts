@@ -92,7 +92,7 @@ export const HOUTHALEN_U12_SQUAD: PlayerProfile[] = [
     ovr: 81,
     attributes: { pace: 78, shooting: 68, passing: 81, dribbling: 77, defending: 83, physical: 82 },
     avatar: { hairStyle: 'short', hairColor: '#854D0E', skinTone: '#F5CBA8', bootColor: '#18181B' },
-    specialty: 'Altijd verdediger · Duelkracht',
+    specialty: 'Verdediger · Duelkracht',
   },
   {
     id: 'hanane',

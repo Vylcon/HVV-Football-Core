@@ -340,9 +340,9 @@ export class MatchEngine3D {
     this.scene = new THREE.Scene();
 
     const aspect = w / Math.max(h, 1);
-    const fov = aspect < 0.9 ? 41 : 33;
+    const fov = aspect < 0.9 ? 44 : 38;
     this.camera = new THREE.PerspectiveCamera(fov, aspect, 0.4, 650);
-    this.camera.position.set(0, aspect < 0.9 ? 12.6 : 8.4, aspect < 0.9 ? 19.8 : 15.2);
+    this.camera.position.set(0, aspect < 0.9 ? 16.5 : 13.5, aspect < 0.9 ? 25.0 : 22.8);
     this.camera.lookAt(0, 0.8, 0);
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -721,7 +721,7 @@ export class MatchEngine3D {
         facing: Math.PI / 2,
         prevFacing: Math.PI / 2,
         stamina: 100,
-        speedBase: 4.6 + ((profile.attributes.pace + bonus) / 100) * 1.5,
+        speedBase: 3.55 + ((profile.attributes.pace + bonus) / 100) * 1.15,
         shootStat: profile.attributes.shooting + bonus,
         passStat: profile.attributes.passing + bonus,
         defStat: profile.attributes.defending + bonus,
@@ -795,7 +795,7 @@ export class MatchEngine3D {
         facing: -Math.PI / 2,
         prevFacing: -Math.PI / 2,
         stamina: 100,
-        speedBase: 4.25 + scaleRating * 1.35,
+        speedBase: 3.30 + scaleRating * 1.05,
         shootStat: 74 * scaleRating,
         passStat: 75 * scaleRating,
         defStat: 74 * scaleRating,
@@ -1109,7 +1109,7 @@ export class MatchEngine3D {
     const sdx = goalX - this.ballPos.x;
     const sdz = aimZ - this.ballPos.z;
     const sd = Math.hypot(sdx, sdz) || 1;
-    const shotSpd = 14.5 + Math.random() * 5.2 + (actor.shootStat - 75) * 0.07;
+    const shotSpd = 12.2 + Math.random() * 4.0 + (actor.shootStat - 75) * 0.055;
     const loft = 1.35 + Math.random() * 2.1;
 
     this.kickBall(actor, (sdx / sd) * shotSpd, loft, (sdz / sd) * shotSpd, 0.88, 'shoot');
@@ -1157,10 +1157,10 @@ export class MatchEngine3D {
     if (dist > 0.2 && dist < 8.5) {
       actor.facing = Math.atan2(dx, dz);
     }
-    actor.tackleTimer = 0.56;
-    actor.tackleCooldown = 0.95;
-    actor.vx = Math.sin(actor.facing) * (actor.speedBase * 1.55);
-    actor.vz = Math.cos(actor.facing) * (actor.speedBase * 1.55);
+    actor.tackleTimer = 0.52;
+    actor.tackleCooldown = 1.05;
+    actor.vx = Math.sin(actor.facing) * (actor.speedBase * 1.42);
+    actor.vz = Math.cos(actor.facing) * (actor.speedBase * 1.42);
     actor.rig.playAction('tackle');
     this.spawnDust(actor.x, 0, actor.z, 12, 4.0);
     matchAudio.playKick(0.5);
@@ -1172,7 +1172,7 @@ export class MatchEngine3D {
     const attackDir = actor.team === 'home' ? 1 : -1;
     let dirX = actor.isGK ? attackDir : Math.sin(actor.facing);
     let dirZ = actor.isGK ? 0 : Math.cos(actor.facing);
-    let speed = isThrough ? 15.5 : 13.0;
+    let speed = isThrough ? 12.5 : 10.5;
 
     if (target) {
       const leadX = isThrough ? attackDir * 3.4 : target.vx * 0.35;
@@ -1183,9 +1183,9 @@ export class MatchEngine3D {
       dirX = dx / dist;
       dirZ = dz / dist;
       speed = THREE.MathUtils.clamp(
-        dist * (isThrough ? 1.02 : 0.94) + 5.6,
-        isThrough ? 12.0 : 10.5,
-        isThrough ? 21.5 : 19.0
+        dist * (isThrough ? 0.86 : 0.78) + 4.4,
+        isThrough ? 9.8 : 8.6,
+        isThrough ? 17.2 : 15.2
       );
       this.passTargetPlayer = target;
       this.passTargetTimer = 1.5;
@@ -1222,7 +1222,7 @@ export class MatchEngine3D {
       const dx = PITCH_HALF_X + 0.5 - this.ballPos.x;
       const dz = aimZ - this.ballPos.z;
       const dist = Math.hypot(dx, dz) || 1;
-      const shotSpeed = 14.5 + power * 10.5 + (p.shootStat - 75) * 0.09;
+      const shotSpeed = 12.2 + power * 8.4 + (p.shootStat - 75) * 0.065;
       const loft = 1.4 + power * 3.6;
 
       this.kickBall(p, (dx / dist) * shotSpeed, loft, (dz / dist) * shotSpeed, 0.98, 'shoot');
@@ -1568,7 +1568,7 @@ export class MatchEngine3D {
 
     this.aiDecisionTimer -= dt;
     const allowAiAction = this.aiDecisionTimer <= 0;
-    if (allowAiAction) this.aiDecisionTimer = 0.40;
+    if (allowAiAction) this.aiDecisionTimer = 0.58;
 
     this.smoothInputX = THREE.MathUtils.damp(this.smoothInputX, this.moveInput.x, 12, dt);
     this.smoothInputZ = THREE.MathUtils.damp(this.smoothInputZ, this.moveInput.z, 12, dt);
@@ -1712,7 +1712,7 @@ export class MatchEngine3D {
               p.stamina = Math.min(100, p.stamina + dt * 16);
             }
 
-            const speedMult = sprinting ? 1.22 : 1.0;
+            const speedMult = sprinting ? 1.16 : 1.0;
             targetVx = this.smoothInputX * p.speedBase * speedMult;
             targetVz = this.smoothInputZ * p.speedBase * speedMult;
           }
@@ -1756,8 +1756,8 @@ export class MatchEngine3D {
         }
 
         const shotTowardMe =
-          (p.team === 'home' && this.ballVel.x < -8.5 && this.ballPos.x < -14) ||
-          (p.team === 'away' && this.ballVel.x > 8.5 && this.ballPos.x > 14);
+          (p.team === 'home' && this.ballVel.x < -7.2 && this.ballPos.x < -14) ||
+          (p.team === 'away' && this.ballVel.x > 7.2 && this.ballPos.x > 14);
         if (shotTowardMe && p.diveTimer <= 0 && distBall < 7.8) {
           p.diveTimer = 0.85;
           const rightX = -Math.cos(p.facing);
@@ -2006,8 +2006,8 @@ export class MatchEngine3D {
         }
       }
 
-      p.vx = THREE.MathUtils.damp(p.vx, targetVx, p.tackleTimer > 0 ? 4.5 : 8.5, dt);
-      p.vz = THREE.MathUtils.damp(p.vz, targetVz, p.tackleTimer > 0 ? 4.5 : 8.5, dt);
+      p.vx = THREE.MathUtils.damp(p.vx, targetVx, p.tackleTimer > 0 ? 4.2 : 7.0, dt);
+      p.vz = THREE.MathUtils.damp(p.vz, targetVz, p.tackleTimer > 0 ? 4.2 : 7.0, dt);
       p.x = THREE.MathUtils.clamp(p.x + p.vx * dt, -PITCH_HALF_X - 1.5, PITCH_HALF_X + 1.5);
       p.z = THREE.MathUtils.clamp(p.z + p.vz * dt, -PITCH_HALF_Z - 1.5, PITCH_HALF_Z + 1.5);
 
@@ -2138,8 +2138,8 @@ export class MatchEngine3D {
       } else {
         this.ballVel.y = 0;
       }
-      this.ballVel.x *= Math.pow(0.32, dt);
-      this.ballVel.z *= Math.pow(0.32, dt);
+      this.ballVel.x *= Math.pow(0.38, dt);
+      this.ballVel.z *= Math.pow(0.38, dt);
     } else {
       this.ballVel.x *= Math.pow(0.84, dt);
       this.ballVel.z *= Math.pow(0.84, dt);
@@ -2284,22 +2284,22 @@ export class MatchEngine3D {
       _camPos.set(goalX, 5.2, 9.6);
       _camTarget.set(goalX, 1.2, 0);
     } else {
-      const targetX = THREE.MathUtils.clamp(_visBallPos.x * 0.80, -22, 22);
-      const targetZ = THREE.MathUtils.clamp(_visBallPos.z * 0.48, -9.5, 9.5);
-      const boxZoom = Math.max(0, (Math.abs(_visBallPos.x) - 15) / 15) * 1.1;
+      const targetX = THREE.MathUtils.clamp(_visBallPos.x * 0.72, -19, 19);
+      const targetZ = THREE.MathUtils.clamp(_visBallPos.z * 0.42, -8.0, 8.0);
+      const boxZoom = Math.max(0, (Math.abs(_visBallPos.x) - 16) / 14) * 0.9;
 
-      let camHeight = isPortrait ? 12.6 : 8.4 - boxZoom * 0.85;
-      let camZOffset = isPortrait ? 19.8 : 15.2 - boxZoom;
+      let camHeight = isPortrait ? 16.5 : 13.5 - boxZoom * 0.75;
+      let camZOffset = isPortrait ? 25.0 : 22.8 - boxZoom * 0.9;
       if (this.cameraMode === 'pro') {
-        camHeight = isPortrait ? 10.2 : 6.2 - boxZoom * 0.6;
-        camZOffset = isPortrait ? 15.6 : 11.4 - boxZoom * 0.8;
+        camHeight = isPortrait ? 12.6 : 9.8 - boxZoom * 0.5;
+        camZOffset = isPortrait ? 18.8 : 17.2 - boxZoom * 0.7;
       } else if (this.cameraMode === 'aerial') {
-        camHeight = isPortrait ? 19.2 : 15.2;
-        camZOffset = isPortrait ? 26.8 : 21.8;
+        camHeight = isPortrait ? 23.0 : 20.5;
+        camZOffset = isPortrait ? 32.0 : 29.5;
       }
 
-      _camPos.set(targetX * 0.94, camHeight, camZOffset + targetZ * 0.45);
-      _camTarget.set(targetX, 0.8, targetZ * 0.60);
+      _camPos.set(targetX * 0.92, camHeight, camZOffset + targetZ * 0.42);
+      _camTarget.set(targetX, 0.8, targetZ * 0.55);
     }
 
     if (nextPhase !== this.goalCutscenePhase) {
@@ -2455,7 +2455,7 @@ export class MatchEngine3D {
       const w = this.container.clientWidth || window.innerWidth;
       const h = this.container.clientHeight || window.innerHeight;
       const aspect = w / Math.max(h, 1);
-      this.camera.fov = aspect < 0.9 ? 41 : 33;
+      this.camera.fov = aspect < 0.9 ? 44 : 38;
       this.camera.aspect = aspect;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h);

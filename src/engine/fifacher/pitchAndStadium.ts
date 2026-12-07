@@ -1797,7 +1797,7 @@ export function createFifacherStadium(
   const adMats = AD_BRANDS.map((brand, i) => {
     const tex = makeAdTexture(brand, AD_HUES[i], i % 2 === 0 ? '#00A859' : '#F4C430');
     const mat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, fog: true });
-    mat.color.setRGB(1.5, 1.5, 1.5);
+    mat.color.setRGB(0.95, 0.95, 0.95);
     return ledDirectional(mat, 1.5, 0.06);
   });
 
@@ -1895,7 +1895,7 @@ export function createFifacherStadium(
     const arr = colAttr.array as Float32Array;
     for (let i = 0; i < spillPanels.length; i++) {
       const p = spillPanels[i], b = spillBase[i];
-      const k = 0.125 * (1 + 0.12 * Math.sin(time * 0.8 + p.brand * 1.9));
+      const k = 0.072 * (1 + 0.10 * Math.sin(time * 0.8 + p.brand * 1.9));
       for (let r = 0; r < 3; r++) {
         const f = FALL[r] * k;
         for (let s = 0; s < 2; s++) {
@@ -2017,7 +2017,7 @@ export function createFifacherStadium(
   const interiorTex = makeInteriorAtlas();
   if (litGeos.length) {
     const litMat = new THREE.MeshBasicMaterial({ map: interiorTex, toneMapped: false, fog: true, vertexColors: true });
-    litMat.color.setRGB(1.25, 1.25, 1.25);
+    litMat.color.setRGB(0.90, 0.90, 0.90);
     const lit = new THREE.Mesh(mergeGeometries(litGeos, false), litMat);
     lit.renderOrder = 1;
     group.add(lit);
@@ -2028,7 +2028,7 @@ export function createFifacherStadium(
   const ribbonTex = makeRibbonTexture(opponentShort);
   if (ribbonGeos.length) {
     const rmat = ledDirectional(new THREE.MeshBasicMaterial({ map: ribbonTex, toneMapped: false, fog: true }), 1.5, 0.04);
-    rmat.color.setRGB(1.55, 1.55, 1.55);
+    rmat.color.setRGB(0.96, 0.96, 0.96);
     const rib = new THREE.Mesh(mergeGeometries(ribbonGeos, false), rmat);
     rib.renderOrder = 1;
     group.add(rib);
@@ -2038,7 +2038,7 @@ export function createFifacherStadium(
   // Corner LED screens
   const screenTex = makeScreenTexture(opponentName);
   const screenMat = ledDirectional(new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false, fog: true }), 1.5, 0.06);
-  screenMat.color.setRGB(1.45, 1.45, 1.45);
+  screenMat.color.setRGB(0.96, 0.96, 0.96);
   const screenGeos: THREE.BufferGeometry[] = [];
   for (const sc of screenAnchors) {
     const g = new THREE.PlaneGeometry(sc.w, 4.4);
@@ -2054,7 +2054,7 @@ export function createFifacherStadium(
   // Floodlight lamps & glow planes
   const lampGeo = new THREE.BoxGeometry(1, 1, 1);
   const lampMat = new THREE.MeshBasicMaterial({ toneMapped: false, fog: false });
-  lampMat.color.setRGB(6.2, 5.8, 5.1);
+  lampMat.color.setRGB(2.1, 1.95, 1.72);
   const lamps = new THREE.InstancedMesh(lampGeo, lampMat, lampMats.length);
   lamps.frustumCulled = false;
   const _c = new THREE.Color();
@@ -2077,7 +2077,7 @@ export function createFifacherStadium(
     fog: false,
     side: THREE.DoubleSide,
   });
-  glowMat.color.setRGB(1.4, 1.28, 0.96);
+  glowMat.color.setRGB(0.55, 0.48, 0.36);
   const glows = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), glowMat, glowMats.length);
   glows.frustumCulled = false;
   glows.renderOrder = 3;
@@ -2086,7 +2086,7 @@ export function createFifacherStadium(
   group.add(glows);
 
   const warnMat = new THREE.MeshBasicMaterial({ toneMapped: false, fog: false });
-  warnMat.color.setRGB(2.4, 0.16, 0.1);
+  warnMat.color.setRGB(1.1, 0.14, 0.10);
   const warnGeos: THREE.BufferGeometry[] = [];
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
