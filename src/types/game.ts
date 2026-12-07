@@ -48,6 +48,7 @@ export interface GoalEvent {
   scorerId: string;
   scorerName: string;
   assistName?: string;
+  speedKmh?: number;
 }
 
 export interface PlayerMatchStat {
@@ -96,6 +97,11 @@ export interface LiveScoreboardState {
   isReplay: boolean;
   coachMood: 'neutral' | 'happy' | 'sad';
   commentary: string;
+  setPiece: {
+    type: 'none' | 'corner' | 'throwin' | 'goalkick' | 'gk_hold';
+    team: 'home' | 'away';
+    awaitingPlayer: boolean;
+  };
   radarEntities: RadarEntity[];
   homePossessionPct: number;
   homeShots: number;

@@ -117,6 +117,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
     cameraMode: 'tele',
     isReplay: false,
     coachMood: 'neutral',
+    setPiece: { type: 'none', team: 'home', awaitingPlayer: false },
     commentary: 'Aftrap in het Mijnstadion · Houthalen VV U12 aan de bal!',
     radarEntities: [],
     homePossessionPct: 50,
@@ -736,6 +737,38 @@ export const MatchView: React.FC<MatchViewProps> = ({
         </div>
       </div>
 
+      {/* Non-Blocking Broadcast Set-Piece Tag (Top Center) */}
+      {scoreboard.status === 'playing' &&
+        !scoreboard.goalBanner &&
+        !scoreboard.isReplay &&
+        scoreboard.setPiece.type !== 'none' && (
+          <div className="absolute top-14 sm:top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+            <div className="px-3.5 py-1.5 rounded-lg bg-[#0B1018]/92 border border-[#F4C430]/75 shadow-xl flex items-center gap-2.5 text-center">
+              <span className="font-display text-xs sm:text-sm font-extrabold tracking-wider uppercase text-[#F4C430]">
+                {scoreboard.setPiece.type === 'corner'
+                  ? 'Hoekschop'
+                  : scoreboard.setPiece.type === 'throwin'
+                    ? 'Ingooi'
+                    : scoreboard.setPiece.type === 'goalkick'
+                      ? 'Doelschop'
+                      : 'Keeper heeft de bal'}
+              </span>
+              {scoreboard.setPiece.awaitingPlayer && (
+                <>
+                  <span className="h-3.5 w-px bg-white/25" />
+                  <span className="text-[10px] sm:text-[11px] font-medium text-slate-200 whitespace-nowrap">
+                    {scoreboard.setPiece.type === 'gk_hold'
+                      ? 'Richt · PASS = gooien · SCHOT/LOB = uitstampen'
+                      : scoreboard.setPiece.type === 'corner'
+                        ? 'Richt in de zestien · Houd LOB/SCHOT/PASS in'
+                        : 'Richt met stick/WASD · Tik of houd PASS in'}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
       {/* Sleek Lower-Third Goal Celebration Banner (never covers Trainer Marniq or center action!) */}
       {scoreboard.goalBanner && (
         <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 pointer-events-none max-w-[92vw]">
@@ -754,6 +787,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
               {scoreboard.goalBanner.scorerName} ({scoreboard.goalBanner.minute}&apos;)
               {scoreboard.goalBanner.assistName
                 ? ` · Assist: ${scoreboard.goalBanner.assistName}`
+                : ''}
+              {scoreboard.goalBanner.speedKmh
+                ? ` · ${scoreboard.goalBanner.speedKmh} km/u`
                 : ''}
             </span>
           </div>
@@ -1000,9 +1036,13 @@ export const MatchView: React.FC<MatchViewProps> = ({
               >
                 {chargingBtn === 'pass' && swipeLobActive
                   ? 'LOB ↗'
-                  : scoreboard.homeHasBall
-                    ? 'PASS'
-                    : 'WISSEL'}
+                  : scoreboard.setPiece.awaitingPlayer && scoreboard.setPiece.type === 'throwin'
+                    ? 'INGOOI'
+                    : scoreboard.setPiece.awaitingPlayer && scoreboard.setPiece.type === 'gk_hold'
+                      ? 'GOOI'
+                      : scoreboard.homeHasBall
+                        ? 'PASS'
+                        : 'WISSEL'}
               </button>
 
               <button
@@ -1021,7 +1061,13 @@ export const MatchView: React.FC<MatchViewProps> = ({
                       : 'bg-[#D92B2B]/95 border-[#F4C430] active:scale-95'
                 }`}
               >
-                {chargingBtn === 'shot' && swipeLobActive ? 'LOB ↗' : 'SCHOT'}
+                {chargingBtn === 'shot' && swipeLobActive
+                  ? 'LOB ↗'
+                  : scoreboard.setPiece.awaitingPlayer && scoreboard.setPiece.type === 'gk_hold'
+                    ? 'UITTRAP'
+                    : scoreboard.setPiece.awaitingPlayer && scoreboard.setPiece.type === 'corner'
+                      ? 'VOORZET'
+                      : 'SCHOT'}
               </button>
             </div>
           </div>

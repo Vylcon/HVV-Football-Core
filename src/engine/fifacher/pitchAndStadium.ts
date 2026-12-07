@@ -603,6 +603,7 @@ function netPanel(
 
 export interface PitchController {
   group: THREE.Group;
+  triggerGoalNetRipple(sign: -1 | 1, impactZ: number, impactY: number, strength?: number): void;
   update(dt: number): void;
   dispose(): void;
 }
@@ -849,6 +850,18 @@ export function createFifacherPitch(
     alphaTest: 0.5,
   });
 
+  const netRipples: Array<{
+    geo: THREE.BufferGeometry;
+    base: Float32Array;
+    sign: -1 | 1;
+    timer: number;
+    duration: number;
+    impactZ: number;
+    impactY: number;
+    strength: number;
+    dirty: boolean;
+  }> = [];
+
   const POST_D = GOAL_DIMS.postR * 1.18;
   const buildGoal = (sign: -1 | 1) => {
     const gx = sign * HL;
@@ -970,12 +983,24 @@ export function createFifacherPitch(
         topRailD
       )
     );
-    const net = new THREE.Mesh(mergeAll(panels), netMat);
+    const netGeo = mergeAll(panels);
+    const net = new THREE.Mesh(netGeo, netMat);
     net.name = `goalNet${sign > 0 ? 'E' : 'W'}`;
     net.renderOrder = 4;
     net.castShadow = !isSoftwareGl;
     net.customDepthMaterial = netDepthMat;
     group.add(net);
+    netRipples.push({
+      geo: netGeo,
+      base: new Float32Array(netGeo.attributes.position.array),
+      sign,
+      timer: 0,
+      duration: 1.55,
+      impactZ: 0,
+      impactY: 1.0,
+      strength: 0,
+      dirty: false,
+    });
     panels.forEach((g) => g.dispose());
   };
 
@@ -1026,6 +1051,17 @@ export function createFifacherPitch(
 
   return {
     group,
+    triggerGoalNetRipple(sign: -1 | 1, impactZ: number, impactY: number, strength = 1.0) {
+      for (const nr of netRipples) {
+        if (nr.sign === sign) {
+          nr.timer = nr.duration;
+          nr.impactZ = clamp(impactZ, -GOAL_DIMS.halfZ + 0.2, GOAL_DIMS.halfZ - 0.2);
+          nr.impactY = clamp(impactY, 0.2, GOAL_DIMS.height - 0.15);
+          nr.strength = clamp(strength, 0.4, 1.5);
+          nr.dirty = true;
+        }
+      }
+    },
     update(dt: number) {
       time += dt;
       for (const f of flags) {
@@ -1042,6 +1078,47 @@ export function createFifacherPitch(
         }
         pos.needsUpdate = true;
         f.geo.computeVertexNormals();
+      }
+
+      for (const nr of netRipples) {
+        if (nr.timer <= 0 && !nr.dirty) continue;
+        const pos = nr.geo.attributes.position;
+        const b = nr.base;
+        if (nr.timer > 0) {
+          const elapsed = nr.duration - nr.timer;
+          nr.timer = Math.max(0, nr.timer - dt);
+          const decay = Math.exp(-elapsed * 2.5);
+          for (let i = 0; i < pos.count; i++) {
+            const bx = b[i * 3];
+            const by = b[i * 3 + 1];
+            const bz = b[i * 3 + 2];
+            const depth = Math.max(0, Math.abs(bx) - HL);
+            const flex = clamp(depth / 0.55, 0, 1) * clamp(by / 0.28, 0, 1);
+            if (flex > 0.01) {
+              const d = Math.hypot(bz - nr.impactZ, by - nr.impactY);
+              const radial = Math.exp(-d * 0.52);
+              const billow =
+                Math.exp(-elapsed * 5.0) * 0.42 +
+                Math.sin(elapsed * 22.0 - d * 3.4) * 0.22 * decay;
+              const disp = nr.strength * flex * radial * billow;
+              pos.setXYZ(
+                i,
+                bx + nr.sign * disp,
+                by + Math.abs(disp) * 0.18,
+                bz + (bz - nr.impactZ) * disp * 0.16
+              );
+            }
+          }
+          pos.needsUpdate = true;
+          nr.geo.computeVertexNormals();
+        } else if (nr.dirty) {
+          for (let i = 0; i < pos.count; i++) {
+            pos.setXYZ(i, b[i * 3], b[i * 3 + 1], b[i * 3 + 2]);
+          }
+          pos.needsUpdate = true;
+          nr.geo.computeVertexNormals();
+          nr.dirty = false;
+        }
       }
     },
     dispose() {
