@@ -1,0 +1,208 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Startup connection check document (read-only)
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'saxoblauw@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOfficialU12Player(playerId) {
+      return playerId in [
+        'elijah', 'shpend', 'yunus', 'bajram', 'yahya', 'ilyas', 'robin',
+        'bram', 'zineddine', 'hanane', 'wissal', 'bartu', 'solayman', 'mehdi'
+      ];
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll([
+        'authorUid', 'displayName', 'captainId', 'captainName', 'opponentName',
+        'homeScore', 'awayScore', 'matchDurationSeconds', 'mode', 'tournamentStage',
+        'mvpPlayerName', 'pointsEarned', 'possessionPct', 'shots', 'passesCompleted',
+        'isPublic', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'authorUid', 'displayName', 'captainId', 'captainName', 'opponentName',
+        'homeScore', 'awayScore', 'matchDurationSeconds', 'mode', 'tournamentStage',
+        'mvpPlayerName', 'pointsEarned', 'possessionPct', 'shots', 'passesCompleted',
+        'isPublic', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.authorUid) &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 48 &&
+      isOfficialU12Player(data.captainId) &&
+      data.captainName is string && data.captainName.size() >= 1 && data.captainName.size() <= 32 &&
+      data.opponentName is string && data.opponentName.size() >= 1 && data.opponentName.size() <= 48 &&
+      data.homeScore is int && data.homeScore >= 0 && data.homeScore <= 50 &&
+      data.awayScore is int && data.awayScore >= 0 && data.awayScore <= 50 &&
+      data.matchDurationSeconds is int && data.matchDurationSeconds >= 10 && data.matchDurationSeconds <= 3600 &&
+      data.mode in ['friendly', 'tournament'] &&
+      data.tournamentStage is string && data.tournamentStage.size() >= 1 && data.tournamentStage.size() <= 40 &&
+      data.mvpPlayerName is string && data.mvpPlayerName.size() >= 1 && data.mvpPlayerName.size() <= 32 &&
+      data.pointsEarned is int && data.pointsEarned >= 0 && data.pointsEarned <= 1000 &&
+      data.possessionPct is int && data.possessionPct >= 0 && data.possessionPct <= 100 &&
+      data.shots is int && data.shots >= 0 && data.shots <= 200 &&
+      data.passesCompleted is int && data.passesCompleted >= 0 && data.passesCompleted <= 500 &&
+      data.isPublic == true &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidPlayerSeasonStat(data) {
+      return data.keys().hasAll([
+        'playerId', 'playerName', 'teamCode', 'goals', 'assists', 'matchesPlayed',
+        'wins', 'cleanSheets', 'captainAppearances', 'mvpAwards', 'mvpPoints',
+        'lastUpdatedByUid', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'playerId', 'playerName', 'teamCode', 'goals', 'assists', 'matchesPlayed',
+        'wins', 'cleanSheets', 'captainAppearances', 'mvpAwards', 'mvpPoints',
+        'lastUpdatedByUid', 'updatedAt'
+      ]) &&
+      isOfficialU12Player(data.playerId) &&
+      data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 32 &&
+      data.teamCode == 'HVV_U12' &&
+      data.goals is int && data.goals >= 0 && data.goals <= 100000 &&
+      data.assists is int && data.assists >= 0 && data.assists <= 100000 &&
+      data.matchesPlayed is int && data.matchesPlayed >= 0 && data.matchesPlayed <= 100000 &&
+      data.wins is int && data.wins >= 0 && data.wins <= 100000 &&
+      data.cleanSheets is int && data.cleanSheets >= 0 && data.cleanSheets <= 100000 &&
+      data.captainAppearances is int && data.captainAppearances >= 0 && data.captainAppearances <= 100000 &&
+      data.mvpAwards is int && data.mvpAwards >= 0 && data.mvpAwards <= 100000 &&
+      data.mvpPoints is int && data.mvpPoints >= 0 && data.mvpPoints <= 1000000 &&
+      isValidId(data.lastUpdatedByUid) &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserSquadConfig(data) {
+      return data.keys().hasAll([
+        'ownerUid', 'captainId', 'formation', 'starterIds', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid', 'captainId', 'formation', 'starterIds', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerUid) &&
+      isOfficialU12Player(data.captainId) &&
+      data.formation in ['1-2-3-2', '1-3-2-2', '1-2-2-3'] &&
+      data.starterIds is list &&
+      data.starterIds.size() == 8 &&
+      data.starterIds[0] is string && data.starterIds[0].size() <= 32 &&
+      data.updatedAt is timestamp;
+    }
+
+    match /leaderboardEntries/{entryId} {
+      allow get: if isValidId(entryId) && existing().isPublic == true;
+      allow list: if existing().isPublic == true;
+      allow create: if isVerifiedUser() &&
+        isValidId(entryId) &&
+        isValidLeaderboardEntry(incoming()) &&
+        incoming().authorUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        !incoming().keys().hasAny(['updatedAt']);
+      allow update: if isVerifiedUser() &&
+        isValidId(entryId) &&
+        isValidLeaderboardEntry(incoming()) && (
+          isAdmin() || (
+            existing().authorUid == request.auth.uid &&
+            incoming().authorUid == existing().authorUid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerifiedUser() &&
+        isValidId(entryId) && (
+          isAdmin() || existing().authorUid == request.auth.uid
+        );
+    }
+
+    match /playerSeasonStats/{playerId} {
+      allow get: if isOfficialU12Player(playerId) && existing().teamCode == 'HVV_U12';
+      allow list: if existing().teamCode == 'HVV_U12';
+      allow create: if isVerifiedUser() &&
+        isOfficialU12Player(playerId) &&
+        isValidPlayerSeasonStat(incoming()) &&
+        incoming().playerId == playerId &&
+        incoming().lastUpdatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().goals <= 20 &&
+        incoming().assists <= 20 &&
+        incoming().matchesPlayed <= 1;
+      allow update: if isVerifiedUser() &&
+        isOfficialU12Player(playerId) &&
+        isValidPlayerSeasonStat(incoming()) && (
+          isAdmin() || (
+            incoming().playerId == existing().playerId &&
+            incoming().playerName == existing().playerName &&
+            incoming().teamCode == existing().teamCode &&
+            incoming().lastUpdatedByUid == request.auth.uid &&
+            incoming().updatedAt == request.time &&
+            incoming().goals >= existing().goals && incoming().goals <= existing().goals + 20 &&
+            incoming().assists >= existing().assists && incoming().assists <= existing().assists + 20 &&
+            incoming().matchesPlayed >= existing().matchesPlayed && incoming().matchesPlayed <= existing().matchesPlayed + 2 &&
+            incoming().wins >= existing().wins && incoming().wins <= existing().wins + 2 &&
+            incoming().cleanSheets >= existing().cleanSheets && incoming().cleanSheets <= existing().cleanSheets + 2 &&
+            incoming().captainAppearances >= existing().captainAppearances && incoming().captainAppearances <= existing().captainAppearances + 2 &&
+            incoming().mvpAwards >= existing().mvpAwards && incoming().mvpAwards <= existing().mvpAwards + 2 &&
+            incoming().mvpPoints >= existing().mvpPoints && incoming().mvpPoints <= existing().mvpPoints + 100 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'goals', 'assists', 'matchesPlayed', 'wins', 'cleanSheets',
+              'captainAppearances', 'mvpAwards', 'mvpPoints', 'lastUpdatedByUid', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /userConfigs/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isVerifiedUser() && existing().ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserSquadConfig(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserSquadConfig(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'captainId', 'formation', 'starterIds', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && request.auth.uid == userId;
+    }
+  }
+}

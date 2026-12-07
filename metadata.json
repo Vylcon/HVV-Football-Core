@@ -1,0 +1,6 @@
+{
+  "name": "Houthalen VV U12 — 8v8 Championship",
+  "description": "3D 8v8 voetbalspel voor Koninklijke Houthalen VV U12 met kapiteinskeuze, gepersonaliseerde spelerkaarten, toernooimodus, live scorebord en online leaderboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

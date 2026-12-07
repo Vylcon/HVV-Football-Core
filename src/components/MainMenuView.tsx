@@ -1,0 +1,441 @@
+import React from 'react';
+import { ChevronRight, Play, Shield, Trophy, Users } from 'lucide-react';
+import { assignStartersToFormation, HOUTHALEN_CLUB, LIMBURG_OPPONENTS } from '../data/houthalenSquad';
+import {
+  FormationId,
+  OpponentTeam,
+  PlayerProfile,
+  PlayerSeasonStat,
+} from '../types/game';
+import { ClubCrest } from './ClubCrest';
+import { PlayerAvatarSvg } from './PlayerAvatarSvg';
+import { PlayerCard } from './PlayerCard';
+
+interface MainMenuViewProps {
+  squad: PlayerProfile[];
+  captainId: string;
+  starterIds: string[];
+  formation: FormationId;
+  selectedOpponentId: string;
+  matchMinutes: number;
+  seasonStats: PlayerSeasonStat[];
+  onSelectCaptain: (id: string) => void;
+  onSelectGoalkeeper: (id: string) => void;
+  onSelectOpponent: (id: string) => void;
+  onSelectFormation: (formation: FormationId) => void;
+  onSelectDuration: (seconds: number) => void;
+  onStartFriendly: () => void;
+  onOpenTournament: () => void;
+  onOpenCards: () => void;
+}
+
+export const MainMenuView: React.FC<MainMenuViewProps> = ({
+  squad,
+  captainId,
+  starterIds,
+  formation,
+  selectedOpponentId,
+  matchMinutes,
+  seasonStats,
+  onSelectCaptain,
+  onSelectGoalkeeper,
+  onSelectOpponent,
+  onSelectFormation,
+  onSelectDuration,
+  onStartFriendly,
+  onOpenTournament,
+  onOpenCards,
+}) => {
+  const captain = squad.find((p) => p.id === captainId) || squad[0];
+  const captainSeason = seasonStats.find((s) => s.playerId === captain.id);
+  const activeGoalieId = starterIds[0] || 'robin';
+  const activeGoalie = squad.find((p) => p.id === activeGoalieId) || squad[0];
+  const starters = starterIds
+    .map((id) => squad.find((p) => p.id === id))
+    .filter((p): p is PlayerProfile => Boolean(p));
+  const selectedOpponent: OpponentTeam =
+    LIMBURG_OPPONENTS.find((o) => o.id === selectedOpponentId) || LIMBURG_OPPONENTS[0];
+  const assignedStarters = assignStartersToFormation(starters, formation);
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8 pb-24 md:pb-12">
+      {/* Hero Split: Club Identity + Active Captain Spotlight */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        {/* Left: Mijnstadion Matchday Launchpad */}
+        <div className="lg:col-span-8 rounded-2xl bg-gradient-to-br from-[#11261D] via-[#121A26] to-[#0E141E] border border-slate-800 p-5 sm:p-8 flex flex-col justify-between gap-6">
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 font-medium">
+              <span>Koninklijke Houthalen VV</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-num text-[#F4C430]">Stamnr. {HOUTHALEN_CLUB.stamnummer}</span>
+              <span aria-hidden="true">·</span>
+              <span>{HOUTHALEN_CLUB.stadium} 8v8</span>
+            </div>
+
+            <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-[1.02] max-w-2xl text-balance">
+              U12 Championship 8 tegen 8
+            </h1>
+
+            <p className="text-sm sm:text-base text-slate-300 max-w-xl leading-relaxed">
+              Kies jouw kapitein uit de 14-koppige selectie, bepaal de basisformatie en neem het in 3D op tegen Limburgse U12-clubs op het kunstgras van het Mijnstadion.
+            </p>
+          </div>
+
+          {/* Match Setup Controls */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 pt-2 border-t border-white/10">
+            <div>
+              <label className="block text-xs font-medium text-slate-400 mb-1.5">
+                Tegenstander
+              </label>
+              <select
+                value={selectedOpponentId}
+                onChange={(e) => onSelectOpponent(e.target.value)}
+                className="w-full min-h-[44px] px-3 rounded-lg bg-[#0B1018] border border-slate-700 text-sm text-white focus:outline-none focus:border-[#00A859]"
+              >
+                {LIMBURG_OPPONENTS.map((opp) => (
+                  <option key={opp.id} value={opp.id}>
+                    {opp.name} ({opp.rating})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-400 mb-1.5">
+                Doelman (DM)
+              </label>
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0B1018] border border-slate-800">
+                {[
+                  { id: 'robin', label: 'Robin', sub: 'Standaard' },
+                  { id: 'yahya', label: 'Yahya', sub: 'Keuze' },
+                ].map((gk) => {
+                  const selected = activeGoalieId === gk.id;
+                  return (
+                    <button
+                      key={gk.id}
+                      type="button"
+                      onClick={() => onSelectGoalkeeper(gk.id)}
+                      className={`min-h-[36px] px-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap flex items-center justify-center gap-1 ${
+                        selected
+                          ? 'bg-[#D4E830] text-slate-950 font-bold'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                      title={`${gk.label} (${gk.sub})`}
+                    >
+                      <span>{gk.label}</span>
+                      {gk.id === 'robin' && (
+                        <span className={`text-[9px] ${selected ? 'text-slate-800' : 'text-slate-500'}`}>
+                          ★
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-400 mb-1.5">
+                Formatie (8v8)
+              </label>
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0B1018] border border-slate-800">
+                {(['1-2-3-2', '1-3-2-2', '1-2-2-3'] as FormationId[]).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => onSelectFormation(f)}
+                    className={`min-h-[36px] rounded-md font-mono-num text-xs font-semibold transition-colors whitespace-nowrap ${
+                      formation === f
+                        ? 'bg-[#00A859] text-white'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-400 mb-1.5">
+                Wedstrijdduur
+              </label>
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0B1018] border border-slate-800">
+                {[
+                  { label: '2×1:30', sec: 180 },
+                  { label: '2×2:30', sec: 300 },
+                  { label: '2×4:00', sec: 480 },
+                ].map((opt) => (
+                  <button
+                    key={opt.sec}
+                    type="button"
+                    onClick={() => onSelectDuration(opt.sec)}
+                    className={`min-h-[36px] rounded-md font-mono-num text-xs font-semibold transition-colors whitespace-nowrap ${
+                      matchMinutes === opt.sec
+                        ? 'bg-[#F4C430] text-slate-950'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Primary Match & Tournament Actions */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2">
+            <div className="flex items-center gap-3">
+              <ClubCrest size={34} />
+              <span className="text-xs font-semibold text-slate-400">VS</span>
+              <ClubCrest
+                isHouthalen={false}
+                primaryColor={selectedOpponent.primaryColor}
+                secondaryColor={selectedOpponent.secondaryColor}
+                label={selectedOpponent.shortName}
+                size={34}
+              />
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-white truncate">
+                  {selectedOpponent.name}
+                </p>
+                <p className="text-xs text-slate-400 truncate">
+                  {selectedOpponent.style}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onOpenTournament}
+                className="flex-1 sm:flex-none min-h-[46px] px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
+              >
+                <Trophy className="w-4 h-4 text-[#F4C430]" />
+                Limburg Cup
+              </button>
+              <button
+                type="button"
+                onClick={onStartFriendly}
+                className="flex-1 sm:flex-none min-h-[46px] px-6 py-2.5 rounded-xl bg-[#00A859] hover:bg-[#059669] text-white text-sm font-bold transition-all inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-[#00A859]/25"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                Start Wedstrijd
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Active Captain Card Spotlight */}
+        <div className="lg:col-span-4 flex flex-col">
+          <div className="flex items-center justify-between mb-2.5 px-1">
+            <h2 className="font-display text-lg font-bold tracking-wide text-[#F4C430]">
+              Gekozen Kapitein (C)
+            </h2>
+            <span className="text-xs text-slate-400">
+              +4 Bonus voor aanvoerder
+            </span>
+          </div>
+          <div className="flex-1">
+            <PlayerCard
+              player={captain}
+              isCaptain={true}
+              isStarter={starterIds.includes(captain.id)}
+              isActiveGoalie={activeGoalieId === captain.id}
+              seasonStat={captainSeason}
+              onSelectCaptain={onSelectCaptain}
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Captain Selector Strip in Main Menu (All 14 Players) */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <h2 className="font-display text-2xl font-bold text-white">
+              Kapitein Keuze — Selectie U12 (14 spelers)
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-400">
+              Tik op een speler om de gouden aanvoerdersband direct door te geven voor de volgende aftrap.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenCards}
+            className="min-h-[40px] px-3 py-1.5 text-xs sm:text-sm font-semibold text-[#F4C430] hover:text-white transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+          >
+            Alle kaarten
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2.5">
+          {squad.map((player) => {
+            const isCap = player.id === captainId;
+            const isStart = starterIds.includes(player.id);
+            const isGoalie = activeGoalieId === player.id;
+            const roleLabel = isGoalie
+              ? 'DM'
+              : player.role === 'DM' && isStart
+                ? 'VER'
+                : player.role;
+            return (
+              <button
+                key={player.id}
+                type="button"
+                onClick={() => onSelectCaptain(player.id)}
+                className={`min-h-[88px] p-2.5 rounded-xl border text-left transition-all flex flex-col items-center justify-between gap-1 ${
+                  isCap
+                    ? 'bg-[#1D2818] border-[#F4C430] shadow-md shadow-[#F4C430]/15'
+                    : 'bg-[#121A26] border-slate-800 hover:border-slate-600'
+                }`}
+              >
+                <div className="w-full flex items-center justify-between text-[11px]">
+                  <span className="font-mono-num font-bold text-slate-400">
+                    #{player.number}
+                  </span>
+                  {isCap ? (
+                    <span className="font-mono-num font-bold text-[#F4C430]">
+                      (C)
+                    </span>
+                  ) : (
+                    <span className={isGoalie ? 'text-[#D4E830] font-semibold' : 'text-slate-500'}>
+                      {isStart ? roleLabel : 'Bank'}
+                    </span>
+                  )}
+                </div>
+
+                <PlayerAvatarSvg
+                  avatar={{ ...player.avatar, isGoalie }}
+                  number={player.number}
+                  size={46}
+                />
+
+                <span className="font-display text-base font-bold text-white truncate max-w-full">
+                  {player.name}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 8v8 Tactical Lineup Preview */}
+      <section className="rounded-2xl bg-[#121A26] border border-slate-800 p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div className="flex items-center gap-2.5">
+            <Users className="w-5 h-5 text-[#00A859]" />
+            <div>
+              <h2 className="font-display text-xl sm:text-2xl font-bold text-white">
+                Basisopstelling 8v8 ({formation})
+              </h2>
+              <p className="text-xs text-slate-400">
+                Doelman: <span className="text-[#D4E830] font-semibold">{activeGoalie.name}</span>
+                {activeGoalie.id === 'robin' ? ' (Standaard)' : ''}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0B1018] border border-slate-800">
+              {(['robin', 'yahya'] as const).map((gkId) => {
+                const gkName = gkId === 'robin' ? 'DM: Robin' : 'DM: Yahya';
+                const active = activeGoalieId === gkId;
+                return (
+                  <button
+                    key={gkId}
+                    type="button"
+                    onClick={() => onSelectGoalkeeper(gkId)}
+                    className={`min-h-[34px] px-2.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-[#D4E830] text-slate-950 font-bold'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {gkName}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={onOpenCards}
+              className="min-h-[40px] px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white transition-colors whitespace-nowrap"
+            >
+              Opstelling & Wissels aanpassen
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+          {/* 2D Mini Tactical Pitch */}
+          <div className="lg:col-span-7 relative w-full aspect-[16/10] rounded-xl bg-gradient-to-r from-[#134E2A] via-[#176134] to-[#134E2A] border border-white/15 overflow-hidden">
+            {/* Pitch markings */}
+            <div className="absolute inset-3 border border-white/30 rounded-sm pointer-events-none" />
+            <div className="absolute top-3 bottom-3 left-1/2 w-px bg-white/30 pointer-events-none" />
+            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-16 h-16 rounded-full border border-white/30 pointer-events-none" />
+
+            {assignedStarters.map(({ profile: p, slot, isGK }) => {
+              const leftPct = ((slot.x + 1) / 2) * 86 + 7;
+              const topPct = ((slot.z + 1) / 2) * 80 + 10;
+              const isCap = p.id === captainId;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => onSelectCaptain(p.id)}
+                  style={{ left: `${leftPct}%`, top: `${topPct}%` }}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center group"
+                >
+                  <span
+                    className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center font-mono-num text-xs font-bold border-2 shadow-md transition-transform group-hover:scale-110 ${
+                      isGK
+                        ? 'bg-[#D4E830] text-slate-950 border-slate-900'
+                        : 'bg-[#00A859] text-white border-white'
+                    } ${isCap ? 'ring-2 ring-[#F4C430] ring-offset-2 ring-offset-[#176134]' : ''}`}
+                  >
+                    {p.number}
+                  </span>
+                  <span className="mt-1 px-1.5 py-0.5 rounded bg-black/75 text-[10px] sm:text-[11px] font-semibold text-white whitespace-nowrap">
+                    {p.name}
+                    {isCap ? ' (C)' : ''}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Bench & Quick Info */}
+          <div className="lg:col-span-5 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+              <Shield className="w-4 h-4 text-[#F4C430]" />
+              <span>Wisselspelers op de bank (6)</span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2.5">
+              {squad
+                .filter((p) => !starterIds.includes(p.id))
+                .map((sub) => (
+                  <div
+                    key={sub.id}
+                    className="p-2.5 rounded-lg bg-[#0B1018] border border-slate-800 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-display text-base font-bold text-white truncate">
+                        {sub.name}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        {sub.role} · #{sub.number}
+                      </p>
+                    </div>
+                    <span className="font-mono-num text-sm font-bold text-[#00A859]">
+                      {sub.ovr}
+                    </span>
+                  </div>
+                ))}
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+};

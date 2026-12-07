@@ -1,0 +1,186 @@
+export type PositionRole = 'DM' | 'VER' | 'MID' | 'AAN';
+
+export type FormationId = '1-2-3-2' | '1-3-2-2' | '1-2-2-3';
+
+export interface PlayerAttributes {
+  pace: number;
+  shooting: number;
+  passing: number;
+  dribbling: number;
+  defending: number;
+  physical: number;
+}
+
+export interface AvatarStyle {
+  hairStyle: 'curly' | 'short' | 'fade' | 'spiky' | 'ponytail' | 'braids';
+  hairColor: string;
+  skinTone: string;
+  bootColor: string;
+  isGoalie?: boolean;
+}
+
+export interface PlayerProfile {
+  id: string;
+  name: string;
+  number: number;
+  role: PositionRole;
+  ovr: number;
+  attributes: PlayerAttributes;
+  avatar: AvatarStyle;
+  specialty: string;
+}
+
+export interface OpponentTeam {
+  id: string;
+  name: string;
+  shortName: string;
+  primaryColor: string;
+  secondaryColor: string;
+  gkColor: string;
+  rating: number;
+  style: string;
+}
+
+export interface GoalEvent {
+  id: string;
+  minute: number;
+  team: 'home' | 'away';
+  scorerId: string;
+  scorerName: string;
+  assistName?: string;
+}
+
+export interface PlayerMatchStat {
+  playerId: string;
+  playerName: string;
+  role: PositionRole;
+  goals: number;
+  assists: number;
+  shots: number;
+  passes: number;
+  tackles: number;
+  saves: number;
+  rating: number;
+  isCaptain: boolean;
+}
+
+export type CameraPreset = 'tele' | 'pro' | 'aerial';
+
+export interface RadarEntity {
+  x: number; // normalized -1..1
+  z: number; // normalized -1..1
+  team: 'home' | 'away' | 'ball';
+  isControlled?: boolean;
+}
+
+export interface LiveScoreboardState {
+  homeScore: number;
+  awayScore: number;
+  matchSeconds: number;
+  totalMatchSeconds: number;
+  half: 1 | 2;
+  status: 'playing' | 'paused' | 'halftime' | 'fulltime';
+  activeCaptainId: string;
+  activeCaptainName: string;
+  opponentName: string;
+  opponentShort: string;
+  opponentColor: string;
+  controlledPlayerName: string;
+  controlledPlayerNumber: number;
+  controlledStamina: number;
+  homeHasBall: boolean;
+  shotCharge: number;
+  cameraMode: CameraPreset;
+  isReplay: boolean;
+  coachMood: 'neutral' | 'happy' | 'sad';
+  commentary: string;
+  radarEntities: RadarEntity[];
+  homePossessionPct: number;
+  homeShots: number;
+  homeShotsOnTarget: number;
+  homePasses: number;
+  homeTackles: number;
+  awayShots: number;
+  awayShotsOnTarget: number;
+  awayPasses: number;
+  awayTackles: number;
+  goalBanner: GoalEvent | null;
+  goalEvents: GoalEvent[];
+  playerStats: PlayerMatchStat[];
+}
+
+export interface TournamentMatch {
+  id: string;
+  roundLabel: string;
+  groupId?: 'A' | 'B';
+  stage: 'group' | 'quarterfinal' | 'semifinal' | 'final';
+  homeTeamId: string | null;
+  awayTeamId: string | null;
+  homeScore: number | null;
+  awayScore: number | null;
+  played: boolean;
+  winnerId?: string | null;
+}
+
+export interface GroupStandingRow {
+  teamId: string;
+  teamName: string;
+  shortName: string;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  points: number;
+}
+
+export interface TournamentState {
+  id: string;
+  name: string;
+  season: string;
+  groupAIds: string[];
+  groupBIds: string[];
+  groupMatches: TournamentMatch[];
+  knockoutMatches: TournamentMatch[];
+  championId: string | null;
+  status: 'active' | 'finished';
+}
+
+export interface LeaderboardEntry {
+  id: string;
+  authorUid: string;
+  displayName: string;
+  captainId: string;
+  captainName: string;
+  opponentName: string;
+  homeScore: number;
+  awayScore: number;
+  matchDurationSeconds: number;
+  mode: 'friendly' | 'tournament';
+  tournamentStage: string;
+  mvpPlayerName: string;
+  pointsEarned: number;
+  possessionPct: number;
+  shots: number;
+  passesCompleted: number;
+  isPublic: boolean;
+  createdAtMs: number;
+  pendingSync?: boolean;
+}
+
+export interface PlayerSeasonStat {
+  playerId: string;
+  playerName: string;
+  teamCode: 'HVV_U12';
+  goals: number;
+  assists: number;
+  matchesPlayed: number;
+  wins: number;
+  cleanSheets: number;
+  captainAppearances: number;
+  mvpAwards: number;
+  mvpPoints: number;
+}
+
+export type AppTab = 'menu' | 'cards' | 'tournament' | 'leaderboard' | 'github';

@@ -1,0 +1,371 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
+import { clamp } from './fifacherUtils';
+
+const CopyShader = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main() { gl_FragColor = texture2D( tDiffuse, vUv ); }
+  `,
+};
+
+class SceneDepthPass extends RenderPass {
+  private target: THREE.WebGLRenderTarget;
+  private _copyMat: THREE.ShaderMaterial;
+  private _quad: FullScreenQuad;
+
+  constructor(scene: THREE.Scene, camera: THREE.Camera, target: THREE.WebGLRenderTarget) {
+    super(scene, camera);
+    this.needsSwap = false;
+    this.target = target;
+    this._copyMat = new THREE.ShaderMaterial({
+      name: 'PostFX.blit',
+      uniforms: THREE.UniformsUtils.clone(CopyShader.uniforms),
+      vertexShader: CopyShader.vertexShader,
+      fragmentShader: CopyShader.fragmentShader,
+      depthTest: false,
+      depthWrite: false,
+      blending: THREE.NoBlending,
+    });
+    this._quad = new FullScreenQuad(this._copyMat);
+  }
+
+  override render(
+    renderer: THREE.WebGLRenderer,
+    writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget,
+    deltaTime: number,
+    maskActive: boolean
+  ) {
+    const toScreen = this.renderToScreen;
+    this.renderToScreen = false;
+    super.render(renderer, writeBuffer, this.target, deltaTime, maskActive);
+    this.renderToScreen = toScreen;
+    this._copyMat.uniforms.tDiffuse.value = this.target.texture;
+    renderer.setRenderTarget(toScreen ? null : readBuffer);
+    this._quad.render(renderer);
+  }
+
+  override setSize(width: number, height: number) {
+    this.target.setSize(width, height);
+  }
+
+  override dispose() {
+    this._quad.dispose();
+    this._copyMat.dispose();
+  }
+}
+
+function makeLensShader(taps: number) {
+  return {
+    name: 'BroadcastLensShader',
+    defines: { DOF_TAPS: taps },
+    uniforms: {
+      tDiffuse: { value: null },
+      tDepth: { value: null },
+      uTexel: { value: new THREE.Vector2(1 / 1920, 1 / 1080) },
+      uPixelScale: { value: 1.0 },
+      uNear: { value: 0.4 },
+      uFar: { value: 650.0 },
+      uTanHalf: { value: new THREE.Vector2(0.4, 0.3) },
+      uCamY: { value: 11.0 },
+      uCamRowY: { value: new THREE.Vector3(0, 1, 0) },
+      uDof: { value: 0.75 },
+      uFocusFallback: { value: 38.0 },
+      uFarRange: { value: 0.75 },
+      uNearRange: { value: 2.40 },
+      uFarMax: { value: 0.90 },
+      uNearMax: { value: 0.40 },
+      uMaxRadius: { value: 2.6 },
+      uHaze: { value: 0.45 },
+      uHazeStart: { value: 32.0 },
+      uHazeDensity: { value: 0.0042 },
+      uHazeY: { value: new THREE.Vector2(8.0, 32.0) },
+      uHazeColor: { value: new THREE.Vector3(0.062, 0.070, 0.086) },
+      uExposure: { value: 1.14 },
+      uPivot: { value: 0.16 },
+      uContrast: { value: 1.14 },
+      uToe: { value: 0.38 },
+      uToeRange: { value: 0.14 },
+      uHiGain: { value: 0.26 },
+      uHiKnee: { value: new THREE.Vector2(0.38, 1.10) },
+      uSaturation: { value: 1.10 },
+      uShadowTint: { value: new THREE.Vector3(0.935, 0.968, 1.036) },
+      uVignette: { value: 0.24 },
+      uGrain: { value: 0.0055 },
+      uGrainSeed: { value: 0.0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D tDiffuse;
+      uniform sampler2D tDepth;
+      uniform vec2 uTexel;
+      uniform float uPixelScale;
+      uniform float uNear;
+      uniform float uFar;
+      uniform vec2 uTanHalf;
+      uniform float uCamY;
+      uniform vec3 uCamRowY;
+      uniform float uDof;
+      uniform float uFocusFallback;
+      uniform float uFarRange;
+      uniform float uNearRange;
+      uniform float uFarMax;
+      uniform float uNearMax;
+      uniform float uMaxRadius;
+      uniform float uHaze;
+      uniform float uHazeStart;
+      uniform float uHazeDensity;
+      uniform vec2 uHazeY;
+      uniform vec3 uHazeColor;
+      uniform float uExposure;
+      uniform float uPivot;
+      uniform float uContrast;
+      uniform float uToe;
+      uniform float uToeRange;
+      uniform float uHiGain;
+      uniform vec2 uHiKnee;
+      uniform float uSaturation;
+      uniform vec3 uShadowTint;
+      uniform float uVignette;
+      uniform float uGrain;
+      uniform float uGrainSeed;
+      varying vec2 vUv;
+
+      float luma( vec3 c ) { return dot( c, vec3( 0.2126, 0.7152, 0.0722 ) ); }
+      float hash12( vec2 p ) {
+        vec3 p3 = fract( vec3( p.xyx ) * 0.1031 );
+        p3 += dot( p3, p3.yzx + 33.33 );
+        return fract( ( p3.x + p3.y ) * p3.z );
+      }
+      float viewDist( vec2 uv ) {
+        float d = texture2D( tDepth, uv ).x;
+        float ndc = d * 2.0 - 1.0;
+        return ( 2.0 * uNear * uFar ) / ( uFar + uNear - ndc * ( uFar - uNear ) );
+      }
+      float coc( float z, float focus ) {
+        float k = 0.0;
+        if ( z > focus ) {
+          float t = clamp( ( z - focus ) / ( max( z, 0.001 ) * uFarRange ), 0.0, 1.0 );
+          k = t * t * uFarMax;
+        } else {
+          float t = clamp( ( focus - z ) / ( max( focus, 0.001 ) * uNearRange ), 0.0, 1.0 );
+          k = t * t * uNearMax;
+        }
+        return k * uMaxRadius * uPixelScale * uDof;
+      }
+
+      void main() {
+        float skyZ = uFar * 0.55;
+        const float BIG = 1.0e6;
+        vec2 c0 = vec2( 0.5, 0.5 );
+        float a0 = viewDist( c0 + vec2( -0.035, 0.0 ) );
+        float a1 = viewDist( c0 + vec2(  0.035, 0.0 ) );
+        float a2 = viewDist( c0 );
+        float a3 = viewDist( c0 + vec2( 0.0, -0.045 ) );
+        float a4 = viewDist( c0 + vec2( 0.0,  0.045 ) );
+        a0 = a0 < skyZ ? a0 : BIG; a1 = a1 < skyZ ? a1 : BIG;
+        a2 = a2 < skyZ ? a2 : BIG; a3 = a3 < skyZ ? a3 : BIG;
+        a4 = a4 < skyZ ? a4 : BIG;
+        float lo, hi;
+        lo = min( a0, a1 ); hi = max( a0, a1 ); a0 = lo; a1 = hi;
+        lo = min( a3, a4 ); hi = max( a3, a4 ); a3 = lo; a4 = hi;
+        lo = min( a0, a3 ); hi = max( a0, a3 ); a0 = lo; a3 = hi;
+        lo = min( a1, a4 ); hi = max( a1, a4 ); a1 = lo; a4 = hi;
+        lo = min( a1, a2 ); hi = max( a1, a2 ); a1 = lo; a2 = hi;
+        lo = min( a2, a3 ); hi = max( a2, a3 ); a2 = lo; a3 = hi;
+        lo = min( a1, a2 ); hi = max( a1, a2 ); a1 = lo; a2 = hi;
+
+        float focus = ( a2 > BIG * 0.5 ) ? uFocusFallback : clamp( a2, 3.0, 120.0 );
+        float zC = viewDist( vUv );
+        float rC = coc( zC, focus );
+        vec4 texel = texture2D( tDiffuse, vUv );
+        vec3 col = max( texel.rgb, vec3( 0.0 ) );
+
+        if ( rC > 0.65 ) {
+          float ang = hash12( gl_FragCoord.xy ) * 6.2831853;
+          vec2 rot = vec2( cos( ang ), sin( ang ) );
+          vec3 sum = col;
+          float wsum = 1.0;
+          for ( int i = 0; i < DOF_TAPS; i++ ) {
+            float a = float( i ) * 2.3999632;
+            vec2 dir = vec2( cos( a ), sin( a ) );
+            dir = vec2( dir.x * rot.x - dir.y * rot.y, dir.x * rot.y + dir.y * rot.x );
+            float rr = sqrt( ( float( i ) + 0.5 ) / float( DOF_TAPS ) );
+            vec2 offPx = dir * rr * rC;
+            vec2 uv = clamp( vUv + offPx * uTexel, vec2( 0.0 ), vec2( 1.0 ) );
+            float rT = coc( viewDist( uv ), focus );
+            float w = clamp( rT - length( offPx ) + 1.0, 0.0, 1.0 );
+            sum += max( texture2D( tDiffuse, uv ).rgb, vec3( 0.0 ) ) * w;
+            wsum += w;
+          }
+          col = sum / wsum;
+        }
+
+        vec2 ndc = vUv * 2.0 - 1.0;
+        vec3 viewP = vec3( ndc.x * uTanHalf.x * zC, ndc.y * uTanHalf.y * zC, -zC );
+        float worldY = uCamY + dot( uCamRowY, viewP );
+        float hz = 1.0 - exp( -uHazeDensity * max( zC - uHazeStart, 0.0 ) );
+        hz *= smoothstep( uHazeY.x, uHazeY.y, worldY );
+        hz *= 1.0 - smoothstep( 240.0, 400.0, zC );
+        col = mix( col, uHazeColor, clamp( hz * uHaze, 0.0, 1.0 ) );
+
+        col *= uExposure;
+        col = pow( col * ( 1.0 / uPivot ), vec3( uContrast ) ) * uPivot;
+        float l = luma( col );
+        col *= mix( 1.0 - uToe, 1.0, smoothstep( 0.0, uToeRange, l ) );
+        l = luma( col );
+        col *= 1.0 + uHiGain * smoothstep( uHiKnee.x, uHiKnee.y, l );
+        l = luma( col );
+        float shadowMask = 1.0 - smoothstep( 0.0, 0.30, l );
+        col *= mix( vec3( 1.0 ), uShadowTint, shadowMask );
+        l = luma( col );
+        col = max( mix( vec3( l ), col, uSaturation ), vec3( 0.0 ) );
+
+        vec2 q = vUv - 0.5;
+        float d = length( q ) * 1.41421356;
+        col *= 1.0 - uVignette * smoothstep( 0.46, 1.0, d );
+
+        l = luma( col );
+        float gw = smoothstep( 0.030, 0.095, l ) * ( 0.25 + 0.75 * min( l * 3.0, 1.0 ) );
+        float n = hash12( gl_FragCoord.xy + vec2( uGrainSeed * 31.7, uGrainSeed * 17.3 ) );
+        col += ( n - 0.5 ) * uGrain * gw;
+        gl_FragColor = vec4( max( col, vec3( 0.0 ) ), texel.a );
+      }
+    `,
+  };
+}
+
+export interface PostFxController {
+  render(dt: number): void;
+  resize(w: number, h: number): void;
+  dispose(): void;
+}
+
+export function createFifacherPostFX(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  camera: THREE.PerspectiveCamera,
+  isSoftwareGl: boolean
+): PostFxController {
+  // Software WebGL (headless SwiftShader / weak device) renders directly for smooth FPS
+  if (isSoftwareGl) {
+    return {
+      render() {
+        renderer.render(scene, camera);
+      },
+      resize() {},
+      dispose() {},
+    };
+  }
+
+  const size = renderer.getSize(new THREE.Vector2());
+  const pixelRatio = renderer.getPixelRatio();
+  const pw = Math.max(1, Math.floor(size.x * pixelRatio));
+  const ph = Math.max(1, Math.floor(size.y * pixelRatio));
+
+  const sceneTarget = new THREE.WebGLRenderTarget(pw, ph, {
+    type: THREE.HalfFloatType,
+    samples: 2,
+    stencilBuffer: false,
+  });
+  sceneTarget.depthTexture = new THREE.DepthTexture(pw, ph, THREE.UnsignedIntType);
+
+  const ldrTarget = new THREE.WebGLRenderTarget(pw, ph, {
+    type: THREE.HalfFloatType,
+    stencilBuffer: false,
+  });
+
+  const composer = new EffectComposer(renderer, ldrTarget);
+  const renderPass = new SceneDepthPass(scene, camera, sceneTarget);
+  composer.addPass(renderPass);
+
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(pw, ph), 0.26, 0.80, 0.76);
+  const highPassUniforms = bloomPass.highPassUniforms as Record<string, { value: number }> | undefined;
+  if (highPassUniforms?.smoothWidth) {
+    highPassUniforms.smoothWidth.value = 0.25;
+  }
+  composer.addPass(bloomPass);
+
+  const lensShader = makeLensShader(6);
+  const gradePass = new ShaderPass(lensShader);
+  const gu = gradePass.uniforms;
+  gu.tDepth.value = sceneTarget.depthTexture;
+  composer.addPass(gradePass);
+
+  composer.addPass(new OutputPass());
+  composer.setSize(size.x, size.y);
+
+  let timeAcc = 0;
+  let avgDt = 1 / 60;
+  const syncCamera = () => {
+    const e = camera.projectionMatrix.elements;
+    const tx = e[0] !== 0 ? 1 / Math.abs(e[0]) : 0.5;
+    const ty = e[5] !== 0 ? 1 / Math.abs(e[5]) : 0.35;
+    gu.uTanHalf.value.set(tx, ty);
+    gu.uNear.value = camera.near;
+    gu.uFar.value = camera.far;
+    const m = camera.matrixWorld.elements;
+    gu.uCamRowY.value.set(m[1], m[5], m[9]);
+    gu.uCamY.value = m[13];
+    const dy = m[9] * -1;
+    let fb = 38;
+    if (dy < -0.02) fb = clamp((1.0 - m[13]) / dy, 8, 120);
+    gu.uFocusFallback.value = fb;
+  };
+
+  const resize = (w: number, h: number) => {
+    const pr = renderer.getPixelRatio();
+    composer.setPixelRatio(pr);
+    composer.setSize(w, h);
+    const dw = Math.max(1, Math.floor(w * pr));
+    const dh = Math.max(1, Math.floor(h * pr));
+    gu.uTexel.value.set(1 / dw, 1 / dh);
+    gu.uPixelScale.value = dh / 1080;
+    syncCamera();
+  };
+  resize(size.x, size.y);
+
+  return {
+    render(dt: number) {
+      timeAcc += dt;
+      if (dt > 0 && dt < 0.2) {
+        avgDt = avgDt * 0.92 + dt * 0.08;
+      }
+      // Automatically ease off DOF blur if GPU takes > 24ms/frame so player motion never stutters
+      gu.uDof.value = avgDt > 0.024 ? 0.0 : 0.72;
+      gu.uGrainSeed.value = Math.floor(timeAcc * 60) % 64;
+      syncCamera();
+      composer.render();
+    },
+    resize,
+    dispose() {
+      sceneTarget.depthTexture?.dispose();
+      sceneTarget.dispose();
+      ldrTarget.dispose();
+      renderPass.dispose();
+      bloomPass.dispose();
+      composer.dispose();
+    },
+  };
+}

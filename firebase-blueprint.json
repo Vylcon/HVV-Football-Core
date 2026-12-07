@@ -1,0 +1,215 @@
+{
+  "entities": {
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "A verified match or tournament result recorded for the Houthalen VV U12 team leaderboard.",
+      "type": "object",
+      "properties": {
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "captainId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "captainName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "opponentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "homeScore": {
+          "type": "integer"
+        },
+        "awayScore": {
+          "type": "integer"
+        },
+        "matchDurationSeconds": {
+          "type": "integer"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["friendly", "tournament"]
+        },
+        "tournamentStage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "mvpPlayerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "pointsEarned": {
+          "type": "integer"
+        },
+        "possessionPct": {
+          "type": "integer"
+        },
+        "shots": {
+          "type": "integer"
+        },
+        "passesCompleted": {
+          "type": "integer"
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "authorUid",
+        "displayName",
+        "captainId",
+        "captainName",
+        "opponentName",
+        "homeScore",
+        "awayScore",
+        "matchDurationSeconds",
+        "mode",
+        "tournamentStage",
+        "mvpPlayerName",
+        "pointsEarned",
+        "possessionPct",
+        "shots",
+        "passesCompleted",
+        "isPublic",
+        "createdAt"
+      ]
+    },
+    "PlayerSeasonStat": {
+      "title": "PlayerSeasonStat",
+      "description": "Aggregated season performance record for an official Houthalen VV U12 squad member.",
+      "type": "object",
+      "properties": {
+        "playerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "teamCode": {
+          "type": "string",
+          "enum": ["HVV_U12"]
+        },
+        "goals": {
+          "type": "integer"
+        },
+        "assists": {
+          "type": "integer"
+        },
+        "matchesPlayed": {
+          "type": "integer"
+        },
+        "wins": {
+          "type": "integer"
+        },
+        "cleanSheets": {
+          "type": "integer"
+        },
+        "captainAppearances": {
+          "type": "integer"
+        },
+        "mvpAwards": {
+          "type": "integer"
+        },
+        "mvpPoints": {
+          "type": "integer"
+        },
+        "lastUpdatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "playerId",
+        "playerName",
+        "teamCode",
+        "goals",
+        "assists",
+        "matchesPlayed",
+        "wins",
+        "cleanSheets",
+        "captainAppearances",
+        "mvpAwards",
+        "mvpPoints",
+        "lastUpdatedByUid",
+        "updatedAt"
+      ]
+    },
+    "UserSquadConfig": {
+      "title": "UserSquadConfig",
+      "description": "Private user preference storing selected captain, formation, and starting 8 lineup.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "captainId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "formation": {
+          "type": "string",
+          "enum": ["1-2-3-2", "1-3-2-2", "1-2-2-3"]
+        },
+        "starterIds": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "captainId", "formation", "starterIds", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/leaderboardEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Publicly readable team leaderboard entries; authenticated verified users can create their own match records."
+    },
+    "/playerSeasonStats/{playerId}": {
+      "schema": { "$ref": "#/entities/PlayerSeasonStat" },
+      "description": "Aggregated career/season performance statistics for each of the 14 Houthalen VV U12 players."
+    },
+    "/userConfigs/{userId}": {
+      "schema": { "$ref": "#/entities/UserSquadConfig" },
+      "description": "Per-user captain, formation, and starting 8 preferences."
+    }
+  }
+}
