@@ -161,6 +161,12 @@ export const MatchView: React.FC<MatchViewProps> = ({
     });
     engineRef.current = engine;
 
+    const unlockOnGesture = () => {
+      matchAudio.unlock();
+    };
+    window.addEventListener('pointerdown', unlockOnGesture, { once: true, passive: true });
+    window.addEventListener('keydown', unlockOnGesture, { once: true, passive: true });
+
     const orientationApi = screen?.orientation as unknown as {
       lock?: (mode: string) => Promise<void>;
       unlock?: () => void;
@@ -168,6 +174,8 @@ export const MatchView: React.FC<MatchViewProps> = ({
     orientationApi?.lock?.('landscape').catch(() => {});
 
     return () => {
+      window.removeEventListener('pointerdown', unlockOnGesture);
+      window.removeEventListener('keydown', unlockOnGesture);
       orientationApi?.unlock?.();
       engine.dispose();
       engineRef.current = null;
@@ -697,9 +705,13 @@ export const MatchView: React.FC<MatchViewProps> = ({
               aria-label={voiceOn ? 'Commentaarstem uit' : 'Commentaarstem aan'}
               title={voiceOn ? 'Commentaarstem uit' : 'Commentaarstem aan'}
               onClick={() => {
+                matchAudio.unlock();
                 const next = !voiceOn;
                 matchAudio.setVoiceEnabled(next);
                 setVoiceOn(next);
+                if (next) {
+                  matchAudio.speakCommentary('Live commentaar staat aan!', true);
+                }
               }}
               className="min-h-[38px] min-w-[38px] rounded-lg bg-[#0B1018]/90 border border-white/15 flex items-center justify-center text-slate-200 hover:text-white"
             >

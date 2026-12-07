@@ -317,6 +317,7 @@ export class MatchEngine3D {
   };
 
   // Dynamic Camera Auto-Zoom & AAA Impact Juice
+  private outOfBoundsCooldown = 0;
   private dynamicZoomSmooth = 0;
   private cameraShake = 0;
   private lastShotSpeedKmh = 0;
@@ -895,6 +896,7 @@ export class MatchEngine3D {
     this.goalCutscenePhase = 'none';
     this.gkHolder = null;
     this.gkHoldTimer = 0;
+    this.outOfBoundsCooldown = 0;
     this.setPiece = { type: 'none', team: 'home', taker: null, spotX: 0, spotZ: 0, timer: 0 };
     this.lastShotSpeedKmh = 0;
     this.cameraShake = 0;
@@ -1090,6 +1092,7 @@ export class MatchEngine3D {
     } else if (this.kickoffWhistlePending) {
       this.kickoffWhistlePending = false;
       matchAudio.playWhistle(false);
+      matchAudio.speakCommentary(this.commentary, true);
     }
     this.emitHud(true);
   }
@@ -1520,6 +1523,7 @@ export class MatchEngine3D {
   ): void {
     this.gkHolder = null;
     this.gkHoldTimer = 0;
+    this.outOfBoundsCooldown = 0.42;
     gk.touchCooldown = 0.48;
 
     const attackDir = gk.team === 'home' ? 1 : -1;
@@ -1600,8 +1604,8 @@ export class MatchEngine3D {
 
   private startThrowIn(team: 'home' | 'away', spotX: number, spotZ: number): void {
     const signZ = spotZ >= 0 ? 1 : -1;
-    const clampedX = THREE.MathUtils.clamp(spotX, -PITCH_HALF_X + 1.5, PITCH_HALF_X - 1.5);
-    const lineZ = signZ * (PITCH_HALF_Z + 0.25);
+    const clampedX = THREE.MathUtils.clamp(spotX, -PITCH_HALF_X + 1.8, PITCH_HALF_X - 1.8);
+    const lineZ = signZ * PITCH_HALF_Z;
 
     const taker = this.findClosestPlayerToPoint(team, clampedX, lineZ, false);
     this.setPiece = {
@@ -1610,15 +1614,25 @@ export class MatchEngine3D {
       taker,
       spotX: clampedX,
       spotZ: lineZ,
-      timer: team === 'home' ? 8.5 : 1.15,
+      timer: team === 'home' ? 7.5 : 1.1,
     };
 
+    for (const p of this.players) {
+      p.vx = 0;
+      p.vz = 0;
+      // Clear any opponents or extra players crowding right on top of the throw-in spot
+      if (p !== taker && !p.isGK) {
+        const dSpot = Math.hypot(p.x - clampedX, p.z - lineZ);
+        if (dSpot < 3.4) {
+          p.z = signZ * (PITCH_HALF_Z - 3.6);
+        }
+      }
+    }
+
     taker.x = clampedX;
-    taker.z = lineZ + signZ * 0.28;
-    taker.vx = 0;
-    taker.vz = 0;
+    taker.z = signZ * (PITCH_HALF_Z + 0.36);
     taker.facing = signZ > 0 ? Math.PI : 0;
-    this.ballPos.set(taker.x, 1.68, taker.z - signZ * 0.25);
+    this.ballPos.set(taker.x, 1.66, signZ * (PITCH_HALF_Z + 0.14));
     this.ballVel.set(0, 0, 0);
     this.gkHolder = null;
     this.activeChargeType = 'none';
@@ -1638,9 +1652,17 @@ export class MatchEngine3D {
       mates[1].z = signZ * (PITCH_HALF_Z - 6.8);
     }
 
+    for (const p of this.players) {
+      p.prevX = p.x;
+      p.prevZ = p.z;
+      p.prevFacing = p.facing;
+    }
+    this.prevBallPos.copy(this.ballPos);
+
     if (team === 'home') {
       this.controlledPlayer = taker;
       this.commentary = `Ingooi voor Houthalen! ${taker.name} staat klaar langs de lijn.`;
+      matchAudio.speakCommentary(this.commentary);
     } else {
       this.commentary = `Ingooi voor ${this.opponent.shortName}.`;
     }
@@ -1651,8 +1673,8 @@ export class MatchEngine3D {
   private startCornerKick(team: 'home' | 'away', spotX: number, spotZ: number): void {
     const signX = spotX >= 0 ? 1 : -1;
     const signZ = spotZ >= 0 ? 1 : -1;
-    const cX = signX * (PITCH_HALF_X - 0.35);
-    const cZ = signZ * (PITCH_HALF_Z - 0.35);
+    const cX = signX * (PITCH_HALF_X - 0.45);
+    const cZ = signZ * (PITCH_HALF_Z - 0.45);
 
     const outfield = this.players.filter((p) => p.team === team && !p.isGK);
     const taker =
@@ -1664,11 +1686,11 @@ export class MatchEngine3D {
       taker,
       spotX: cX,
       spotZ: cZ,
-      timer: team === 'home' ? 9.5 : 1.35,
+      timer: team === 'home' ? 8.5 : 1.3,
     };
 
-    taker.x = cX + signX * 0.55;
-    taker.z = cZ + signZ * 0.55;
+    taker.x = cX + signX * 0.42;
+    taker.z = cZ + signZ * 0.42;
     taker.vx = 0;
     taker.vz = 0;
     taker.facing = Math.atan2(signX * (PITCH_HALF_X - 6.5) - taker.x, -taker.z);
@@ -1685,7 +1707,8 @@ export class MatchEngine3D {
       { x: signX * (PITCH_HALF_X - 7.8), z: 0.2 },
       { x: signX * (PITCH_HALF_X - 9.4), z: -signZ * 3.8 },
       { x: signX * (PITCH_HALF_X - 13.5), z: 0.0 },
-      { x: 0, z: 0 },
+      { x: signX * 3.0, z: -3.0 },
+      { x: -signX * 4.5, z: 2.5 },
     ];
     let attIdx = 0;
     for (const p of outfield) {
@@ -1705,7 +1728,8 @@ export class MatchEngine3D {
       { x: signX * (PITCH_HALF_X - 6.2), z: -1.9 },
       { x: signX * (PITCH_HALF_X - 7.6), z: 2.3 },
       { x: signX * (PITCH_HALF_X - 11.0), z: -signZ * 2.0 },
-      { x: signX * (PITCH_HALF_X - 17.0), z: 0.0 },
+      { x: signX * (PITCH_HALF_X - 15.5), z: signZ * 2.2 },
+      { x: signX * (PITCH_HALF_X - 18.0), z: -signZ * 1.0 },
     ];
     defOutfield.forEach((p, idx) => {
       const t = defTargets[Math.min(idx, defTargets.length - 1)];
@@ -1722,6 +1746,13 @@ export class MatchEngine3D {
       defGk.vx = 0;
       defGk.vz = 0;
     }
+
+    for (const p of this.players) {
+      p.prevX = p.x;
+      p.prevZ = p.z;
+      p.prevFacing = p.facing;
+    }
+    this.prevBallPos.copy(this.ballPos);
 
     if (team === 'home') {
       this.controlledPlayer = taker;
@@ -1746,7 +1777,7 @@ export class MatchEngine3D {
       taker: gk,
       spotX,
       spotZ,
-      timer: team === 'home' ? 8.2 : 1.15,
+      timer: team === 'home' ? 7.5 : 1.1,
     };
 
     gk.x = spotX - signX * 0.75;
@@ -1775,6 +1806,13 @@ export class MatchEngine3D {
       p.vz = 0;
     }
 
+    for (const p of this.players) {
+      p.prevX = p.x;
+      p.prevZ = p.z;
+      p.prevFacing = p.facing;
+    }
+    this.prevBallPos.copy(this.ballPos);
+
     if (team === 'home') {
       this.controlledPlayer = gk;
       this.commentary = `Doelschop voor ${gk.name}. Trap de bal ver het veld in!`;
@@ -1796,14 +1834,16 @@ export class MatchEngine3D {
     this.setPiece = { type: 'none', team: 'home', taker: null, spotX: 0, spotZ: 0, timer: 0 };
     if (type === 'none') return;
 
+    this.outOfBoundsCooldown = 0.50;
     const attackDir = team === 'home' ? 1 : -1;
-    const norm = THREE.MathUtils.clamp(power, 0.25, 1.0);
+    const norm = THREE.MathUtils.clamp(power, 0.28, 1.0);
     const hasStickAim = team === 'home' && Math.hypot(this.moveInput.x, this.moveInput.z) > 0.18;
 
     if (type === 'throwin') {
+      const signZ = sp.spotZ >= 0 ? 1 : -1;
       const target = this.findBestPassTarget(taker, true);
       let dirX = hasStickAim ? this.moveInput.x : attackDir * 0.45;
-      let dirZ = hasStickAim ? this.moveInput.z : (sp.spotZ > 0 ? -0.88 : 0.88);
+      let dirZ = hasStickAim ? this.moveInput.z : -signZ * 0.88;
       if (!hasStickAim && target) {
         const dx = target.x - taker.x;
         const dz = target.z - taker.z;
@@ -1811,12 +1851,23 @@ export class MatchEngine3D {
         dirX = dx / d;
         dirZ = dz / d;
       }
+      // Guarantee throw-in always travels inward into the pitch, never back over sideline
+      dirZ = signZ > 0 ? Math.min(dirZ, -0.45) : Math.max(dirZ, 0.45);
       const d = Math.hypot(dirX, dirZ) || 1;
       dirX /= d;
       dirZ /= d;
-      const spd = THREE.MathUtils.lerp(7.5, 11.8, norm);
-      this.ballPos.set(taker.x + dirX * 0.45, 1.72, taker.z + dirZ * 0.45);
-      this.kickBall(taker, dirX * spd, 2.8 + norm * 1.8, dirZ * spd, 0.48, 'throw_in');
+
+      const spd = THREE.MathUtils.lerp(8.2, 12.2, norm);
+      taker.z = signZ * (PITCH_HALF_Z - 0.12);
+      taker.prevZ = taker.z;
+      this.ballPos.set(
+        THREE.MathUtils.clamp(taker.x + dirX * 0.45, -PITCH_HALF_X + 1.0, PITCH_HALF_X - 1.0),
+        1.64,
+        signZ * (PITCH_HALF_Z - 0.48)
+      );
+      this.prevBallPos.copy(this.ballPos);
+      this.kickBall(taker, dirX * spd, 2.5 + norm * 1.6, dirZ * spd, 0.48, 'throw_in');
+      taker.touchCooldown = 0.45;
       if (team === 'home' && target) {
         this.passTargetPlayer = target;
         this.passTargetTimer = 1.5;
@@ -1825,15 +1876,25 @@ export class MatchEngine3D {
       this.commentary = `Ingooi van ${taker.name}!`;
     } else if (type === 'corner') {
       const boxSign = sp.spotX >= 0 ? 1 : -1;
-      const aimX = boxSign * (PITCH_HALF_X - 5.2) + (hasStickAim ? this.moveInput.x * 2.8 : 0);
-      const aimZ = hasStickAim ? this.moveInput.z * 5.2 : 0.2;
+      const aimX = THREE.MathUtils.clamp(
+        boxSign * (PITCH_HALF_X - 5.4) + (hasStickAim ? this.moveInput.x * 2.8 : 0),
+        -PITCH_HALF_X + 2.4,
+        PITCH_HALF_X - 2.4
+      );
+      const aimZ = THREE.MathUtils.clamp(
+        hasStickAim ? this.moveInput.z * 5.2 : 0.2,
+        -PITCH_HALF_Z + 3.2,
+        PITCH_HALF_Z - 3.2
+      );
       const dx = aimX - this.ballPos.x;
       const dz = aimZ - this.ballPos.z;
       const d = Math.hypot(dx, dz) || 1;
-      const spd = THREE.MathUtils.lerp(10.8, 14.8, norm);
-      const vy = isLob || action !== 'pass' ? 6.4 + norm * 2.1 : 3.4 + norm * 1.8;
+      const spd = THREE.MathUtils.lerp(11.0, 14.8, norm);
+      const vy = isLob || action !== 'pass' ? 6.2 + norm * 2.0 : 3.2 + norm * 1.7;
 
+      this.prevBallPos.copy(this.ballPos);
       this.kickBall(taker, (dx / d) * spd, vy, (dz / d) * spd, 0.85, 'pass');
+      taker.touchCooldown = 0.45;
       matchAudio.triggerHaptic(18);
       if (team === 'home') {
         const headerTarget = this.findClosestPlayerToPoint('home', aimX, aimZ, false, taker);
@@ -1854,7 +1915,9 @@ export class MatchEngine3D {
       dirZ /= d;
       const spd = THREE.MathUtils.lerp(13.2, 18.8, norm);
       const vy = isLob || action !== 'pass' ? 6.8 + norm * 2.4 : 1.8 + norm * 1.6;
+      this.prevBallPos.copy(this.ballPos);
       this.kickBall(taker, dirX * spd, vy, dirZ * spd, 0.9, 'shoot');
+      taker.touchCooldown = 0.45;
       if (team === 'home') {
         const rec =
           target ||
@@ -2126,6 +2189,10 @@ export class MatchEngine3D {
       return;
     }
 
+    if (this.outOfBoundsCooldown > 0) {
+      this.outOfBoundsCooldown = Math.max(0, this.outOfBoundsCooldown - dt);
+    }
+
     if (this.activeChargeType !== 'none') {
       this.chargeLevel = Math.min(1, this.chargeLevel + dt * 0.88);
     }
@@ -2138,15 +2205,22 @@ export class MatchEngine3D {
         if (this.setPiece.team === 'home') {
           this.controlledPlayer = taker;
           if (Math.hypot(this.moveInput.x, this.moveInput.z) > 0.16) {
-            taker.facing = Math.atan2(this.moveInput.x, this.moveInput.z);
+            if (this.setPiece.type === 'throwin') {
+              const signZ = this.setPiece.spotZ >= 0 ? 1 : -1;
+              const aimZ = signZ > 0 ? Math.min(this.moveInput.z, -0.35) : Math.max(this.moveInput.z, 0.35);
+              taker.facing = Math.atan2(this.moveInput.x, aimZ);
+            } else {
+              taker.facing = Math.atan2(this.moveInput.x, this.moveInput.z);
+            }
           }
           this.passCandidate = this.findBestPassTarget(taker, true);
         }
         if (this.setPiece.type === 'throwin') {
+          const signZ = this.setPiece.spotZ >= 0 ? 1 : -1;
           this.ballPos.set(
-            taker.x + Math.sin(taker.facing) * 0.25,
-            1.68,
-            taker.z + Math.cos(taker.facing) * 0.25
+            taker.x + Math.sin(taker.facing) * 0.20,
+            1.66,
+            signZ * (PITCH_HALF_Z + 0.14)
           );
         } else {
           this.ballPos.set(this.setPiece.spotX, BALL_RADIUS, this.setPiece.spotZ);
@@ -2962,20 +3036,24 @@ export class MatchEngine3D {
     if (this.ballPos.x > PITCH_HALF_X + BALL_RADIUS * 0.4) {
       if (inGoalMouthZ && underCrossbar) {
         this.handleGoalScored('home');
-      } else if (this.lastTouchTeam === 'away') {
-        this.startCornerKick('home', PITCH_HALF_X - 0.35, this.ballPos.z >= 0 ? PITCH_HALF_Z - 0.35 : -PITCH_HALF_Z + 0.35);
-      } else {
-        this.startGoalKick('away');
+      } else if (this.outOfBoundsCooldown <= 0) {
+        if (this.lastTouchTeam === 'away') {
+          this.startCornerKick('home', PITCH_HALF_X - 0.45, this.ballPos.z >= 0 ? PITCH_HALF_Z - 0.45 : -PITCH_HALF_Z + 0.45);
+        } else {
+          this.startGoalKick('away');
+        }
       }
     } else if (this.ballPos.x < -PITCH_HALF_X - BALL_RADIUS * 0.4) {
       if (inGoalMouthZ && underCrossbar) {
         this.handleGoalScored('away');
-      } else if (this.lastTouchTeam === 'home') {
-        this.startCornerKick('away', -PITCH_HALF_X + 0.35, this.ballPos.z >= 0 ? PITCH_HALF_Z - 0.35 : -PITCH_HALF_Z + 0.35);
-      } else {
-        this.startGoalKick('home');
+      } else if (this.outOfBoundsCooldown <= 0) {
+        if (this.lastTouchTeam === 'home') {
+          this.startCornerKick('away', -PITCH_HALF_X + 0.45, this.ballPos.z >= 0 ? PITCH_HALF_Z - 0.45 : -PITCH_HALF_Z + 0.45);
+        } else {
+          this.startGoalKick('home');
+        }
       }
-    } else if (Math.abs(this.ballPos.z) > PITCH_HALF_Z + BALL_RADIUS * 0.35) {
+    } else if (Math.abs(this.ballPos.z) > PITCH_HALF_Z + BALL_RADIUS * 0.35 && this.outOfBoundsCooldown <= 0) {
       const takerTeam = this.lastTouchTeam === 'home' ? 'away' : 'home';
       this.startThrowIn(takerTeam, this.ballPos.x, this.ballPos.z);
     }

@@ -45,6 +45,9 @@ export const SquadCardsView: React.FC<SquadCardsViewProps> = ({
           <p className="text-xs sm:text-sm text-slate-400 mt-1">
             Kapitein: <span className="text-[#F4C430] font-semibold">{captainName}</span> · Doelman: <span className="text-[#D4E830] font-semibold">{activeGoalieName}</span> · Basis: <span className="font-mono-num text-white">{starterIds.length}/8</span>
           </p>
+          <p className="text-[11px] sm:text-xs text-slate-400 mt-1">
+            <span className="text-[#F4C430] font-semibold">(C) +4 Bonus:</span> +4 op Snelheid, Schot, Pass &amp; Verdediging (basis +2), gouden band, altijd basis &amp; aftrap.
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">

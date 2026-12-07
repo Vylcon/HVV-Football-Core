@@ -3,6 +3,30 @@ class MatchAudioEngine {
   private muted = false;
   private voiceEnabled = true;
   private lastSpokenAt = 0;
+  private speechPrimed = false;
+  private cachedVoices: SpeechSynthesisVoice[] = [];
+  private voicesListenerBound = false;
+  private speakQueueTimer: number | null = null;
+
+  private initVoices(): void {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const synth = window.speechSynthesis;
+    const load = () => {
+      try {
+        const list = synth.getVoices();
+        if (list && list.length > 0) {
+          this.cachedVoices = list;
+        }
+      } catch {
+        // ignore
+      }
+    };
+    load();
+    if (!this.voicesListenerBound) {
+      this.voicesListenerBound = true;
+      synth.addEventListener?.('voiceschanged', load);
+    }
+  }
 
   private ensureContext(): AudioContext | null {
     if (this.muted || typeof window === 'undefined') return null;
@@ -21,15 +45,31 @@ class MatchAudioEngine {
 
   public unlock(): void {
     const ctx = this.ensureContext();
-    if (!ctx) return;
-    try {
-      const buffer = ctx.createBuffer(1, 1, 22050);
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      source.connect(ctx.destination);
-      source.start(0);
-    } catch {
-      // ignore iOS unlock edge cases
+    if (ctx) {
+      try {
+        const buffer = ctx.createBuffer(1, 1, 22050);
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(ctx.destination);
+        source.start(0);
+      } catch {
+        // ignore iOS unlock edge cases
+      }
+    }
+
+    this.initVoices();
+    if (!this.speechPrimed && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      this.speechPrimed = true;
+      try {
+        const synth = window.speechSynthesis;
+        synth.resume();
+        const prime = new SpeechSynthesisUtterance('');
+        prime.volume = 0;
+        prime.rate = 2;
+        synth.speak(prime);
+      } catch {
+        // ignore speech prime failure
+      }
     }
   }
 
@@ -59,33 +99,70 @@ class MatchAudioEngine {
     if (
       this.muted ||
       !this.voiceEnabled ||
+      !text.trim() ||
       typeof window === 'undefined' ||
       !('speechSynthesis' in window)
     ) {
       return;
     }
+
+    // Do not attempt speech before first user gesture; iOS/Android block un-primed synth
+    if (!this.speechPrimed) return;
+
     const now = performance.now();
-    if (!urgent && now - this.lastSpokenAt < 3400) return;
+    if (!urgent && now - this.lastSpokenAt < 3200) return;
     this.lastSpokenAt = now;
+
+    this.initVoices();
+
+    const triggerSpeak = () => {
+      try {
+        const synth = window.speechSynthesis;
+        if (synth.paused) synth.resume();
+
+        const voices = this.cachedVoices.length > 0 ? this.cachedVoices : synth.getVoices();
+        const nlVoice =
+          voices.find((v) => v.lang.toLowerCase().startsWith('nl-be')) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith('nl-nl')) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith('nl'));
+
+        const utt = new SpeechSynthesisUtterance(text);
+        if (nlVoice) {
+          utt.voice = nlVoice;
+          utt.lang = nlVoice.lang;
+        } else {
+          const fallback = voices.find((v) => v.default) || voices[0];
+          if (fallback) {
+            utt.voice = fallback;
+            utt.lang = fallback.lang;
+          } else {
+            utt.lang = 'nl-NL';
+          }
+        }
+        utt.rate = urgent ? 1.12 : 1.04;
+        utt.pitch = urgent ? 1.15 : 1.02;
+        utt.volume = 0.85;
+        synth.speak(utt);
+      } catch {
+        // ignore browser speech synthesis quirks
+      }
+    };
 
     try {
       const synth = window.speechSynthesis;
-      if (urgent) synth.cancel();
-      else if (synth.speaking) return;
-
-      const utt = new SpeechSynthesisUtterance(text);
-      const voices = synth.getVoices();
-      const nlVoice =
-        voices.find((v) => v.lang.toLowerCase().startsWith('nl-be')) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith('nl'));
-      if (nlVoice) utt.voice = nlVoice;
-      utt.lang = nlVoice?.lang || 'nl-BE';
-      utt.rate = urgent ? 1.14 : 1.05;
-      utt.pitch = urgent ? 1.18 : 1.02;
-      utt.volume = 0.72;
-      synth.speak(utt);
+      if (this.speakQueueTimer !== null) {
+        window.clearTimeout(this.speakQueueTimer);
+        this.speakQueueTimer = null;
+      }
+      if (urgent && (synth.speaking || synth.pending)) {
+        // Chrome drops utterances if speak() is called synchronously right after cancel()
+        synth.cancel();
+        this.speakQueueTimer = window.setTimeout(triggerSpeak, 50);
+      } else if (!synth.speaking && !synth.pending) {
+        triggerSpeak();
+      }
     } catch {
-      // ignore browser speech synthesis quirks
+      // ignore
     }
   }
 

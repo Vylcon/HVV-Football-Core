@@ -1,5 +1,5 @@
-import React from 'react';
-import { ChevronRight, Play, Shield, Trophy, Users } from 'lucide-react';
+import React, { useState } from 'react';
+import { ChevronRight, Info, Play, Shield, Trophy, Users } from 'lucide-react';
 import { assignStartersToFormation, HOUTHALEN_CLUB, LIMBURG_OPPONENTS } from '../data/houthalenSquad';
 import {
   FormationId,
@@ -47,6 +47,7 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
   onOpenCards,
 }) => {
   const captain = squad.find((p) => p.id === captainId) || squad[0];
+  const [showCaptainInfo, setShowCaptainInfo] = useState(false);
   const captainSeason = seasonStats.find((s) => s.playerId === captain.id);
   const activeGoalieId = starterIds[0] || 'robin';
   const activeGoalie = squad.find((p) => p.id === activeGoalieId) || squad[0];
@@ -228,14 +229,31 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
 
         {/* Right: Active Captain Card Spotlight */}
         <div className="lg:col-span-4 flex flex-col">
-          <div className="flex items-center justify-between mb-2.5 px-1">
+          <div className="flex items-center justify-between mb-2 px-1">
             <h2 className="font-display text-lg font-bold tracking-wide text-[#F4C430]">
               Gekozen Kapitein (C)
             </h2>
-            <span className="text-xs text-slate-400">
-              +4 Bonus voor aanvoerder
-            </span>
+            <button
+              type="button"
+              onClick={() => setShowCaptainInfo((v) => !v)}
+              aria-expanded={showCaptainInfo}
+              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#F4C430]/12 border border-[#F4C430]/35 text-xs font-semibold text-[#F4C430] inline-flex items-center gap-1.5 active:scale-95 transition-transform"
+            >
+              <Info className="w-3.5 h-3.5 shrink-0" />
+              <span>+4 Bonus</span>
+            </button>
           </div>
+          {showCaptainInfo && (
+            <div className="mb-2.5 rounded-xl bg-[#161E17] border border-[#F4C430]/45 px-3.5 py-2.5 text-xs text-slate-200 leading-relaxed space-y-1">
+              <p>
+                <span className="font-bold text-[#F4C430]">+4 op Snelheid, Schot, Pass &amp; Verdediging</span>{' '}
+                (gewone basisspelers krijgen +2).
+              </p>
+              <p className="text-slate-300">
+                Draagt de gouden aanvoerdersband, staat vast in de basisopstelling en start met de bal bij de aftrap.
+              </p>
+            </div>
+          )}
           <div className="flex-1">
             <PlayerCard
               player={captain}
@@ -246,6 +264,9 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
               onSelectCaptain={onSelectCaptain}
             />
           </div>
+          <p className="mt-2 px-1 text-[11px] text-slate-400 leading-snug">
+            +4 op Snelheid, Schot, Pass &amp; Verdediging · Gouden band · Altijd basis &amp; aftrap
+          </p>
         </div>
       </section>
 
