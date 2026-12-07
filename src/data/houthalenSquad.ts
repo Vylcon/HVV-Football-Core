@@ -28,11 +28,11 @@ export const HOUTHALEN_U12_SQUAD: PlayerProfile[] = [
     id: 'bajram',
     name: 'Bajram',
     number: 4,
-    role: 'VER',
-    ovr: 80,
-    attributes: { pace: 78, shooting: 64, passing: 76, dribbling: 74, defending: 83, physical: 82 },
+    role: 'AAN',
+    ovr: 81,
+    attributes: { pace: 83, shooting: 82, passing: 77, dribbling: 81, defending: 64, physical: 82 },
     avatar: { hairStyle: 'fade', hairColor: '#18181B', skinTone: '#E8B894', bootColor: '#2563EB' },
-    specialty: 'Slot op de deur',
+    specialty: 'Doelgericht & duelkracht',
   },
   {
     id: 'yunus',
@@ -68,11 +68,11 @@ export const HOUTHALEN_U12_SQUAD: PlayerProfile[] = [
     id: 'yahya',
     name: 'Yahya',
     number: 8,
-    role: 'MID',
+    role: 'DM',
     ovr: 81,
-    attributes: { pace: 80, shooting: 76, passing: 84, dribbling: 82, defending: 78, physical: 78 },
-    avatar: { hairStyle: 'curly', hairColor: '#171717', skinTone: '#DFB08C', bootColor: '#F59E0B' },
-    specialty: 'Steekpasses & reserve-keeper',
+    attributes: { pace: 76, shooting: 62, passing: 84, dribbling: 76, defending: 82, physical: 80 },
+    avatar: { hairStyle: 'curly', hairColor: '#171717', skinTone: '#DFB08C', bootColor: '#F59E0B', isGoalie: true },
+    specialty: 'Doelman & voetballend sterk',
   },
   {
     id: 'ilyas',
@@ -148,23 +148,23 @@ export const HOUTHALEN_U12_SQUAD: PlayerProfile[] = [
     id: 'mehdi',
     name: 'Mehdi',
     number: 12,
-    role: 'DM',
-    ovr: 79,
-    attributes: { pace: 75, shooting: 64, passing: 78, dribbling: 72, defending: 80, physical: 79 },
-    avatar: { hairStyle: 'short', hairColor: '#1C1917', skinTone: '#DCAC87', bootColor: '#22C55E', isGoalie: true },
-    specialty: 'Allround keeper',
+    role: 'MID',
+    ovr: 80,
+    attributes: { pace: 80, shooting: 74, passing: 81, dribbling: 80, defending: 74, physical: 78 },
+    avatar: { hairStyle: 'short', hairColor: '#1C1917', skinTone: '#DCAC87', bootColor: '#22C55E' },
+    specialty: 'Allround middenvelder',
   },
 ];
 
 export const DEFAULT_STARTER_IDS: string[] = [
   'robin',     // DM (Standaard)
-  'bajram',    // VER
+  'yunus',     // VER
   'bram',      // VER (Altijd verdediger)
-  'yahya',     // MID
+  'mehdi',     // MID
   'ilyas',     // MID
   'hanane',    // MID
   'elijah',    // AAN
-  'shpend',    // AAN
+  'bajram',    // AAN
 ];
 
 export const DEFAULT_CAPTAIN_ID = 'elijah';

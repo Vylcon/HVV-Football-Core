@@ -11,9 +11,10 @@ import {
   Timestamp,
   where,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { HOUTHALEN_U12_SQUAD } from '../data/houthalenSquad';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
+  CaptainLeaderboardStat,
   FormationId,
   LeaderboardEntry,
   LiveScoreboardState,
@@ -22,6 +23,31 @@ import {
 
 const LOCAL_ENTRIES_KEY = 'hvv_u12_leaderboard_entries_v1';
 const LOCAL_PLAYER_STATS_KEY = 'hvv_u12_player_stats_v1';
+const LOCAL_CAPTAIN_BOARD_KEY = 'hvv_u12_captain_board_v1';
+const LOCAL_DEVICE_ID_KEY = 'hvv_u12_device_id_v1';
+
+function isPermissionError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const msg = error.message.toLowerCase();
+  return msg.includes('permission') || msg.includes('insufficient');
+}
+
+function getActorUid(): string {
+  if (auth.currentUser?.uid && /^[a-zA-Z0-9_-]+$/.test(auth.currentUser.uid)) {
+    return auth.currentUser.uid;
+  }
+  try {
+    const existing = localStorage.getItem(LOCAL_DEVICE_ID_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{4,64}$/.test(existing)) {
+      return existing;
+    }
+    const created = `guest_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    localStorage.setItem(LOCAL_DEVICE_ID_KEY, created);
+    return created;
+  } catch {
+    return 'guest_device';
+  }
+}
 
 export function getLocalLeaderboardEntries(): LeaderboardEntry[] {
   try {
@@ -37,6 +63,62 @@ export function getLocalLeaderboardEntries(): LeaderboardEntry[] {
 function setLocalLeaderboardEntries(entries: LeaderboardEntry[]) {
   try {
     localStorage.setItem(LOCAL_ENTRIES_KEY, JSON.stringify(entries.slice(0, 60)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function getLocalCaptainLeaderboard(): CaptainLeaderboardStat[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_CAPTAIN_BOARD_KEY);
+    const map = new Map<string, CaptainLeaderboardStat>();
+    if (raw) {
+      const parsed = JSON.parse(raw) as CaptainLeaderboardStat[];
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          map.set(item.playerId, item);
+        }
+      }
+    }
+    return HOUTHALEN_U12_SQUAD.map((p) => {
+      return (
+        map.get(p.id) || {
+          playerId: p.id,
+          playerName: p.name,
+          teamCode: 'HVV_U12',
+          captainPoints: 0,
+          bestMatchPoints: 0,
+          captainMatches: 0,
+          captainWins: 0,
+          captainDraws: 0,
+          goalsScored: 0,
+          goalsConceded: 0,
+          cleanSheets: 0,
+          lastOpponent: '-',
+        }
+      );
+    });
+  } catch {
+    return HOUTHALEN_U12_SQUAD.map((p) => ({
+      playerId: p.id,
+      playerName: p.name,
+      teamCode: 'HVV_U12',
+      captainPoints: 0,
+      bestMatchPoints: 0,
+      captainMatches: 0,
+      captainWins: 0,
+      captainDraws: 0,
+      goalsScored: 0,
+      goalsConceded: 0,
+      cleanSheets: 0,
+      lastOpponent: '-',
+    }));
+  }
+}
+
+function setLocalCaptainLeaderboard(stats: CaptainLeaderboardStat[]) {
+  try {
+    localStorage.setItem(LOCAL_CAPTAIN_BOARD_KEY, JSON.stringify(stats));
   } catch {
     // ignore storage quota errors
   }
@@ -137,15 +219,72 @@ export async function fetchLeaderboardEntries(): Promise<LeaderboardEntry[]> {
 
     const cloudIds = new Set(cloud.map((c) => c.id));
     const unsyncedLocal = local.filter((l) => l.pendingSync && !cloudIds.has(l.id));
-    const merged = [...cloud, ...unsyncedLocal].sort(
-      (a, b) => b.pointsEarned - a.pointsEarned || b.createdAtMs - a.createdAtMs
+    return [...cloud, ...unsyncedLocal].sort(
+      (a, b) => b.createdAtMs - a.createdAtMs || b.pointsEarned - a.pointsEarned
     );
-    return merged;
   } catch (error) {
-    if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
+    if (isPermissionError(error)) {
       handleFirestoreError(error, OperationType.LIST, path);
     }
-    return local.sort((a, b) => b.pointsEarned - a.pointsEarned || b.createdAtMs - a.createdAtMs);
+    return local.sort((a, b) => b.createdAtMs - a.createdAtMs || b.pointsEarned - a.pointsEarned);
+  }
+}
+
+export async function fetchCaptainLeaderboard(): Promise<CaptainLeaderboardStat[]> {
+  const path = 'captainLeaderboard';
+  const local = getLocalCaptainLeaderboard();
+  try {
+    const q = query(
+      collection(db, path),
+      where('teamCode', '==', 'HVV_U12'),
+      limit(20)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) {
+      return local;
+    }
+    const cloudMap = new Map<string, CaptainLeaderboardStat>();
+    for (const d of snap.docs) {
+      const data = d.data();
+      cloudMap.set(d.id, {
+        playerId: String(data.playerId || d.id),
+        playerName: String(data.playerName || d.id),
+        teamCode: 'HVV_U12',
+        captainPoints: Number(data.captainPoints || 0),
+        bestMatchPoints: Number(data.bestMatchPoints || 0),
+        captainMatches: Number(data.captainMatches || 0),
+        captainWins: Number(data.captainWins || 0),
+        captainDraws: Number(data.captainDraws || 0),
+        goalsScored: Number(data.goalsScored || 0),
+        goalsConceded: Number(data.goalsConceded || 0),
+        cleanSheets: Number(data.cleanSheets || 0),
+        lastOpponent: String(data.lastOpponent || '-'),
+      });
+    }
+    return HOUTHALEN_U12_SQUAD.map((p) => {
+      const c = cloudMap.get(p.id);
+      const l = local.find((x) => x.playerId === p.id);
+      if (c && l) {
+        return {
+          ...c,
+          captainPoints: Math.max(c.captainPoints, l.captainPoints),
+          bestMatchPoints: Math.max(c.bestMatchPoints, l.bestMatchPoints),
+          captainMatches: Math.max(c.captainMatches, l.captainMatches),
+          captainWins: Math.max(c.captainWins, l.captainWins),
+          captainDraws: Math.max(c.captainDraws, l.captainDraws),
+          goalsScored: Math.max(c.goalsScored, l.goalsScored),
+          goalsConceded: Math.max(c.goalsConceded, l.goalsConceded),
+          cleanSheets: Math.max(c.cleanSheets, l.cleanSheets),
+          lastOpponent: c.captainMatches >= l.captainMatches ? c.lastOpponent : l.lastOpponent,
+        };
+      }
+      return c || l!;
+    });
+  } catch (error) {
+    if (isPermissionError(error)) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+    return local;
   }
 }
 
@@ -198,7 +337,7 @@ export async function fetchPlayerSeasonStats(): Promise<PlayerSeasonStat[]> {
       return c || l!;
     });
   } catch (error) {
-    if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
+    if (isPermissionError(error)) {
       handleFirestoreError(error, OperationType.LIST, path);
     }
     return local;
@@ -216,6 +355,58 @@ export function calculateMatchPoints(state: LiveScoreboardState, mode: 'friendly
   return Math.min(pts, 1000);
 }
 
+async function incrementCaptainLeaderboardInCloud(entry: LeaderboardEntry): Promise<void> {
+  const capRef = doc(db, 'captainLeaderboard', entry.captainId);
+  const won = entry.homeScore > entry.awayScore;
+  const draw = entry.homeScore === entry.awayScore;
+  const cleanSheet = entry.awayScore === 0;
+  const goalsFor = Math.min(50, Math.max(0, entry.homeScore));
+  const goalsAgainst = Math.min(50, Math.max(0, entry.awayScore));
+  const lastOpponent = (entry.opponentName.trim() || 'Tegenstander').slice(0, 48);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(capRef);
+      if (!snap.exists()) {
+        tx.set(capRef, {
+          playerId: entry.captainId,
+          playerName: entry.captainName.slice(0, 32),
+          teamCode: 'HVV_U12',
+          captainPoints: entry.pointsEarned,
+          bestMatchPoints: entry.pointsEarned,
+          captainMatches: 1,
+          captainWins: won ? 1 : 0,
+          captainDraws: draw ? 1 : 0,
+          goalsScored: goalsFor,
+          goalsConceded: goalsAgainst,
+          cleanSheets: cleanSheet ? 1 : 0,
+          lastOpponent,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const prev = snap.data();
+        tx.update(capRef, {
+          captainPoints: Number(prev.captainPoints || 0) + entry.pointsEarned,
+          bestMatchPoints: Math.max(Number(prev.bestMatchPoints || 0), entry.pointsEarned),
+          captainMatches: Number(prev.captainMatches || 0) + 1,
+          captainWins: Number(prev.captainWins || 0) + (won ? 1 : 0),
+          captainDraws: Number(prev.captainDraws || 0) + (draw ? 1 : 0),
+          goalsScored: Number(prev.goalsScored || 0) + goalsFor,
+          goalsConceded: Number(prev.goalsConceded || 0) + goalsAgainst,
+          cleanSheets: Number(prev.cleanSheets || 0) + (cleanSheet ? 1 : 0),
+          lastOpponent,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch (error) {
+    if (isPermissionError(error)) {
+      handleFirestoreError(error, OperationType.WRITE, `captainLeaderboard/${entry.captainId}`);
+    }
+    throw error;
+  }
+}
+
 export async function recordMatchResult(params: {
   scoreboard: LiveScoreboardState;
   mode: 'friendly' | 'tournament';
@@ -223,7 +414,7 @@ export async function recordMatchResult(params: {
   coachLabel?: string;
 }): Promise<{ entry: LeaderboardEntry; syncedToCloud: boolean }> {
   const { scoreboard, mode, tournamentStage, coachLabel } = params;
-  const user = auth.currentUser;
+  const actorUid = getActorUid();
 
   const sortedStats = [...scoreboard.playerStats].sort((a, b) => b.rating - a.rating || b.goals - a.goals);
   const mvp = sortedStats[0];
@@ -233,23 +424,22 @@ export async function recordMatchResult(params: {
 
   const cleanDisplayName = (
     coachLabel?.trim() ||
-    user?.displayName?.split(' ')[0] ||
-    `Team ${scoreboard.activeCaptainName}`
+    `Kapitein ${scoreboard.activeCaptainName}`
   ).slice(0, 48);
 
   const entry: LeaderboardEntry = {
     id: entryId,
-    authorUid: user?.uid || 'local-device',
+    authorUid: actorUid,
     displayName: cleanDisplayName,
     captainId: scoreboard.activeCaptainId,
-    captainName: scoreboard.activeCaptainName,
-    opponentName: scoreboard.opponentName.slice(0, 48),
+    captainName: scoreboard.activeCaptainName.slice(0, 32),
+    opponentName: (scoreboard.opponentName.trim() || 'Tegenstander').slice(0, 48),
     homeScore: Math.min(50, Math.max(0, Math.round(scoreboard.homeScore))),
     awayScore: Math.min(50, Math.max(0, Math.round(scoreboard.awayScore))),
     matchDurationSeconds: Math.min(3600, Math.max(10, Math.round(scoreboard.totalMatchSeconds))),
     mode,
-    tournamentStage: tournamentStage.slice(0, 40),
-    mvpPlayerName: mvpPlayerName.slice(0, 32),
+    tournamentStage: (tournamentStage.trim() || 'Vriendschappelijk').slice(0, 40),
+    mvpPlayerName: (mvpPlayerName.trim() || scoreboard.activeCaptainName).slice(0, 32),
     pointsEarned,
     possessionPct: Math.min(100, Math.max(0, Math.round(scoreboard.homePossessionPct))),
     shots: Math.min(200, Math.max(0, Math.round(scoreboard.homeShots))),
@@ -259,15 +449,36 @@ export async function recordMatchResult(params: {
     pendingSync: true,
   };
 
-  // Update local season stats immediately
-  const won = scoreboard.homeScore > scoreboard.awayScore;
-  const cleanSheet = scoreboard.awayScore === 0;
+  const won = entry.homeScore > entry.awayScore;
+  const draw = entry.homeScore === entry.awayScore;
+  const cleanSheet = entry.awayScore === 0;
+
+  // 1. Update local captain leaderboard immediately
+  const localCapBoard = getLocalCaptainLeaderboard();
+  const updatedCapBoard = localCapBoard.map((row) => {
+    if (row.playerId !== entry.captainId) return row;
+    return {
+      ...row,
+      captainPoints: row.captainPoints + entry.pointsEarned,
+      bestMatchPoints: Math.max(row.bestMatchPoints, entry.pointsEarned),
+      captainMatches: row.captainMatches + 1,
+      captainWins: row.captainWins + (won ? 1 : 0),
+      captainDraws: row.captainDraws + (draw ? 1 : 0),
+      goalsScored: row.goalsScored + entry.homeScore,
+      goalsConceded: row.goalsConceded + entry.awayScore,
+      cleanSheets: row.cleanSheets + (cleanSheet ? 1 : 0),
+      lastOpponent: entry.opponentName,
+    };
+  });
+  setLocalCaptainLeaderboard(updatedCapBoard);
+
+  // 2. Update local player season stats immediately
   const localStats = getLocalPlayerSeasonStats();
   const updatedLocalStats = localStats.map((stat) => {
     const matchStat = scoreboard.playerStats.find((ps) => ps.playerId === stat.playerId);
     if (!matchStat) return stat;
     const isMvp = mvp?.playerId === stat.playerId;
-    const mvpGain = Math.min(100, (matchStat.goals * 15) + (matchStat.assists * 10) + (won ? 12 : 4) + (isMvp ? 20 : 0));
+    const mvpGain = Math.min(100, matchStat.goals * 15 + matchStat.assists * 10 + (won ? 12 : 4) + (isMvp ? 20 : 0));
     return {
       ...stat,
       goals: stat.goals + Math.min(20, matchStat.goals),
@@ -282,15 +493,17 @@ export async function recordMatchResult(params: {
   });
   setLocalPlayerSeasonStats(updatedLocalStats);
 
-  // Save locally first
+  // 3. Save match entry locally first
   const prevEntries = getLocalLeaderboardEntries();
   setLocalLeaderboardEntries([entry, ...prevEntries]);
 
-  if (!user || !user.emailVerified) {
-    return { entry, syncedToCloud: false };
-  }
-
-  const synced = await syncEntryToCloud(entry, scoreboard, mvp?.playerId || scoreboard.activeCaptainId);
+  // 4. Sync directly to Firebase without requiring login
+  const synced = await syncEntryToCloud(
+    entry,
+    scoreboard,
+    mvp?.playerId || scoreboard.activeCaptainId,
+    actorUid
+  );
   if (synced) {
     entry.pendingSync = false;
     setLocalLeaderboardEntries([entry, ...prevEntries]);
@@ -301,15 +514,13 @@ export async function recordMatchResult(params: {
 async function syncEntryToCloud(
   entry: LeaderboardEntry,
   scoreboard: LiveScoreboardState,
-  mvpPlayerId: string
+  mvpPlayerId: string,
+  actorUid: string
 ): Promise<boolean> {
-  const user = auth.currentUser;
-  if (!user || !user.emailVerified) return false;
-
   const entryPath = `leaderboardEntries/${entry.id}`;
   try {
     await setDoc(doc(db, 'leaderboardEntries', entry.id), {
-      authorUid: user.uid,
+      authorUid: actorUid,
       displayName: entry.displayName,
       captainId: entry.captainId,
       captainName: entry.captainName,
@@ -328,10 +539,21 @@ async function syncEntryToCloud(
       createdAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, entryPath);
+    if (isPermissionError(error)) {
+      handleFirestoreError(error, OperationType.CREATE, entryPath);
+    }
+    return false;
   }
 
-  // Update each participating U12 player's season stats transactionally
+  try {
+    await incrementCaptainLeaderboardInCloud(entry);
+  } catch (error) {
+    if (isPermissionError(error)) {
+      throw error;
+    }
+    return false;
+  }
+
   const won = scoreboard.homeScore > scoreboard.awayScore;
   const cleanSheet = scoreboard.awayScore === 0;
   for (const ps of scoreboard.playerStats) {
@@ -360,7 +582,7 @@ async function syncEntryToCloud(
             captainAppearances: ps.isCaptain ? 1 : 0,
             mvpAwards: isMvp ? 1 : 0,
             mvpPoints: mvpGain,
-            lastUpdatedByUid: user.uid,
+            lastUpdatedByUid: actorUid,
             updatedAt: serverTimestamp(),
           });
         } else {
@@ -374,13 +596,16 @@ async function syncEntryToCloud(
             captainAppearances: Number(prev.captainAppearances || 0) + (ps.isCaptain ? 1 : 0),
             mvpAwards: Number(prev.mvpAwards || 0) + (isMvp ? 1 : 0),
             mvpPoints: Number(prev.mvpPoints || 0) + mvpGain,
-            lastUpdatedByUid: user.uid,
+            lastUpdatedByUid: actorUid,
             updatedAt: serverTimestamp(),
           });
         }
       });
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `playerSeasonStats/${ps.playerId}`);
+      if (isPermissionError(error)) {
+        handleFirestoreError(error, OperationType.WRITE, `playerSeasonStats/${ps.playerId}`);
+      }
+      // Continue remaining stats gracefully if network drops mid-loop
     }
   }
 
@@ -388,9 +613,7 @@ async function syncEntryToCloud(
 }
 
 export async function syncPendingLocalEntries(): Promise<number> {
-  const user = auth.currentUser;
-  if (!user || !user.emailVerified) return 0;
-
+  const actorUid = getActorUid();
   const entries = getLocalLeaderboardEntries();
   const pending = entries.filter((e) => e.pendingSync);
   if (pending.length === 0) return 0;
@@ -402,7 +625,7 @@ export async function syncPendingLocalEntries(): Promise<number> {
     if (!item.pendingSync) continue;
     try {
       await setDoc(doc(db, 'leaderboardEntries', item.id), {
-        authorUid: user.uid,
+        authorUid: actorUid,
         displayName: item.displayName,
         captainId: item.captainId,
         captainName: item.captainName,
@@ -420,10 +643,14 @@ export async function syncPendingLocalEntries(): Promise<number> {
         isPublic: true,
         createdAt: serverTimestamp(),
       });
-      updated[i] = { ...item, authorUid: user.uid, pendingSync: false };
+      await incrementCaptainLeaderboardInCloud(item);
+      updated[i] = { ...item, authorUid: actorUid, pendingSync: false };
       count++;
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `leaderboardEntries/${item.id}`);
+      if (isPermissionError(error)) {
+        handleFirestoreError(error, OperationType.CREATE, `leaderboardEntries/${item.id}`);
+      }
+      break;
     }
   }
   setLocalLeaderboardEntries(updated);
@@ -447,7 +674,9 @@ export async function saveUserSquadConfig(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    if (isPermissionError(error)) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
   }
 }
 
@@ -469,6 +698,9 @@ export async function loadUserSquadConfig(): Promise<{
       starterIds: Array.isArray(data.starterIds) ? data.starterIds.slice(0, 8) : [],
     };
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
+    if (isPermissionError(error)) {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+    return null;
   }
 }

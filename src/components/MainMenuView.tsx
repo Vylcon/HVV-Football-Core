@@ -250,7 +250,7 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
                 (gewone basisspelers krijgen +2).
               </p>
               <p className="text-slate-300">
-                Draagt de gouden aanvoerdersband, staat vast in de basisopstelling en start met de bal bij de aftrap.
+                Draagt de gouden aanvoerdersband, staat vast in de basisopstelling, start met de bal bij de aftrap en spaart alle punten voor jouw naam op het Leaderboard (zonder inloggen).
               </p>
             </div>
           )}
@@ -265,7 +265,7 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
             />
           </div>
           <p className="mt-2 px-1 text-[11px] text-slate-400 leading-snug">
-            +4 op Snelheid, Schot, Pass &amp; Verdediging · Gouden band · Altijd basis &amp; aftrap
+            +4 op Snelheid, Schot, Pass &amp; Verdediging · Gouden band · Scoor punten voor jouw naam op het Leaderboard
           </p>
         </div>
       </section>

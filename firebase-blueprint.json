@@ -2,7 +2,7 @@
   "entities": {
     "LeaderboardEntry": {
       "title": "LeaderboardEntry",
-      "description": "A verified match or tournament result recorded for the Houthalen VV U12 team leaderboard.",
+      "description": "A match or tournament result recorded for the Houthalen VV U12 team leaderboard without requiring login.",
       "type": "object",
       "properties": {
         "authorUid": {
@@ -93,6 +93,76 @@
         "passesCompleted",
         "isPublic",
         "createdAt"
+      ]
+    },
+    "CaptainLeaderboardEntry": {
+      "title": "CaptainLeaderboardEntry",
+      "description": "Shared captain-based leaderboard record for an official Houthalen VV U12 player, updated automatically without login.",
+      "type": "object",
+      "properties": {
+        "playerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "teamCode": {
+          "type": "string",
+          "enum": ["HVV_U12"]
+        },
+        "captainPoints": {
+          "type": "integer"
+        },
+        "bestMatchPoints": {
+          "type": "integer"
+        },
+        "captainMatches": {
+          "type": "integer"
+        },
+        "captainWins": {
+          "type": "integer"
+        },
+        "captainDraws": {
+          "type": "integer"
+        },
+        "goalsScored": {
+          "type": "integer"
+        },
+        "goalsConceded": {
+          "type": "integer"
+        },
+        "cleanSheets": {
+          "type": "integer"
+        },
+        "lastOpponent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "playerId",
+        "playerName",
+        "teamCode",
+        "captainPoints",
+        "bestMatchPoints",
+        "captainMatches",
+        "captainWins",
+        "captainDraws",
+        "goalsScored",
+        "goalsConceded",
+        "cleanSheets",
+        "lastOpponent",
+        "updatedAt"
       ]
     },
     "PlayerSeasonStat": {
@@ -201,15 +271,19 @@
   "firestore": {
     "/leaderboardEntries/{entryId}": {
       "schema": { "$ref": "#/entities/LeaderboardEntry" },
-      "description": "Publicly readable team leaderboard entries; authenticated verified users can create their own match records."
+      "description": "Publicly readable and append-only match records; validated by schema without requiring login."
+    },
+    "/captainLeaderboard/{playerId}": {
+      "schema": { "$ref": "#/entities/CaptainLeaderboardEntry" },
+      "description": "Shared captain-based leaderboard for each of the 14 Houthalen VV U12 players, updated automatically after each match without login."
     },
     "/playerSeasonStats/{playerId}": {
       "schema": { "$ref": "#/entities/PlayerSeasonStat" },
-      "description": "Aggregated career/season performance statistics for each of the 14 Houthalen VV U12 players."
+      "description": "Aggregated career/season performance statistics for each of the 14 Houthalen VV U12 players, updated without login."
     },
     "/userConfigs/{userId}": {
       "schema": { "$ref": "#/entities/UserSquadConfig" },
-      "description": "Per-user captain, formation, and starting 8 preferences."
+      "description": "Per-user optional captain, formation, and starting 8 preferences."
     }
   }
 }

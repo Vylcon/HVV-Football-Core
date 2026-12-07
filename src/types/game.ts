@@ -90,6 +90,7 @@ export interface LiveScoreboardState {
   controlledPlayerNumber: number;
   controlledStamina: number;
   homeHasBall: boolean;
+  canHeader: boolean;
   shotCharge: number;
   chargeAction: 'none' | 'shot' | 'pass' | 'through' | 'lob';
   chargeLob: boolean;
@@ -191,4 +192,19 @@ export interface PlayerSeasonStat {
   mvpPoints: number;
 }
 
-export type AppTab = 'menu' | 'cards' | 'tournament' | 'leaderboard' | 'github';
+export interface CaptainLeaderboardStat {
+  playerId: string;
+  playerName: string;
+  teamCode: 'HVV_U12';
+  captainPoints: number;
+  bestMatchPoints: number;
+  captainMatches: number;
+  captainWins: number;
+  captainDraws: number;
+  goalsScored: number;
+  goalsConceded: number;
+  cleanSheets: number;
+  lastOpponent: string;
+}
+
+export type AppTab = 'menu' | 'cards' | 'tournament' | 'leaderboard';

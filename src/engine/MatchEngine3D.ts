@@ -291,6 +291,7 @@ export class MatchEngine3D {
   private activeChargeLob = false;
   private chargeLevel = 0;
   private tackleQueued = false;
+  private pendingHeader: { action: 'shot' | 'pass' | 'through'; power: number; timer: number } | null = null;
   private kickoffWhistlePending = false;
   private idleInputTimer = 0;
   private lastHudEmit = 0;
@@ -953,6 +954,26 @@ export class MatchEngine3D {
     this.sprintHeld = held;
   }
 
+  private isBallInHeaderRange(distBall: number): boolean {
+    return (
+      !this.controlledPlayer.isGK &&
+      distBall < 3.05 &&
+      this.ballPos.y >= 0.78 &&
+      this.ballPos.y <= 2.95
+    );
+  }
+
+  private isHeaderApproachable(distBall: number): boolean {
+    return (
+      !this.controlledPlayer.isGK &&
+      this.setPiece.type === 'none' &&
+      !this.gkHolder &&
+      distBall < 6.4 &&
+      this.ballPos.y >= 0.72 &&
+      this.ballPos.y <= 4.6
+    );
+  }
+
   public startActionCharge(type: 'shot' | 'pass' | 'through' | 'lob', isLob = false): void {
     if (this.status !== 'playing' || this.goalResetTimer > 0) return;
     this.idleInputTimer = 0;
@@ -966,13 +987,14 @@ export class MatchEngine3D {
         this.controlledPlayer.x - this.ballPos.x,
         this.controlledPlayer.z - this.ballPos.z
       );
-      const canReach = distBall < 2.45 && this.ballPos.y < 2.25;
+      const canReach = distBall < 2.65 && this.ballPos.y < 2.55;
+      const canHeadSoon = this.isHeaderApproachable(distBall);
       const isHomeIncoming =
         this.lastTouchTeam === 'home' &&
         this.ballVel.lengthSq() > 1.5 &&
-        distBall < 4.6;
+        distBall < 5.0;
 
-      if (type === 'pass' && !canReach && !isHomeIncoming) {
+      if (type === 'pass' && !canReach && !canHeadSoon && !isHomeIncoming) {
         const closest = this.findClosestPlayerToBall('home', false, this.controlledPlayer);
         if (closest) this.controlledPlayer = closest;
         this.activeChargeType = 'none';
@@ -1032,6 +1054,29 @@ export class MatchEngine3D {
       return;
     }
 
+    const p = this.controlledPlayer;
+    const distBall = Math.hypot(p.x - this.ballPos.x, p.z - this.ballPos.z);
+    if (this.isBallInHeaderRange(distBall)) {
+      this.pendingHeader = null;
+      if (action === 'pass' || action === 'through') {
+        this.executeHeaderPass(p, power, action === 'through');
+      } else {
+        this.executeHeaderShot(p, power);
+      }
+      this.emitHud(true);
+      return;
+    }
+
+    if (this.isHeaderApproachable(distBall) && action !== 'lob') {
+      this.pendingHeader = {
+        action: action === 'pass' || action === 'through' ? action : 'shot',
+        power,
+        timer: 0.58,
+      };
+      this.emitHud(true);
+      return;
+    }
+
     if (action === 'shot') {
       this.executeShotOrTackle(power, isLob);
     } else if (action === 'pass') {
@@ -1039,7 +1084,6 @@ export class MatchEngine3D {
     } else if (action === 'through') {
       this.executePlayerPass(power, true, isLob);
     } else if (action === 'lob') {
-      const p = this.controlledPlayer;
       const inShootingZone = p.x > 11.5 && Math.abs(p.z) < 12.8;
       if (inShootingZone) {
         this.executeShotOrTackle(power, true);
@@ -1354,10 +1398,102 @@ export class MatchEngine3D {
     }
   }
 
+  private executeHeaderPass(p: SimPlayer, power: number, isThrough: boolean): void {
+    const target = this.findBestPassTarget(p, false);
+    const inputMag = Math.hypot(this.moveInput.x, this.moveInput.z);
+    let dirX = inputMag > 0.2 ? this.moveInput.x / inputMag : Math.sin(p.facing);
+    let dirZ = inputMag > 0.2 ? this.moveInput.z / inputMag : Math.cos(p.facing);
+
+    if (target) {
+      const leadX = isThrough ? 2.6 : target.vx * 0.28;
+      const leadZ = target.vz * 0.28;
+      const dx = target.x + leadX - this.ballPos.x;
+      const dz = target.z + leadZ - this.ballPos.z;
+      const dist = Math.hypot(dx, dz) || 1;
+      dirX = dx / dist;
+      dirZ = dz / dist;
+      if (!target.isGK) {
+        this.passTargetPlayer = target;
+        this.passTargetTimer = 1.4;
+        this.controlledPlayer = target;
+      }
+    }
+
+    p.facing = Math.atan2(dirX, dirZ);
+    const norm = THREE.MathUtils.clamp(power / 0.82, 0.22, 1.0);
+    const speed = THREE.MathUtils.lerp(8.4, 13.8, norm);
+    const vy = 1.4 + norm * 1.4;
+
+    this.kickBall(p, dirX * speed, vy, dirZ * speed, 0.78, 'header');
+    this.homePasses++;
+    const st = this.playerStatsMap.get(p.id);
+    if (st) st.passes++;
+    this.addPlayerRating(p.id, 0.12);
+    matchAudio.triggerHaptic(16);
+    this.commentary = target
+      ? `Knappe koppass van ${p.name} naar ${target.name}!`
+      : `${p.name} kopt de bal door!`;
+    matchAudio.speakCommentary(this.commentary);
+  }
+
+  private executeHeaderShot(p: SimPlayer, power: number): void {
+    const isDefensiveHalf = p.x < -3.0;
+    const overcharged = power > 0.86;
+    const excess = overcharged ? (power - 0.86) / 0.14 : 0;
+    const norm = THREE.MathUtils.clamp(power / 0.82, 0.25, 1.0);
+
+    if (isDefensiveHalf) {
+      const clearZ = Math.abs(this.moveInput.z) > 0.2 ? this.moveInput.z * 8.0 : Math.sign(p.z || 1) * 6.5;
+      const dx = 8.0 - this.ballPos.x;
+      const dz = clearZ - this.ballPos.z;
+      const dist = Math.hypot(dx, dz) || 1;
+      const clearSpeed = 12.2 + norm * 4.4;
+      p.facing = Math.atan2(dx, dz);
+      this.kickBall(p, (dx / dist) * clearSpeed, 3.4 + norm * 1.8, (dz / dist) * clearSpeed, 0.85, 'header');
+      this.homeTackles++;
+      const st = this.playerStatsMap.get(p.id);
+      if (st) st.tackles++;
+      this.addPlayerRating(p.id, 0.16);
+      matchAudio.triggerHaptic(18);
+      this.commentary = `${p.name} kopt de bal knap weg uit het gevaar!`;
+      matchAudio.speakCommentary(this.commentary);
+      return;
+    }
+
+    const aimInputZ = Math.abs(this.moveInput.z) > 0.08 ? this.moveInput.z : this.smoothInputZ;
+    const aimZ = THREE.MathUtils.clamp(aimInputZ * 3.1, -3.1, 3.1);
+    const sprayZ = overcharged ? (Math.random() - 0.5) * (1.8 + excess * 2.6) : 0;
+
+    const dx = PITCH_HALF_X + 0.5 - this.ballPos.x;
+    const dz = aimZ + sprayZ - this.ballPos.z;
+    const dist = Math.hypot(dx, dz) || 1;
+    const shotSpeed = 11.4 + norm * 6.6 + (p.shootStat - 75) * 0.05;
+    const loft = overcharged ? 4.4 + excess * 3.4 : 0.35 + norm * 1.25;
+
+    p.facing = Math.atan2(dx, dz);
+    this.kickBall(p, (dx / dist) * shotSpeed, loft, (dz / dist) * shotSpeed, 0.94, 'header');
+    this.homeShots++;
+    if (!overcharged && Math.abs(aimZ) <= GOAL_HALF_Z) {
+      this.homeShotsOnTarget++;
+    }
+    const st = this.playerStatsMap.get(p.id);
+    if (st) st.shots++;
+    this.addPlayerRating(p.id, overcharged ? 0.04 : 0.16);
+    matchAudio.triggerHaptic(22);
+    this.commentary = overcharged
+      ? `${p.name} kopt net over de lat!`
+      : `KOPBAL van ${p.name} richting doel!`;
+    matchAudio.speakCommentary(this.commentary);
+  }
+
   private executePlayerPass(power: number, isThrough: boolean, isLob: boolean): void {
     const p = this.controlledPlayer;
     const distBall = Math.hypot(p.x - this.ballPos.x, p.z - this.ballPos.z);
-    if (distBall > 2.35 || this.ballPos.y >= 1.65) {
+    if (this.isBallInHeaderRange(distBall)) {
+      this.executeHeaderPass(p, power, isThrough);
+      return;
+    }
+    if (distBall > 2.45 || this.ballPos.y >= 1.65) {
       if (isThrough) {
         this.performSlidingTackle(p);
       } else {
@@ -1397,7 +1533,7 @@ export class MatchEngine3D {
       dirZ = sz;
 
       speed = (isLob ? 13.6 : isThrough ? 18.0 : 16.4) + excess * 4.4;
-      vy = isLob ? 9.2 + excess * 3.6 : isThrough ? 3.1 : 1.35 + excess * 1.4;
+      vy = isLob ? 10.4 + excess * 3.2 : isThrough ? 3.1 : 1.35 + excess * 1.4;
       this.passTargetPlayer = null;
       this.passTargetTimer = 0;
       this.commentary = `Veel te hard gepasst van ${p.name}!`;
@@ -1406,7 +1542,12 @@ export class MatchEngine3D {
       if (isLob) {
         const baseDist = target ? Math.hypot(target.x - this.ballPos.x, target.z - this.ballPos.z) : 13;
         speed = THREE.MathUtils.clamp(5.8 + norm * 6.8 + baseDist * 0.10, 6.4, 13.0);
-        vy = 5.4 + norm * 4.0;
+        const tFlight = THREE.MathUtils.clamp(baseDist / Math.max(5.5, speed * 0.90), 0.55, 1.75);
+        vy = THREE.MathUtils.clamp(
+          (1.48 - this.ballPos.y + 0.5 * 18.5 * tFlight * tFlight) / tFlight,
+          5.8,
+          13.6
+        );
         this.commentary = target
           ? `Fraaie boogpass van ${p.name} op ${target.name}!`
           : `Hoge lobpass van ${p.name}!`;
@@ -1424,7 +1565,7 @@ export class MatchEngine3D {
 
       if (target && !target.isGK) {
         this.passTargetPlayer = target;
-        this.passTargetTimer = 1.65;
+        this.passTargetTimer = isLob ? 2.1 : 1.65;
         this.controlledPlayer = target;
       } else {
         this.passTargetPlayer = null;
@@ -1444,7 +1585,11 @@ export class MatchEngine3D {
     const p = this.controlledPlayer;
     const distBall = Math.hypot(p.x - this.ballPos.x, p.z - this.ballPos.z);
 
-    const isAerialHeader = this.ballPos.y >= 1.08 && this.ballPos.y < 2.25;
+    if (this.isBallInHeaderRange(distBall)) {
+      this.executeHeaderShot(p, power);
+      return;
+    }
+
     if (distBall < 2.45 && this.ballPos.y < 2.25) {
       const aimInputZ = Math.abs(this.moveInput.z) > 0.08 ? this.moveInput.z : this.smoothInputZ;
       const aimZ = THREE.MathUtils.clamp(aimInputZ * 3.1, -3.1, 3.1);
@@ -1459,13 +1604,7 @@ export class MatchEngine3D {
       let shotSpeed: number;
       let loft: number;
 
-      if (isAerialHeader) {
-        const norm = THREE.MathUtils.clamp(power / 0.82, 0.25, 1.0);
-        shotSpeed = 10.5 + norm * 6.5;
-        loft = overcharged ? 4.2 + excess * 3.5 : 0.4 + norm * 1.4;
-        this.commentary = `KOPBAL van ${p.name}!`;
-        matchAudio.triggerHaptic(20);
-      } else if (isLob) {
+      if (isLob) {
         if (overcharged) {
           shotSpeed = 12.8 + excess * 3.8;
           const tFlight = THREE.MathUtils.clamp(dist / (shotSpeed * 0.9), 0.6, 1.4);
@@ -1500,7 +1639,7 @@ export class MatchEngine3D {
         loft,
         (dz / dist) * shotSpeed,
         overcharged ? 1.0 : 0.92,
-        isAerialHeader ? 'header' : 'shoot'
+        'shoot'
       );
       this.homeShots++;
       if (!overcharged && Math.abs(aimZ) <= GOAL_HALF_Z) {
@@ -1889,8 +2028,15 @@ export class MatchEngine3D {
       const dx = aimX - this.ballPos.x;
       const dz = aimZ - this.ballPos.z;
       const d = Math.hypot(dx, dz) || 1;
-      const spd = THREE.MathUtils.lerp(11.0, 14.8, norm);
-      const vy = isLob || action !== 'pass' ? 6.2 + norm * 2.0 : 3.2 + norm * 1.7;
+      const spd = THREE.MathUtils.lerp(11.4, 14.8, norm);
+      const tFlight = THREE.MathUtils.clamp(d / Math.max(8.5, spd * 0.90), 0.78, 1.65);
+      const isShortLow = action === 'pass' && !isLob && norm < 0.45;
+      const targetY = isShortLow ? 0.55 : 1.58;
+      const vy = THREE.MathUtils.clamp(
+        (targetY - this.ballPos.y + 0.5 * 18.5 * tFlight * tFlight) / tFlight,
+        4.2,
+        14.6
+      );
 
       this.prevBallPos.copy(this.ballPos);
       this.kickBall(taker, (dx / d) * spd, vy, (dz / d) * spd, 0.85, 'pass');
@@ -1900,10 +2046,10 @@ export class MatchEngine3D {
         const headerTarget = this.findClosestPlayerToPoint('home', aimX, aimZ, false, taker);
         if (headerTarget) {
           this.passTargetPlayer = headerTarget;
-          this.passTargetTimer = 1.8;
+          this.passTargetTimer = 2.4;
           this.controlledPlayer = headerTarget;
         }
-        this.commentary = `Gevaarlijke hoekschop van ${taker.name} richting de vijf meter!`;
+        this.commentary = `Gevaarlijke hoekschop van ${taker.name} richting het kopgebied!`;
         matchAudio.speakCommentary(this.commentary);
       }
     } else if (type === 'goalkick') {
@@ -2400,6 +2546,24 @@ export class MatchEngine3D {
     );
     const closestAnyHome = this.findClosestPlayerToPoint('home', ballPredX, ballPredZ, false);
 
+    // Execute queued header immediately when the aerial cross/lob drops into head reach
+    if (this.pendingHeader) {
+      this.pendingHeader.timer -= dt;
+      const cp = this.controlledPlayer;
+      const cpDist = Math.hypot(cp.x - this.ballPos.x, cp.z - this.ballPos.z);
+      if (this.pendingHeader.timer <= 0 || this.ballPos.y < 0.32) {
+        this.pendingHeader = null;
+      } else if (cp.touchCooldown <= 0 && this.isBallInHeaderRange(cpDist)) {
+        const queued = this.pendingHeader;
+        this.pendingHeader = null;
+        if (queued.action === 'pass' || queued.action === 'through') {
+          this.executeHeaderPass(cp, queued.power, queued.action === 'through');
+        } else {
+          this.executeHeaderShot(cp, queued.power);
+        }
+      }
+    }
+
     for (const p of this.players) {
       if (p.kickAnim > 0) p.kickAnim = Math.max(0, p.kickAnim - dt);
       if (p.tackleTimer > 0) p.tackleTimer = Math.max(0, p.tackleTimer - dt);
@@ -2412,7 +2576,14 @@ export class MatchEngine3D {
       const distBall = Math.hypot(p.x - this.ballPos.x, p.z - this.ballPos.z);
 
       if (p === this.controlledPlayer) {
-        if (p.tackleTimer > 0) {
+        if (this.pendingHeader && Math.hypot(this.moveInput.x, this.moveInput.z) < 0.08) {
+          const dx = ballPredX - p.x;
+          const dz = ballPredZ - p.z;
+          const d = Math.hypot(dx, dz) || 1;
+          const spd = Math.min(p.speedBase * 1.05, d * 4.2);
+          targetVx = (dx / d) * spd;
+          targetVz = (dz / d) * spd;
+        } else if (p.tackleTimer > 0) {
           targetVx = p.vx * 0.96;
           targetVz = p.vz * 0.96;
         } else if (
@@ -2629,6 +2800,41 @@ export class MatchEngine3D {
         let destZ: number;
         let maxSpdMult = 0.82;
 
+        if (!activeOwner && !p.isGK && p.touchCooldown <= 0 && this.ballPos.y >= 1.02 && this.ballPos.y <= 2.45 && distBall < 1.72) {
+          const nearAttBox = (p.x - attackDir * PITCH_HALF_X) * attackDir > -14.5 && Math.abs(p.z) < 9.5;
+          const nearDefBox = (p.x + attackDir * PITCH_HALF_X) * attackDir < 11.5 && Math.abs(p.z) < 10.5;
+          if (nearAttBox && (myTeamHasBall || this.lastTouchTeam === p.team || Math.random() < 0.7)) {
+            const goalX = attackDir * PITCH_HALF_X;
+            const aimZ = (Math.random() - 0.5) * 3.8;
+            const sdx = goalX - this.ballPos.x;
+            const sdz = aimZ - this.ballPos.z;
+            const sd = Math.hypot(sdx, sdz) || 1;
+            const spd = 12.0 + Math.random() * 3.6;
+            p.facing = Math.atan2(sdx, sdz);
+            this.kickBall(p, (sdx / sd) * spd, 0.75, (sdz / sd) * spd, 0.9, 'header');
+            if (p.team === 'home') {
+              this.homeShots++;
+              if (Math.abs(aimZ) <= GOAL_HALF_Z) this.homeShotsOnTarget++;
+              const st = this.playerStatsMap.get(p.id);
+              if (st) st.shots++;
+              this.commentary = `KOPBAL van ${p.name}!`;
+              matchAudio.speakCommentary(this.commentary);
+            } else {
+              this.awayShots++;
+              if (Math.abs(aimZ) <= GOAL_HALF_Z) this.awayShotsOnTarget++;
+            }
+          } else if (nearDefBox && this.lastTouchTeam !== p.team && Math.random() < 0.65) {
+            const clearZ = Math.sign(p.z || 1) * 7.0;
+            const sdx = attackDir * 10.0 - this.ballPos.x;
+            const sdz = clearZ - this.ballPos.z;
+            const sd = Math.hypot(sdx, sdz) || 1;
+            const spd = 11.8 + Math.random() * 2.8;
+            p.facing = Math.atan2(sdx, sdz);
+            this.kickBall(p, (sdx / sd) * spd, 3.6, (sdz / sd) * spd, 0.82, 'header');
+            this.commentary = `${p.name} kopt de bal weg uit de zestien!`;
+          }
+        }
+
         if (isBallCarrier) {
           // Purposeful forward dribble with defender avoidance
           destX = attackDir * (PITCH_HALF_X - 2.4);
@@ -2644,34 +2850,7 @@ export class MatchEngine3D {
           }
           maxSpdMult = 0.86;
 
-          if (
-            this.ballPos.y >= 1.12 &&
-            this.ballPos.y <= 2.18 &&
-            distBall < 1.55 &&
-            p.touchCooldown <= 0 &&
-            (p.x - attackDir * PITCH_HALF_X) * attackDir > -13.5 &&
-            Math.abs(p.z) < 8.5
-          ) {
-            // Airborne Header / Volley inside the box!
-            const goalX = attackDir * PITCH_HALF_X;
-            const aimZ = (Math.random() - 0.5) * 3.8;
-            const sdx = goalX - this.ballPos.x;
-            const sdz = aimZ - this.ballPos.z;
-            const sd = Math.hypot(sdx, sdz) || 1;
-            const spd = 11.8 + Math.random() * 3.5;
-            this.kickBall(p, (sdx / sd) * spd, 0.7, (sdz / sd) * spd, 0.9, 'header');
-            if (p.team === 'home') {
-              this.homeShots++;
-              if (Math.abs(aimZ) <= GOAL_HALF_Z) this.homeShotsOnTarget++;
-              const st = this.playerStatsMap.get(p.id);
-              if (st) st.shots++;
-              this.commentary = `KOPBAL van ${p.name}!`;
-              matchAudio.speakCommentary(this.commentary);
-            } else {
-              this.awayShots++;
-              if (Math.abs(aimZ) <= GOAL_HALF_Z) this.awayShotsOnTarget++;
-            }
-          } else if (allowAiAction && p.touchCooldown <= 0 && this.ballPos.y < 1.25) {
+          if (allowAiAction && p.touchCooldown <= 0 && this.ballPos.y < 1.25) {
             const distGoal = Math.hypot(p.x - attackDir * PITCH_HALF_X, p.z);
             if (distGoal < 18.5 && Math.abs(p.z) < 12.5) {
               this.performAiShot(p);
@@ -3246,6 +3425,13 @@ export class MatchEngine3D {
       (distBall < 1.9 && this.ballPos.y < 1.45) ||
       this.gkHolder?.team === 'home' ||
       (this.setPiece.type !== 'none' && this.setPiece.team === 'home');
+    const canHeader =
+      this.setPiece.type === 'none' &&
+      !this.gkHolder &&
+      !this.controlledPlayer?.isGK &&
+      this.ballPos.y >= 0.72 &&
+      this.ballPos.y <= 4.2 &&
+      distBall < 6.2;
 
     const activeSetPiece =
       this.setPiece.type !== 'none'
@@ -3294,6 +3480,7 @@ export class MatchEngine3D {
       controlledPlayerNumber: this.controlledPlayer?.number || 10,
       controlledStamina: Math.round(this.controlledPlayer?.stamina ?? 100),
       homeHasBall,
+      canHeader,
       shotCharge: this.chargeLevel,
       chargeAction: this.activeChargeType,
       chargeLob: this.activeChargeLob,

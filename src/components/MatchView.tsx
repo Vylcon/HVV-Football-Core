@@ -111,6 +111,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
     controlledPlayerNumber: captainProfile.number,
     controlledStamina: 100,
     homeHasBall: true,
+    canHeader: false,
     shotCharge: 0,
     chargeAction: 'none',
     chargeLob: false,
@@ -1052,9 +1053,11 @@ export const MatchView: React.FC<MatchViewProps> = ({
                     ? 'INGOOI'
                     : scoreboard.setPiece.awaitingPlayer && scoreboard.setPiece.type === 'gk_hold'
                       ? 'GOOI'
-                      : scoreboard.homeHasBall
-                        ? 'PASS'
-                        : 'WISSEL'}
+                      : scoreboard.canHeader
+                        ? 'KOP-PASS'
+                        : scoreboard.homeHasBall
+                          ? 'PASS'
+                          : 'WISSEL'}
               </button>
 
               <button
@@ -1070,7 +1073,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
                       ? chargeZone === 'over'
                         ? 'bg-red-600 border-white scale-110'
                         : 'bg-[#D92B2B] border-[#F4C430] scale-105'
-                      : 'bg-[#D92B2B]/95 border-[#F4C430] active:scale-95'
+                      : scoreboard.canHeader
+                        ? 'bg-[#D92B2B] border-white ring-2 ring-[#F4C430]/80 animate-pulse active:scale-95'
+                        : 'bg-[#D92B2B]/95 border-[#F4C430] active:scale-95'
                 }`}
               >
                 {chargingBtn === 'shot' && swipeLobActive
@@ -1079,7 +1084,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
                     ? 'UITTRAP'
                     : scoreboard.setPiece.awaitingPlayer && scoreboard.setPiece.type === 'corner'
                       ? 'VOORZET'
-                      : 'SCHOT'}
+                      : scoreboard.canHeader
+                        ? 'KOP!'
+                        : 'SCHOT'}
               </button>
             </div>
           </div>

@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { onAuthStateChanged } from 'firebase/auth';
 import { matchAudio } from './audio/matchAudio';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { GitHubDeployView } from './components/GitHubDeployView';
 import { HeaderNav } from './components/HeaderNav';
 import { LeaderboardView } from './components/LeaderboardView';
 import { MainMenuView } from './components/MainMenuView';
@@ -15,10 +14,12 @@ import {
   HOUTHALEN_U12_SQUAD,
   LIMBURG_OPPONENTS,
 } from './data/houthalenSquad';
-import { auth, googleProvider, testConnection } from './firebase';
+import { auth, testConnection } from './firebase';
 import {
+  fetchCaptainLeaderboard,
   fetchLeaderboardEntries,
   fetchPlayerSeasonStats,
+  getLocalCaptainLeaderboard,
   getLocalLeaderboardEntries,
   getLocalPlayerSeasonStats,
   loadUserSquadConfig,
@@ -34,6 +35,7 @@ import {
 } from './services/tournamentService';
 import {
   AppTab,
+  CaptainLeaderboardStat,
   FormationId,
   LeaderboardEntry,
   LiveScoreboardState,
@@ -61,7 +63,7 @@ function sanitizeStarterIds(ids: string[], captainId: string): string[] {
   }
   // Never place defender Bram in GK slot 0
   if (unique[0] === 'bram') {
-    const gkCandidate = unique.findIndex((id) => id === 'robin' || id === 'yahya' || id === 'mehdi');
+    const gkCandidate = unique.findIndex((id) => id === 'robin' || id === 'yahya');
     if (gkCandidate > 0) {
       [unique[0], unique[gkCandidate]] = [unique[gkCandidate], unique[0]];
     } else {
@@ -87,8 +89,16 @@ function loadLocalSquadConfig(): {
     }
     const parsed = JSON.parse(raw);
     const cap = String(parsed.captainId || DEFAULT_CAPTAIN_ID);
-    const rawStarters =
-      Array.isArray(parsed.starterIds) && parsed.starterIds.length === 8
+    const prevDefault1 = ['robin', 'bajram', 'bram', 'yahya', 'ilyas', 'hanane', 'elijah', 'shpend'];
+    const prevDefault2 = ['robin', 'yunus', 'bram', 'yahya', 'ilyas', 'hanane', 'elijah', 'bajram'];
+    const matchesPrevDefault = (arr: string[]) =>
+      Array.isArray(parsed.starterIds) &&
+      parsed.starterIds.length === 8 &&
+      parsed.starterIds.every((id: string, idx: number) => id === arr[idx]);
+    const isExactPrevDefault = matchesPrevDefault(prevDefault1) || matchesPrevDefault(prevDefault2);
+    const rawStarters = isExactPrevDefault
+      ? DEFAULT_STARTER_IDS
+      : Array.isArray(parsed.starterIds) && parsed.starterIds.length === 8
         ? parsed.starterIds
         : DEFAULT_STARTER_IDS;
     return {
@@ -118,7 +128,9 @@ export default function App() {
   const [tournament, setTournament] = useState<TournamentState>(() => loadTournamentState());
   const [activeMatch, setActiveMatch] = useState<ActiveMatchConfig | null>(null);
 
-  const [user, setUser] = useState<User | null>(null);
+  const [captainLeaderboard, setCaptainLeaderboard] = useState<CaptainLeaderboardStat[]>(() =>
+    getLocalCaptainLeaderboard()
+  );
   const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntry[]>(() =>
     getLocalLeaderboardEntries()
   );
@@ -138,10 +150,12 @@ export default function App() {
   const refreshLeaderboard = useCallback(async () => {
     setLoadingBoard(true);
     try {
-      const [entries, stats] = await Promise.all([
+      const [captains, entries, stats] = await Promise.all([
+        fetchCaptainLeaderboard(),
         fetchLeaderboardEntries(),
         fetchPlayerSeasonStats(),
       ]);
+      setCaptainLeaderboard(captains);
       setLeaderboardEntries(entries);
       setPlayerSeasonStats(stats);
     } finally {
@@ -149,13 +163,23 @@ export default function App() {
     }
   }, []);
 
-  // Startup connection check + Auth listener
+  // Startup connection check + automatic no-login sync
   useEffect(() => {
-    testConnection().catch(() => {});
-    refreshLeaderboard();
+    testConnection()
+      .then(async (connected) => {
+        if (connected) {
+          const synced = await syncPendingLocalEntries();
+          if (synced > 0) {
+            showToast(`${synced} lokale wedstrijd(en) gesynchroniseerd naar het klassement.`);
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        refreshLeaderboard();
+      });
 
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
-      setUser(nextUser);
       if (nextUser && nextUser.emailVerified) {
         try {
           const cloudCfg = await loadUserSquadConfig();
@@ -164,11 +188,6 @@ export default function App() {
             setFormation(cloudCfg.formation);
             setStarterIds(sanitizeStarterIds(cloudCfg.starterIds, cloudCfg.captainId));
           }
-          const synced = await syncPendingLocalEntries();
-          if (synced > 0) {
-            showToast(`${synced} lokale wedstrijd(en) gesynchroniseerd naar Firebase.`);
-          }
-          await refreshLeaderboard();
         } catch {
           // handled gracefully by local fallback
         }
@@ -346,25 +365,9 @@ export default function App() {
     setActiveTab(matchInfo.mode === 'tournament' ? 'tournament' : 'leaderboard');
     showToast(
       syncedToCloud
-        ? 'Wedstrijd opgeslagen in het Firebase Team Leaderboard!'
-        : 'Wedstrijd lokaal opgeslagen. Log in met Google om te synchroniseren.'
+        ? `Punten opgeslagen voor Kapitein ${finalState.activeCaptainName} in het Leaderboard!`
+        : 'Geen verbinding — wedstrijd lokaal bewaard en wordt later automatisch gesynchroniseerd.'
     );
-  };
-
-  const handleSignIn = async () => {
-    try {
-      await signInWithPopup(auth, googleProvider);
-      showToast('Aangemeld met Google.');
-    } catch (error) {
-      showToast(
-        error instanceof Error ? error.message : 'Google-aanmelding geannuleerd.'
-      );
-    }
-  };
-
-  const handleSignOut = async () => {
-    await signOut(auth);
-    showToast('Uitgelogd.');
   };
 
   const handleSyncPending = async () => {
@@ -461,19 +464,16 @@ export default function App() {
 
               {activeTab === 'leaderboard' && (
                 <LeaderboardView
-                  user={user}
+                  captainBoard={captainLeaderboard}
+                  currentCaptainId={captainId}
                   entries={leaderboardEntries}
                   playerStats={playerSeasonStats}
                   loading={loadingBoard}
                   pendingCount={pendingCount}
-                  onSignIn={handleSignIn}
-                  onSignOut={handleSignOut}
                   onSyncPending={handleSyncPending}
                   onRefresh={refreshLeaderboard}
                 />
               )}
-
-              {activeTab === 'github' && <GitHubDeployView />}
             </main>
           </>
         )}
