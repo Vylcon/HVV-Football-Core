@@ -96,17 +96,17 @@ function makeLensShader(taps: number) {
       uHazeDensity: { value: 0.0042 },
       uHazeY: { value: new THREE.Vector2(8.0, 32.0) },
       uHazeColor: { value: new THREE.Vector3(0.062, 0.070, 0.086) },
-      uExposure: { value: 1.02 },
+      uExposure: { value: 1.07 },
       uPivot: { value: 0.16 },
-      uContrast: { value: 1.07 },
-      uToe: { value: 0.34 },
-      uToeRange: { value: 0.14 },
-      uHiGain: { value: 0.08 },
-      uHiKnee: { value: new THREE.Vector2(0.45, 1.15) },
-      uSaturation: { value: 1.10 },
-      uShadowTint: { value: new THREE.Vector3(0.935, 0.968, 1.036) },
-      uVignette: { value: 0.24 },
-      uGrain: { value: 0.0055 },
+      uContrast: { value: 1.11 },
+      uToe: { value: 0.30 },
+      uToeRange: { value: 0.13 },
+      uHiGain: { value: 0.12 },
+      uHiKnee: { value: new THREE.Vector2(0.42, 1.12) },
+      uSaturation: { value: 1.14 },
+      uShadowTint: { value: new THREE.Vector3(0.925, 0.965, 1.045) },
+      uVignette: { value: 0.22 },
+      uGrain: { value: 0.0045 },
       uGrainSeed: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
@@ -286,7 +286,7 @@ export function createFifacherPostFX(
 
   const sceneTarget = new THREE.WebGLRenderTarget(pw, ph, {
     type: THREE.HalfFloatType,
-    samples: 2,
+    samples: 4,
     stencilBuffer: false,
   });
   sceneTarget.depthTexture = new THREE.DepthTexture(pw, ph, THREE.UnsignedIntType);
@@ -300,10 +300,10 @@ export function createFifacherPostFX(
   const renderPass = new SceneDepthPass(scene, camera, sceneTarget);
   composer.addPass(renderPass);
 
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(pw, ph), 0.11, 0.50, 0.96);
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(pw, ph), 0.28, 0.56, 0.84);
   const highPassUniforms = bloomPass.highPassUniforms as Record<string, { value: number }> | undefined;
   if (highPassUniforms?.smoothWidth) {
-    highPassUniforms.smoothWidth.value = 0.25;
+    highPassUniforms.smoothWidth.value = 0.22;
   }
   composer.addPass(bloomPass);
 

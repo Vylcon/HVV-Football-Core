@@ -197,7 +197,7 @@ export interface MultiplayerSnapshot {
 }
 
 export interface MultiplayerMatchEvent {
-  type: 'goal' | 'kick' | 'post' | 'catch' | 'whistle' | 'action' | 'pause' | 'resume_half';
+  type: 'goal' | 'kick' | 'post' | 'catch' | 'whistle' | 'action' | 'pause' | 'resume_half' | 'skip_cutscene';
   team?: 'home' | 'away';
   scorerId?: string;
   scorerName?: string;

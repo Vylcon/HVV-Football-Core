@@ -398,7 +398,7 @@ export class MatchEngine3D {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -1314,6 +1314,10 @@ export class MatchEngine3D {
     } else if (evt.type === 'goal' && evt.team) {
       const goalSign: -1 | 1 = evt.team === 'home' ? 1 : -1;
       this.pitchCtrl.triggerGoalNetRipple(goalSign, this.ballPos.z, this.ballPos.y, 1.0);
+      this.pitchCtrl.triggerGoalCelebrationFx(
+        goalSign,
+        evt.team === 'home' ? '#00A859' : this.opponent.primaryColor
+      );
       this.cameraShake = 0.24;
       matchAudio.playNetSwish();
       matchAudio.playGoalCelebration();
@@ -1355,7 +1359,50 @@ export class MatchEngine3D {
       if (this.multiplayerRole === 'host') {
         this.resumeSecondHalf();
       }
+    } else if (evt.type === 'skip_cutscene') {
+      if (this.goalResetTimer > 0.05) {
+        this.finishGoalCutsceneLocal(false);
+      }
     }
+  }
+
+  public skipGoalCutscene(): void {
+    if (this.goalResetTimer <= 0.05 && !this.goalBanner && !this.replayActive) return;
+    if (this.multiplayerRole === 'guest') {
+      this.onSendEvent?.({ type: 'skip_cutscene' });
+      this.finishGoalCutsceneLocal(false);
+      return;
+    }
+    this.finishGoalCutsceneLocal(true);
+  }
+
+  private finishGoalCutsceneLocal(broadcastSkip: boolean): void {
+    this.goalResetTimer = 0;
+    this.goalBanner = null;
+    this.replayActive = false;
+    this.replayCapturePending = false;
+    this.goalCutscenePhase = 'none';
+    this.coachMood = 'neutral';
+    this.coachMoodTimer = 0;
+
+    if (this.multiplayerRole === 'guest') {
+      this.goalCelebrationTeam = null;
+      this.goalScorerPlayer = null;
+      this.emitHud(true);
+      return;
+    }
+
+    const concedeTeam = this.goalCelebrationTeam === 'home' ? 'away' : 'home';
+    this.goalCelebrationTeam = null;
+    this.goalScorerPlayer = null;
+    this.resetKickoff(concedeTeam);
+    matchAudio.playWhistle(false);
+    if (broadcastSkip) {
+      this.onSendEvent?.({ type: 'skip_cutscene' });
+    }
+    this.onSendEvent?.({ type: 'whistle', isLong: false });
+    this.emitMultiplayerSnapshotNow();
+    this.emitHud(true);
   }
 
   public startActionCharge(type: 'shot' | 'pass' | 'through' | 'lob', isLob = false): void {
@@ -2631,6 +2678,10 @@ export class MatchEngine3D {
       this.ballPos.z,
       this.ballPos.y,
       THREE.MathUtils.clamp(impactKmh / 62, 0.75, 1.45)
+    );
+    this.pitchCtrl.triggerGoalCelebrationFx(
+      goalSign,
+      scoringTeam === 'home' ? '#00A859' : this.opponent.primaryColor
     );
     this.cameraShake = 0.24;
     matchAudio.playNetSwish();

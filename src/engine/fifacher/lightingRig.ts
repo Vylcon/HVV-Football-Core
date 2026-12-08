@@ -15,17 +15,18 @@ interface TowerDef {
 }
 
 const TOWERS: TowerDef[] = [
-  { sx: -1, sz: -1, shadow: true, gain: 1.05 }, // NW
-  { sx: 1, sz: -1, shadow: false, gain: 0.85 }, // NE fill
-  { sx: 1, sz: 1, shadow: true, gain: 1.05 },   // SE
-  { sx: -1, sz: 1, shadow: true, gain: 1.05 },  // SW
+  { sx: -1, sz: -1, shadow: true, gain: 1.12 },  // NW cool-rim flood
+  { sx: 1, sz: -1, shadow: false, gain: 0.84 },  // NE warm fill
+  { sx: 1, sz: 1, shadow: true, gain: 1.08 },    // SE warm key
+  { sx: -1, sz: 1, shadow: false, gain: 0.88 },  // SW front fill
 ];
 
-const FLOOD_COLOR = 0xfff2df;
-const FLOOD_INTENSITY = 10800; // balanced night floodlight intensity without blown-out turf/kits
-const FLOOD_ANGLE = 0.80;
-const FLOOD_PENUMBRA = 0.72;
-const AIM_X = 10;
+const FLOOD_COLOR = 0xfff3e0;
+const FLOOD_COOL_RIM = 0xddeaff;
+const FLOOD_INTENSITY = 9200; // balanced alongside crisp directional key light
+const FLOOD_ANGLE = 0.76;
+const FLOOD_PENUMBRA = 0.68;
+const AIM_X = 9;
 const AIM_Z = 0;
 const CONTACT_Y = 0.016;
 
@@ -190,17 +191,38 @@ export function createFifacherLighting(
   stars.renderOrder = -99;
   group.add(stars);
 
-  // Base fill + under-turf green bounce cards
-  const hemi = new THREE.HemisphereLight(0x2b4877, 0x3f7a24, 0.36);
+  // Base fill + under-turf green bounce cards + dominant stadium key flood directional light
+  const hemi = new THREE.HemisphereLight(0x4672b0, 0x366920, 0.50);
   hemi.name = 'hemiFill';
   group.add(hemi);
 
-  const ambient = new THREE.AmbientLight(0x1b2740, 0.06);
+  const ambient = new THREE.AmbientLight(0x1f2e4d, 0.12);
   ambient.name = 'ambientFloor';
   group.add(ambient);
 
+  const keyDir = new THREE.DirectionalLight(0xfff6e8, 1.90);
+  keyDir.name = 'stadiumKeyDir';
+  keyDir.position.set(-34, 44, -22);
+  keyDir.target.position.set(0, 0, 0);
+  keyDir.castShadow = !isSoftwareGl;
+  if (keyDir.castShadow) {
+    const dirMap = low ? 1024 : 2048;
+    keyDir.shadow.mapSize.set(dirMap, dirMap);
+    keyDir.shadow.camera.left = -36;
+    keyDir.shadow.camera.right = 36;
+    keyDir.shadow.camera.top = 26;
+    keyDir.shadow.camera.bottom = -26;
+    keyDir.shadow.camera.near = 14;
+    keyDir.shadow.camera.far = 125;
+    keyDir.shadow.bias = -0.00028;
+    keyDir.shadow.normalBias = 0.018;
+    keyDir.shadow.radius = 2.2;
+  }
+  group.add(keyDir);
+  group.add(keyDir.target);
+
   for (const sx of [-1, 1]) {
-    const bounce = new THREE.PointLight(0x54a02c, 220, 0, 2);
+    const bounce = new THREE.PointLight(0x5eb434, 290, 0, 2);
     bounce.name = 'turfBounce_' + (sx < 0 ? 'w' : 'e');
     bounce.position.set(sx * 16, -24, 0);
     bounce.castShadow = false;
@@ -259,9 +281,9 @@ export function createFifacherLighting(
     towers.push(towerPos);
 
     const spot = new THREE.SpotLight(
-      FLOOD_COLOR,
+      i === 0 ? FLOOD_COOL_RIM : FLOOD_COLOR,
       FLOOD_INTENSITY * gain,
-      200,
+      205,
       FLOOD_ANGLE,
       FLOOD_PENUMBRA,
       2
@@ -276,7 +298,7 @@ export function createFifacherLighting(
       spot.shadow.camera.near = 18;
       spot.shadow.camera.far = 140;
       spot.shadow.camera.fov = (FLOOD_ANGLE * 2 * 180) / Math.PI;
-      spot.shadow.bias = -0.00015;
+      spot.shadow.bias = -0.00018;
       spot.shadow.normalBias = 0.02;
       spot.shadow.radius = 2.0;
     }
@@ -406,8 +428,8 @@ export function createFifacherLighting(
       `,
     });
 
-  const beamMatOuter = makeBeamMat(0.05);
-  const beamMatInner = makeBeamMat(0.08);
+  const beamMatOuter = makeBeamMat(0.075);
+  const beamMatInner = makeBeamMat(0.125);
   const beamMats = [beamMatOuter, beamMatInner];
   const DOWN = new THREE.Vector3(0, -1, 0);
   for (let i = 0; i < TOWERS.length; i++) {
@@ -468,7 +490,7 @@ export function createFifacherLighting(
   const envRT = pmrem.fromScene(envScene, 0.04);
   scene.environment = envRT.texture;
   if ('environmentIntensity' in scene) {
-    (scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = 0.05;
+    (scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = isSoftwareGl ? 0.32 : 0.48;
   }
   pmrem.dispose();
   envScene.traverse((o) => {

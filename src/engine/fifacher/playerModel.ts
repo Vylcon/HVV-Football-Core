@@ -361,18 +361,18 @@ function getSharedMaps(): SharedMaps {
     g.fillRect(0, 0, S, S);
     const collarV = torsoV(1.508), cuffV = armV(1.260);
     for (const cell of [CELL.torsoF, CELL.torsoB]) {
-      fill(g, cell, 224, 0, 1, 0, collarV);
-      fill(g, cell, 134, 0, 1, collarV, 1);
+      fill(g, cell, 206, 0, 1, 0, collarV);
+      fill(g, cell, 118, 0, 1, collarV, 1);
     }
-    fill(g, CELL.arm, 224, 0, 1, cuffV, 1);
-    fill(g, CELL.arm, 134, 0, 1, 0, cuffV);
-    fill(g, CELL.leg, 212, 0, 1, SHORTS_V0, 1);
-    fill(g, CELL.leg, 134, 0, 1, legV(0.452), SHORTS_V0);
-    fill(g, CELL.leg, 226, 0, 1, 0, legV(0.452));
-    fill(g, CELL.head, 136);
-    fill(g, CELL.hair, 198);
-    fill(g, CELL.boot, 108);
-    fill(g, CELL.boot, 178, 0, 1, 0, 0.18);
+    fill(g, CELL.arm, 206, 0, 1, cuffV, 1);
+    fill(g, CELL.arm, 118, 0, 1, 0, cuffV);
+    fill(g, CELL.leg, 198, 0, 1, SHORTS_V0, 1);
+    fill(g, CELL.leg, 118, 0, 1, legV(0.452), SHORTS_V0);
+    fill(g, CELL.leg, 210, 0, 1, 0, legV(0.452));
+    fill(g, CELL.head, 122);
+    fill(g, CELL.hair, 184);
+    fill(g, CELL.boot, 74);
+    fill(g, CELL.boot, 162, 0, 1, 0, 0.18);
   }, { colorSpace: THREE.NoColorSpace, anisotropy: 4 });
 
   const NS = 512;
@@ -434,7 +434,7 @@ function getSharedMaps(): SharedMaps {
     const src = h.getImageData(0, 0, W, Hh).data;
     const out = g.createImageData(W, Hh);
     const at = (x: number, y: number) => src[((y & (Hh - 1)) * W + (x & (W - 1))) * 4];
-    const k = 1.5;
+    const k = 1.85;
     for (let y = 0; y < Hh; y++) {
       for (let x = 0; x < W; x++) {
         const du = ((at(x + 1, y) - at(x - 1, y)) / 255) * k;
@@ -1832,13 +1832,17 @@ export function createFifacherAthlete(
   const acc = buildBodyGeometry(s, spec);
   const geo = accToGeometry(acc);
 
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshPhysicalMaterial({
     map: tex,
     roughnessMap: maps.rough,
-    roughness: 1.0,
-    metalness: 0.0,
+    roughness: 0.96,
+    metalness: 0.02,
     normalMap: maps.norm,
-    normalScale: new THREE.Vector2(0.85, 0.85),
+    normalScale: new THREE.Vector2(1.05, 1.05),
+    sheen: isSoftwareGl ? 0 : 0.42,
+    sheenRoughness: 0.62,
+    sheenColor: new THREE.Color('#e8f2ff'),
+    envMapIntensity: 1.05,
   });
 
   const mesh = new THREE.SkinnedMesh(geo, mat);

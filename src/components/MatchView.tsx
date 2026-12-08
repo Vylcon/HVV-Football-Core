@@ -202,6 +202,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
     playerStats: [],
   });
 
+  const isCutsceneActiveRef = useRef(false);
+  isCutsceneActiveRef.current = Boolean(scoreboard.goalBanner || scoreboard.isReplay);
+
   useEffect(() => {
     const mountEl = canvasMountRef.current;
     if (!mountEl) return;
@@ -407,6 +410,18 @@ export const MatchView: React.FC<MatchViewProps> = ({
         handleStartFromReady();
         return;
       }
+      if (scoreboard.goalBanner || scoreboard.isReplay) {
+        if (
+          e.code === 'Space' ||
+          e.code === 'Enter' ||
+          e.code === 'NumpadEnter' ||
+          e.code === 'Escape'
+        ) {
+          e.preventDefault();
+          engineRef.current?.skipGoalCutscene();
+          return;
+        }
+      }
       if (e.code === 'Escape') {
         if (awaitingKickoff) return;
         engineRef.current?.setPaused(scoreboard.status === 'playing');
@@ -453,7 +468,15 @@ export const MatchView: React.FC<MatchViewProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [scoreboard.status, scoreboard.chargeAction, awaitingKickoff, isPortraitView, multiplayerRole]);
+  }, [
+    scoreboard.status,
+    scoreboard.chargeAction,
+    scoreboard.goalBanner,
+    scoreboard.isReplay,
+    awaitingKickoff,
+    isPortraitView,
+    multiplayerRole,
+  ]);
 
   // Standard Gamepad API support (Xbox / PlayStation / Nintendo) like FIFAcher
   useEffect(() => {
@@ -477,6 +500,16 @@ export const MatchView: React.FC<MatchViewProps> = ({
         const b2 = Boolean(gp.buttons[2]?.pressed); // Tackle
         const b3 = Boolean(gp.buttons[3]?.pressed); // Through (hold to charge)
         const b4 = Boolean(gp.buttons[4]?.pressed); // LB = Lob / Lob modifier
+        const b9 = Boolean(gp.buttons[9]?.pressed); // Start
+
+        if (isCutsceneActiveRef.current) {
+          if ((b0 && !prevBtns[0]) || (b9 && !prevBtns[5])) {
+            engineRef.current.skipGoalCutscene();
+          }
+          prevBtns = [b0, b1, b2, b3, b4, b9];
+          raf = requestAnimationFrame(pollGamepad);
+          return;
+        }
 
         if (b0 && !prevBtns[0]) triggerStartCharge('pass', b4);
         if (!b0 && prevBtns[0]) triggerReleaseCharge('pass');
@@ -498,7 +531,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
           triggerSetChargeLob(false);
         }
 
-        prevBtns = [b0, b1, b2, b3, b4];
+        prevBtns = [b0, b1, b2, b3, b4, b9];
       }
       raf = requestAnimationFrame(pollGamepad);
     };
@@ -880,30 +913,43 @@ export const MatchView: React.FC<MatchViewProps> = ({
           </div>
         )}
 
-      {/* Sleek Lower-Third Goal Celebration Banner (never covers Trainer Marniq or center action!) */}
-      {scoreboard.goalBanner && (
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 pointer-events-none max-w-[92vw]">
-          <div
-            className={`rounded-xl px-5 py-2 border shadow-2xl flex items-center gap-3 backdrop-blur-sm ${
-              scoreboard.goalBanner.team === 'home'
-                ? 'bg-[#00A859]/92 border-[#F4C430] text-white'
-                : 'bg-[#0B1018]/92 border-red-500 text-white'
-            }`}
+      {/* Sleek Lower-Third Goal Celebration Banner + Skip Button (never covers Trainer Marniq or center action!) */}
+      {(scoreboard.goalBanner || scoreboard.isReplay) && (
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 max-w-[95vw] flex flex-wrap items-center justify-center gap-2 pointer-events-none safe-pb">
+          {scoreboard.goalBanner && (
+            <div
+              className={`rounded-xl px-5 py-2 border shadow-2xl flex items-center gap-3 ${
+                scoreboard.goalBanner.team === 'home'
+                  ? 'bg-[#00A859]/92 border-[#F4C430] text-white'
+                  : 'bg-[#0B1018]/92 border-red-500 text-white'
+              }`}
+            >
+              <span className="font-display text-xl sm:text-2xl font-extrabold tracking-wider text-[#F4C430] shrink-0">
+                DOELPUNT!
+              </span>
+              <span className="h-5 w-px bg-white/30 shrink-0" />
+              <span className="text-xs sm:text-sm font-semibold truncate">
+                {scoreboard.goalBanner.scorerName} ({scoreboard.goalBanner.minute}&apos;)
+                {scoreboard.goalBanner.assistName
+                  ? ` · Assist: ${scoreboard.goalBanner.assistName}`
+                  : ''}
+                {scoreboard.goalBanner.speedKmh
+                  ? ` · ${scoreboard.goalBanner.speedKmh} km/u`
+                  : ''}
+              </span>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => engineRef.current?.skipGoalCutscene()}
+            className="pointer-events-auto rounded-xl px-4 py-2 bg-[#0B1018]/90 hover:bg-[#162030] active:scale-95 border border-white/25 text-white text-xs sm:text-sm font-bold tracking-wide shadow-xl transition cursor-pointer flex items-center gap-1.5"
           >
-            <span className="font-display text-xl sm:text-2xl font-extrabold tracking-wider text-[#F4C430] shrink-0">
-              DOELPUNT!
+            <span>Overslaan</span>
+            <span className="hidden sm:inline text-[11px] text-white/60 font-medium">
+              (Enter / Spatie)
             </span>
-            <span className="h-5 w-px bg-white/30 shrink-0" />
-            <span className="text-xs sm:text-sm font-semibold truncate">
-              {scoreboard.goalBanner.scorerName} ({scoreboard.goalBanner.minute}&apos;)
-              {scoreboard.goalBanner.assistName
-                ? ` · Assist: ${scoreboard.goalBanner.assistName}`
-                : ''}
-              {scoreboard.goalBanner.speedKmh
-                ? ` · ${scoreboard.goalBanner.speedKmh} km/u`
-                : ''}
-            </span>
-          </div>
+            <span aria-hidden="true">⏭</span>
+          </button>
         </div>
       )}
 

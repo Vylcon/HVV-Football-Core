@@ -459,11 +459,11 @@ const GRASS_SURFACE = /* glsl */ `{
   vec2 vdxz = wp - cameraPosition.xz;
   float vlen = max(length(vdxz), 1e-4);
   gLay = clamp((vdxz.y / vlen) * gSq, -1.0, 1.0);
-  diffuseColor.rgb *= 1.0 + gSq * 0.016 + gLay * 0.070;
-  diffuseColor.rgb *= mix(vec3(1.008, 1.0, 0.986), vec3(0.993, 1.0, 1.011), gSq * 0.5 + 0.5);
+  diffuseColor.rgb *= 1.0 + gSq * 0.038 + gLay * 0.110;
+  diffuseColor.rgb *= mix(vec3(1.022, 1.012, 0.962), vec3(0.968, 1.015, 1.026), gSq * 0.5 + 0.5);
 
   gMid = texture2D(uBlade, wp * vec2(${(1 / (BLADE_MID * BLADE_AX)).toFixed(6)}, ${(1 / (BLADE_MID * BLADE_AZ)).toFixed(6)}));
-  diffuseColor.rgb *= 1.0 + (gMid.b - 0.5) * 0.30;
+  diffuseColor.rgb *= 1.0 + (gMid.b - 0.5) * 0.34;
 
   float dist = length(vViewPosition);
   gNearW = 1.0 - smoothstep(5.0, 44.0, dist);
@@ -473,7 +473,7 @@ const GRASS_SURFACE = /* glsl */ `{
     gNear = texture2D(uBlade, vec2(
       ns.x * ${Math.cos(NEAR_ROT).toFixed(6)} - ns.y * ${Math.sin(NEAR_ROT).toFixed(6)},
       ns.x * ${Math.sin(NEAR_ROT).toFixed(6)} + ns.y * ${Math.cos(NEAR_ROT).toFixed(6)}));
-    diffuseColor.rgb *= 1.0 + (gNear.b - 0.5) * 0.62 * gNearW;
+    diffuseColor.rgb *= 1.0 + (gNear.b - 0.5) * 0.68 * gNearW;
   }
 
   float m = 1.0 - smoothstep(0.2, 1.0, length(vec2((abs(wp.x) - 29.0) / 2.6, wp.y / 4.2)));
@@ -486,9 +486,9 @@ const GRASS_SURFACE = /* glsl */ `{
 }`;
 
 const GRASS_ROUGH = /* glsl */ `
-roughnessFactor += gLay * 0.062 - gSq * 0.020 + gWear * 0.14;
-roughnessFactor -= (gNear.b - 0.5) * gNearW * 0.16;
-roughnessFactor = clamp(roughnessFactor, 0.14, 1.0);
+roughnessFactor += gLay * 0.075 - gSq * 0.028 + gWear * 0.16;
+roughnessFactor -= (gNear.b - 0.5) * gNearW * 0.24;
+roughnessFactor = clamp(roughnessFactor, 0.20, 1.0);
 `;
 
 const GRASS_NORMAL = /* glsl */ `{
@@ -604,6 +604,7 @@ function netPanel(
 export interface PitchController {
   group: THREE.Group;
   triggerGoalNetRipple(sign: -1 | 1, impactZ: number, impactY: number, strength?: number): void;
+  triggerGoalCelebrationFx(sign: -1 | 1, primaryHex?: string): void;
   update(dt: number): void;
   dispose(): void;
 }
@@ -672,6 +673,101 @@ export function createFifacherPitch(
   grass.name = 'grass';
   grass.receiveShadow = true;
   group.add(grass);
+
+  // GPU wind-animated 3D instanced grass tufts across playing pitch for tactile ground relief
+  let tuftGeo: THREE.BufferGeometry | null = null;
+  let tuftMat: THREE.ShaderMaterial | null = null;
+  const tuftUniforms = { uTime: { value: 0 } };
+  if (hi) {
+    // Crossed tapered V-tuft geometry (4 triangles per tuft)
+    const tPos = new Float32Array([
+      -0.024, 0.0, 0.0,    0.024, 0.0, 0.0,    0.0, 0.068, 0.014,
+      -0.016, 0.0, -0.018, 0.016, 0.0, 0.018,  0.006, 0.056, -0.012,
+    ]);
+    const tHgt = new Float32Array([0, 0, 1, 0, 0, 1]);
+    tuftGeo = new THREE.BufferGeometry();
+    tuftGeo.setAttribute('position', new THREE.BufferAttribute(tPos, 3));
+    tuftGeo.setAttribute('aTip', new THREE.BufferAttribute(tHgt, 1));
+    tuftGeo.setIndex([0, 1, 2, 3, 4, 5]);
+
+    const TUFT_COUNT = 16000;
+    const tuftCol = new Float32Array(TUFT_COUNT * 3);
+    const tuftPhase = new Float32Array(TUFT_COUNT);
+    const dummy = new THREE.Object3D();
+    const stripeColA = new THREE.Color('#1f5e24');
+    const stripeColB = new THREE.Color('#2c782d');
+    const tmpGrass = new THREE.Color();
+
+    tuftMat = new THREE.ShaderMaterial({
+      uniforms: tuftUniforms,
+      side: THREE.DoubleSide,
+      vertexShader: /* glsl */ `
+        attribute float aTip;
+        attribute vec3 aColor;
+        attribute float aPhase;
+        uniform float uTime;
+        varying vec3 vColor;
+        varying float vTip;
+        #include <common>
+        #include <fog_pars_vertex>
+        void main() {
+          vTip = aTip;
+          vColor = aColor;
+          vec3 pos = position;
+          vec4 worldInst = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+          float sway = sin(uTime * 2.2 + worldInst.x * 0.35 + worldInst.z * 0.28 + aPhase) * 0.026
+                     + sin(uTime * 4.1 + worldInst.x * 0.8 + aPhase * 1.7) * 0.010;
+          pos.x += sway * aTip;
+          pos.z += sway * 0.65 * aTip;
+          vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(pos, 1.0);
+          gl_Position = projectionMatrix * mvPosition;
+          #include <fog_vertex>
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec3 vColor;
+        varying float vTip;
+        #include <common>
+        #include <fog_pars_fragment>
+        void main() {
+          vec3 rootAo = vColor * mix(0.46, 1.18, pow(vTip, 0.72));
+          // Subsurface floodlight tip sheen
+          rootAo += vec3(0.06, 0.11, 0.02) * pow(vTip, 2.2);
+          gl_FragColor = vec4(rootAo, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+          #include <fog_fragment>
+        }
+      `,
+    });
+
+    const tufts = new THREE.InstancedMesh(tuftGeo, tuftMat, TUFT_COUNT);
+    tufts.frustumCulled = false;
+    tufts.receiveShadow = true;
+
+    for (let i = 0; i < TUFT_COUNT; i++) {
+      const gx = (rng() * 2 - 1) * (HL + 0.6);
+      const gz = (rng() * 2 - 1) * (HW + 0.6);
+      dummy.position.set(gx, 0.002, gz);
+      dummy.rotation.set((rng() - 0.5) * 0.18, rng() * TAU, (rng() - 0.5) * 0.18);
+      const sc = 0.75 + rng() * 0.65;
+      dummy.scale.set(sc, 0.68 + rng() * 0.55, sc);
+      dummy.updateMatrix();
+      tufts.setMatrixAt(i, dummy.matrix);
+
+      const stripe = Math.floor((gx + 30.0) / STRIPE) % 2 === 0;
+      tmpGrass.copy(stripe ? stripeColA : stripeColB);
+      tmpGrass.offsetHSL((rng() - 0.5) * 0.03, (rng() - 0.5) * 0.06, (rng() - 0.5) * 0.05);
+      tuftCol[i * 3] = tmpGrass.r;
+      tuftCol[i * 3 + 1] = tmpGrass.g;
+      tuftCol[i * 3 + 2] = tmpGrass.b;
+      tuftPhase[i] = rng() * TAU;
+    }
+    tuftGeo.setAttribute('aColor', new THREE.InstancedBufferAttribute(tuftCol, 3));
+    tuftGeo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(tuftPhase, 1));
+    tufts.instanceMatrix.needsUpdate = true;
+    group.add(tufts);
+  }
 
   // Dark surround beyond grass apron
   const surShape = new THREE.Shape();
@@ -825,9 +921,9 @@ export function createFifacherPitch(
 
   // Elliptical flat-backed FIFAcher Goals + Diamond Nets
   const frameMat = new THREE.MeshStandardMaterial({
-    color: 0xf4f6f9,
-    roughness: 0.24,
-    metalness: 0.12,
+    color: 0xf8fafc,
+    roughness: 0.18,
+    metalness: 0.25,
   });
   const netTex = makeCanvasTexture(256, 256, drawNetGrid, {
     anisotropy: Math.min(8, maxAniso),
@@ -1046,6 +1142,33 @@ export function createFifacherPitch(
   poleParts.forEach((g) => g.dispose());
   clothBase.dispose();
 
+  // Goal Celebration Stadium Confetti / Spark Fountain (zero-GC preallocated InstancedMesh)
+  const FX_COUNT = 160;
+  const fxGeo = new THREE.PlaneGeometry(0.16, 0.08);
+  const fxMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    transparent: true,
+    opacity: 0.94,
+  });
+  const fxMesh = new THREE.InstancedMesh(fxGeo, fxMat, FX_COUNT);
+  fxMesh.frustumCulled = false;
+  fxMesh.visible = false;
+  group.add(fxMesh);
+
+  const fxActive = new Uint8Array(FX_COUNT);
+  const fxLife = new Float32Array(FX_COUNT);
+  const fxMaxLife = new Float32Array(FX_COUNT);
+  const fxPos = new Float32Array(FX_COUNT * 3);
+  const fxVel = new Float32Array(FX_COUNT * 3);
+  const fxRot = new Float32Array(FX_COUNT * 3);
+  const fxDummy = new THREE.Object3D();
+  const fxColGold = new THREE.Color('#f4c430').multiplyScalar(1.5);
+  const fxColGreen = new THREE.Color('#00e075').multiplyScalar(1.4);
+  const fxColWhite = new THREE.Color('#ffffff').multiplyScalar(1.5);
+  const fxColAccent = new THREE.Color('#ffffff');
+
   scene.add(group);
   let time = 0;
 
@@ -1062,8 +1185,69 @@ export function createFifacherPitch(
         }
       }
     },
+    triggerGoalCelebrationFx(sign: -1 | 1, primaryHex = '#00A859') {
+      fxColAccent.set(primaryHex).multiplyScalar(1.45);
+      for (let i = 0; i < FX_COUNT; i++) {
+        const cannonSide = i % 2 === 0 ? -1 : 1;
+        fxActive[i] = 1;
+        fxMaxLife[i] = 2.4 + rng() * 1.4;
+        fxLife[i] = fxMaxLife[i];
+        fxPos[i * 3] = sign * (HL + 2.3);
+        fxPos[i * 3 + 1] = 0.35;
+        fxPos[i * 3 + 2] = cannonSide * (GOAL_DIMS.halfZ + 1.45);
+        fxVel[i * 3] = -sign * (1.2 + rng() * 4.5);
+        fxVel[i * 3 + 1] = 6.5 + rng() * 6.5;
+        fxVel[i * 3 + 2] = (rng() - 0.5) * 6.0 - cannonSide * (1.0 + rng() * 2.5);
+        fxRot[i * 3] = rng() * TAU;
+        fxRot[i * 3 + 1] = rng() * TAU;
+        fxRot[i * 3 + 2] = rng() * TAU;
+        const c = i % 3 === 0 ? fxColAccent : i % 3 === 1 ? fxColGold : rng() > 0.4 ? fxColGreen : fxColWhite;
+        fxMesh.setColorAt(i, c);
+      }
+      if (fxMesh.instanceColor) fxMesh.instanceColor.needsUpdate = true;
+      fxMesh.visible = true;
+    },
     update(dt: number) {
       time += dt;
+      tuftUniforms.uTime.value = time;
+
+      if (fxMesh.visible) {
+        let anyAlive = false;
+        for (let i = 0; i < FX_COUNT; i++) {
+          if (!fxActive[i]) {
+            fxDummy.scale.setScalar(0);
+            fxDummy.updateMatrix();
+            fxMesh.setMatrixAt(i, fxDummy.matrix);
+            continue;
+          }
+          fxLife[i] -= dt;
+          if (fxLife[i] <= 0 || fxPos[i * 3 + 1] < 0.02) {
+            fxActive[i] = 0;
+            fxDummy.scale.setScalar(0);
+            fxDummy.updateMatrix();
+            fxMesh.setMatrixAt(i, fxDummy.matrix);
+            continue;
+          }
+          anyAlive = true;
+          fxVel[i * 3 + 1] -= 5.8 * dt;
+          fxVel[i * 3] *= Math.pow(0.45, dt);
+          fxVel[i * 3 + 2] *= Math.pow(0.45, dt);
+          fxPos[i * 3] += fxVel[i * 3] * dt;
+          fxPos[i * 3 + 1] += fxVel[i * 3 + 1] * dt;
+          fxPos[i * 3 + 2] += fxVel[i * 3 + 2] * dt;
+          fxRot[i * 3] += 7.5 * dt;
+          fxRot[i * 3 + 1] += 6.2 * dt;
+          const fade = clamp(fxLife[i] / 0.65, 0, 1);
+          fxDummy.position.set(fxPos[i * 3], fxPos[i * 3 + 1], fxPos[i * 3 + 2]);
+          fxDummy.rotation.set(fxRot[i * 3], fxRot[i * 3 + 1], fxRot[i * 3 + 2]);
+          fxDummy.scale.setScalar(fade);
+          fxDummy.updateMatrix();
+          fxMesh.setMatrixAt(i, fxDummy.matrix);
+        }
+        fxMesh.instanceMatrix.needsUpdate = true;
+        if (!anyAlive) fxMesh.visible = false;
+      }
+
       for (const f of flags) {
         const pos = f.geo.attributes.position;
         const b = f.base;
@@ -1131,6 +1315,10 @@ export function createFifacherPitch(
       netShadowTex.dispose();
       grassGeo.dispose();
       grassMat.dispose();
+      tuftGeo?.dispose();
+      tuftMat?.dispose();
+      fxGeo.dispose();
+      fxMat.dispose();
       surGeo.dispose();
       lineMat.dispose();
       frameMat.dispose();
@@ -2372,7 +2560,8 @@ export function createFifacherStadium(
         else if (pt == 2.0) base = mix(aSkin.rgb * aSkin.a, aShirt.rgb, aPants.a);
         else if (pt == 4.0 || pt == 6.0) base = aSkin.rgb;
         else if (pt > 6.5) base = aPants.rgb;
-        float lam = 0.17 + 0.46 * max(n.y, 0.0) + 0.46 * max(n.z, 0.0) + 0.16 * abs(n.x);
+        float rim = pow(clamp(1.0 - abs(n.z), 0.0, 1.0), 2.2) * 0.36;
+        float lam = 0.20 + 0.52 * max(n.y, 0.0) + 0.48 * max(n.z, 0.0) + 0.18 * abs(n.x) + rim;
         vCol = base * aShirt.a * lam;
         vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mvPosition;
