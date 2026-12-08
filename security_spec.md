@@ -20,3 +20,4 @@
 10. Unbounded `starterIds` array (`size() == 100`) in `/userConfigs/{uid}`.
 11. Blanket query scraping without matching `resource.data` constraint (`isPublic == true` / `teamCode == 'HVV_U12'`).
 12. Deleting `/captainLeaderboard/{playerId}` or `/playerSeasonStats/{playerId}` without admin privileges.
+13. Listing `/multiplayerRooms` (enumerating active rooms) or writing oversized/arbitrary keys into `/multiplayerRooms/{roomCode}` (only exact 4-digit `roomCode`, valid official captains, bounded SDP fields <= 12KB, `updatedAt == request.time`, no PII).

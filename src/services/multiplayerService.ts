@@ -1,0 +1,678 @@
+import {
+  doc,
+  getDoc,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  Unsubscribe,
+} from 'firebase/firestore';
+import { db } from '../firebase';
+import {
+  FormationId,
+  MultiplayerActionPayload,
+  MultiplayerInputPayload,
+  MultiplayerMatchEvent,
+  MultiplayerRole,
+  MultiplayerRoomState,
+  MultiplayerSnapshot,
+} from '../types/game';
+
+interface PlayerSummary {
+  captainId: string;
+  captainName: string;
+  formation: FormationId;
+  starterIds: string[];
+}
+
+export interface MultiplayerCallbacks {
+  onRoomState?: (room: MultiplayerRoomState) => void;
+  onMatchStarted?: (room: MultiplayerRoomState) => void;
+  onRemoteInput?: (input: MultiplayerInputPayload) => void;
+  onRemoteAction?: (action: MultiplayerActionPayload) => void;
+  onRemoteSnapshot?: (snapshot: MultiplayerSnapshot) => void;
+  onRemoteEvent?: (event: MultiplayerMatchEvent) => void;
+  onSyncRequested?: () => void;
+  onError?: (message: string) => void;
+  onRoomClosed?: (reason: string) => void;
+}
+
+const RTC_CONFIG: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ],
+};
+
+const TOKEN_KEY = 'hvv_u12_mp_token_v1';
+
+function getSessionToken(): string {
+  try {
+    const existing = sessionStorage.getItem(TOKEN_KEY);
+    if (existing) return existing;
+    const created = `u12_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+    sessionStorage.setItem(TOKEN_KEY, created);
+    return created;
+  } catch {
+    return `u12_${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+function gatherIceAndLocalSdp(pc: RTCPeerConnection, timeoutMs = 1500): Promise<string> {
+  return new Promise((resolve) => {
+    let finished = false;
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      resolve(pc.localDescription?.sdp || '');
+    };
+    const timer = window.setTimeout(done, timeoutMs);
+    pc.onicegatheringstatechange = () => {
+      if (pc.iceGatheringState === 'complete') {
+        window.clearTimeout(timer);
+        done();
+      }
+    };
+  });
+}
+
+class MultiplayerSession {
+  private token = getSessionToken();
+  private ws: WebSocket | null = null;
+  private pc: RTCPeerConnection | null = null;
+  private dc: RTCDataChannel | null = null;
+  private unsubDoc: Unsubscribe | null = null;
+  private reconnectTimer: number | null = null;
+
+  private role: MultiplayerRole | null = null;
+  private room: MultiplayerRoomState | null = null;
+  private transport: 'ws' | 'webrtc' = 'ws';
+  private callbacks: MultiplayerCallbacks = {};
+  private lastConfig: PlayerSummary | null = null;
+  private rtcAnswerApplied = false;
+  private rtcOfferApplied = false;
+  private intentionalClose = false;
+
+  public setCallbacks(next: MultiplayerCallbacks): void {
+    this.callbacks = next;
+  }
+
+  public getRole(): MultiplayerRole | null {
+    return this.role;
+  }
+
+  public getRoom(): MultiplayerRoomState | null {
+    return this.room;
+  }
+
+  private isStaticHostOnly(): boolean {
+    return typeof window !== 'undefined' && /github\.io$/i.test(window.location.hostname);
+  }
+
+  private getWsUrl(): string {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${window.location.host}/ws`;
+  }
+
+  private connectWebSocket(): Promise<WebSocket> {
+    return new Promise((resolve, reject) => {
+      if (this.isStaticHostOnly()) {
+        reject(new Error('Static host uses P2P fallback'));
+        return;
+      }
+      let settled = false;
+      const ws = new WebSocket(this.getWsUrl());
+      const timer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
+          reject(new Error('WS connect timeout'));
+        }
+      }, 1800);
+
+      ws.onopen = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        this.attachWsHandlers(ws);
+        resolve(ws);
+      };
+
+      ws.onerror = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        reject(new Error('WS unavailable'));
+      };
+    });
+  }
+
+  private attachWsHandlers(ws: WebSocket): void {
+    this.ws = ws;
+    this.transport = 'ws';
+
+    ws.onmessage = (evt) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(String(evt.data)) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      const type = String(msg.type || '');
+      if (type === 'joined' || type === 'room_state') {
+        const rawRoom = msg.room as Omit<MultiplayerRoomState, 'transport'>;
+        if (msg.role === 'host' || msg.role === 'guest') {
+          this.role = msg.role;
+        }
+        this.room = { ...rawRoom, transport: 'ws' };
+        this.callbacks.onRoomState?.(this.room);
+      } else if (type === 'match_started') {
+        const rawRoom = msg.room as Omit<MultiplayerRoomState, 'transport'>;
+        this.room = { ...rawRoom, transport: 'ws' };
+        this.callbacks.onRoomState?.(this.room);
+        this.callbacks.onMatchStarted?.(this.room);
+      } else if (type === 'remote_input') {
+        this.callbacks.onRemoteInput?.(msg.payload as MultiplayerInputPayload);
+      } else if (type === 'remote_action') {
+        this.callbacks.onRemoteAction?.(msg.payload as MultiplayerActionPayload);
+      } else if (type === 'remote_snapshot') {
+        this.callbacks.onRemoteSnapshot?.(msg.payload as MultiplayerSnapshot);
+      } else if (type === 'remote_event') {
+        this.callbacks.onRemoteEvent?.(msg.payload as MultiplayerMatchEvent);
+      } else if (type === 'sync_requested') {
+        this.callbacks.onSyncRequested?.();
+      } else if (type === 'room_closed') {
+        this.callbacks.onRoomClosed?.(String(msg.reason || 'Kamer gesloten.'));
+        this.cleanup();
+      } else if (type === 'error') {
+        this.callbacks.onError?.(String(msg.message || 'Multiplayer fout.'));
+      }
+    };
+
+    ws.onclose = () => {
+      if (this.ws === ws) {
+        this.ws = null;
+      }
+      if (!this.intentionalClose && this.room && this.transport === 'ws') {
+        this.scheduleWsReconnect();
+      }
+    };
+  }
+
+  private scheduleWsReconnect(): void {
+    if (this.reconnectTimer !== null || !this.room || !this.lastConfig) return;
+    this.reconnectTimer = window.setTimeout(async () => {
+      this.reconnectTimer = null;
+      if (this.intentionalClose || !this.room || !this.lastConfig) return;
+      try {
+        const ws = await this.connectWebSocket();
+        ws.send(
+          JSON.stringify({
+            type: 'join_room',
+            roomCode: this.room.roomCode,
+            token: this.token,
+            ...this.lastConfig,
+          })
+        );
+      } catch {
+        this.scheduleWsReconnect();
+      }
+    }, 1500);
+  }
+
+  public async createRoom(
+    config: PlayerSummary,
+    durationSeconds: number
+  ): Promise<MultiplayerRoomState> {
+    this.cleanup();
+    this.intentionalClose = false;
+    this.lastConfig = config;
+
+    try {
+      const ws = await this.connectWebSocket();
+      return await new Promise<MultiplayerRoomState>((resolve, reject) => {
+        const prevOnRoom = this.callbacks.onRoomState;
+        const prevOnErr = this.callbacks.onError;
+        const timer = window.setTimeout(() => reject(new Error('Timeout kamer maken')), 4000);
+
+        const cleanupHooks = () => {
+          window.clearTimeout(timer);
+          this.callbacks.onRoomState = prevOnRoom;
+          this.callbacks.onError = prevOnErr;
+        };
+
+        this.callbacks.onRoomState = (room) => {
+          cleanupHooks();
+          prevOnRoom?.(room);
+          resolve(room);
+        };
+        this.callbacks.onError = (err) => {
+          cleanupHooks();
+          prevOnErr?.(err);
+          reject(new Error(err));
+        };
+
+        ws.send(
+          JSON.stringify({
+            type: 'create_room',
+            token: this.token,
+            durationSeconds,
+            ...config,
+          })
+        );
+      });
+    } catch {
+      return await this.createWebRtcRoom(config, durationSeconds);
+    }
+  }
+
+  public async joinRoom(roomCode: string, config: PlayerSummary): Promise<MultiplayerRoomState> {
+    const cleanCode = roomCode.replace(/\D/g, '').slice(0, 4);
+    if (cleanCode.length !== 4) {
+      throw new Error('Voer een geldige 4-cijferige kamercode in.');
+    }
+
+    this.cleanup();
+    this.intentionalClose = false;
+    this.lastConfig = config;
+
+    try {
+      const ws = await this.connectWebSocket();
+      return await new Promise<MultiplayerRoomState>((resolve, reject) => {
+        const prevOnRoom = this.callbacks.onRoomState;
+        const prevOnErr = this.callbacks.onError;
+        const timer = window.setTimeout(() => reject(new Error('Timeout kamer joinen')), 4000);
+
+        const cleanupHooks = () => {
+          window.clearTimeout(timer);
+          this.callbacks.onRoomState = prevOnRoom;
+          this.callbacks.onError = prevOnErr;
+        };
+
+        this.callbacks.onRoomState = (room) => {
+          cleanupHooks();
+          prevOnRoom?.(room);
+          resolve(room);
+        };
+        this.callbacks.onError = (err) => {
+          cleanupHooks();
+          prevOnErr?.(err);
+          reject(new Error(err));
+        };
+
+        ws.send(
+          JSON.stringify({
+            type: 'join_room',
+            roomCode: cleanCode,
+            token: this.token,
+            ...config,
+          })
+        );
+      });
+    } catch {
+      return await this.joinWebRtcRoom(cleanCode, config);
+    }
+  }
+
+  private setupDataChannel(dc: RTCDataChannel): void {
+    this.dc = dc;
+    dc.onmessage = (evt) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(String(evt.data)) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      const type = String(msg.type || '');
+      if (type === 'input') {
+        this.callbacks.onRemoteInput?.(msg.payload as MultiplayerInputPayload);
+      } else if (type === 'action') {
+        this.callbacks.onRemoteAction?.(msg.payload as MultiplayerActionPayload);
+      } else if (type === 'snapshot') {
+        this.callbacks.onRemoteSnapshot?.(msg.payload as MultiplayerSnapshot);
+      } else if (type === 'event') {
+        this.callbacks.onRemoteEvent?.(msg.payload as MultiplayerMatchEvent);
+      } else if (type === 'request_sync') {
+        this.callbacks.onSyncRequested?.();
+      } else if (type === 'match_started' && this.room) {
+        this.room = { ...this.room, status: 'playing' };
+        this.callbacks.onRoomState?.(this.room);
+        this.callbacks.onMatchStarted?.(this.room);
+      }
+    };
+  }
+
+  private async createWebRtcRoom(
+    config: PlayerSummary,
+    durationSeconds: number
+  ): Promise<MultiplayerRoomState> {
+    this.transport = 'webrtc';
+    this.role = 'host';
+    const roomCode = String(Math.floor(1000 + Math.random() * 9000));
+
+    const pc = new RTCPeerConnection(RTC_CONFIG);
+    this.pc = pc;
+    const dc = pc.createDataChannel('match', { ordered: false, maxRetransmits: 1 });
+    this.setupDataChannel(dc);
+
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    const offerSdp = await gatherIceAndLocalSdp(pc);
+
+    const ref = doc(db, 'multiplayerRooms', roomCode);
+    await setDoc(ref, {
+      roomCode,
+      status: 'waiting',
+      durationSeconds,
+      hostToken: this.token,
+      hostCaptainId: config.captainId,
+      hostCaptainName: config.captainName,
+      hostFormation: config.formation,
+      hostStarterIds: config.starterIds.slice(0, 8),
+      offerSdp: offerSdp.slice(0, 12000),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    const initialState: MultiplayerRoomState = {
+      roomCode,
+      status: 'waiting',
+      durationSeconds,
+      transport: 'webrtc',
+      host: { ...config, ready: true, connected: true },
+      guest: null,
+    };
+    this.room = initialState;
+
+    this.rtcAnswerApplied = false;
+    this.unsubDoc = onSnapshot(ref, async (snap) => {
+      if (!snap.exists()) return;
+      const d = snap.data();
+      if (d.answerSdp && !this.rtcAnswerApplied && this.pc) {
+        this.rtcAnswerApplied = true;
+        try {
+          await this.pc.setRemoteDescription({ type: 'answer', sdp: String(d.answerSdp) });
+        } catch {
+          // ignore duplicate answer
+        }
+      }
+      const nextRoom: MultiplayerRoomState = {
+        roomCode,
+        status: d.status || 'waiting',
+        durationSeconds: Number(d.durationSeconds || durationSeconds),
+        transport: 'webrtc',
+        host: {
+          captainId: d.hostCaptainId,
+          captainName: d.hostCaptainName,
+          formation: d.hostFormation,
+          starterIds: d.hostStarterIds || [],
+          ready: true,
+          connected: true,
+        },
+        guest: d.guestCaptainId
+          ? {
+              captainId: d.guestCaptainId,
+              captainName: d.guestCaptainName,
+              formation: d.guestFormation || '1-2-3-2',
+              starterIds: d.guestStarterIds || [],
+              ready: true,
+              connected: true,
+            }
+          : null,
+      };
+      this.room = nextRoom;
+      this.callbacks.onRoomState?.(nextRoom);
+    });
+
+    return initialState;
+  }
+
+  private async joinWebRtcRoom(
+    roomCode: string,
+    config: PlayerSummary
+  ): Promise<MultiplayerRoomState> {
+    this.transport = 'webrtc';
+    this.role = 'guest';
+
+    const ref = doc(db, 'multiplayerRooms', roomCode);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      throw new Error('Kamer niet gevonden. Controleer de 4 cijfers.');
+    }
+    const d = snap.data();
+    if (!d.offerSdp) {
+      throw new Error('Kamer is nog niet gereed.');
+    }
+
+    const pc = new RTCPeerConnection(RTC_CONFIG);
+    this.pc = pc;
+    pc.ondatachannel = (evt) => this.setupDataChannel(evt.channel);
+
+    await pc.setRemoteDescription({ type: 'offer', sdp: String(d.offerSdp) });
+    this.rtcOfferApplied = true;
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    const answerSdp = await gatherIceAndLocalSdp(pc);
+
+    await updateDoc(ref, {
+      status: 'ready',
+      guestToken: this.token,
+      guestCaptainId: config.captainId,
+      guestCaptainName: config.captainName,
+      guestFormation: config.formation,
+      guestStarterIds: config.starterIds.slice(0, 8),
+      answerSdp: answerSdp.slice(0, 12000),
+      updatedAt: serverTimestamp(),
+    });
+
+    const initialState: MultiplayerRoomState = {
+      roomCode,
+      status: 'ready',
+      durationSeconds: Number(d.durationSeconds || 300),
+      transport: 'webrtc',
+      host: {
+        captainId: d.hostCaptainId,
+        captainName: d.hostCaptainName,
+        formation: d.hostFormation,
+        starterIds: d.hostStarterIds || [],
+        ready: true,
+        connected: true,
+      },
+      guest: { ...config, ready: true, connected: true },
+    };
+    this.room = initialState;
+
+    this.unsubDoc = onSnapshot(ref, (docSnap) => {
+      if (!docSnap.exists()) return;
+      const data = docSnap.data();
+      const prevStatus = this.room?.status;
+      const nextRoom: MultiplayerRoomState = {
+        roomCode,
+        status: data.status || 'ready',
+        durationSeconds: Number(data.durationSeconds || 300),
+        transport: 'webrtc',
+        host: {
+          captainId: data.hostCaptainId,
+          captainName: data.hostCaptainName,
+          formation: data.hostFormation,
+          starterIds: data.hostStarterIds || [],
+          ready: true,
+          connected: true,
+        },
+        guest: {
+          captainId: data.guestCaptainId || config.captainId,
+          captainName: data.guestCaptainName || config.captainName,
+          formation: data.guestFormation || config.formation,
+          starterIds: data.guestStarterIds || config.starterIds,
+          ready: true,
+          connected: true,
+        },
+      };
+      this.room = nextRoom;
+      this.callbacks.onRoomState?.(nextRoom);
+      if (prevStatus !== 'playing' && nextRoom.status === 'playing') {
+        this.callbacks.onMatchStarted?.(nextRoom);
+      }
+    });
+
+    return initialState;
+  }
+
+  public async updateConfig(config: PlayerSummary): Promise<void> {
+    this.lastConfig = config;
+    if (this.transport === 'ws' && this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'update_config', ...config }));
+    } else if (this.transport === 'webrtc' && this.room && this.role) {
+      const ref = doc(db, 'multiplayerRooms', this.room.roomCode);
+      const patch =
+        this.role === 'host'
+          ? {
+              hostCaptainId: config.captainId,
+              hostCaptainName: config.captainName,
+              hostFormation: config.formation,
+              hostStarterIds: config.starterIds.slice(0, 8),
+              updatedAt: serverTimestamp(),
+            }
+          : {
+              guestCaptainId: config.captainId,
+              guestCaptainName: config.captainName,
+              guestFormation: config.formation,
+              guestStarterIds: config.starterIds.slice(0, 8),
+              updatedAt: serverTimestamp(),
+            };
+      await updateDoc(ref, patch).catch(() => {});
+    }
+  }
+
+  public async startMatch(): Promise<void> {
+    if (this.role !== 'host' || !this.room) return;
+    if (this.transport === 'ws' && this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'start_match' }));
+    } else if (this.transport === 'webrtc') {
+      const ref = doc(db, 'multiplayerRooms', this.room.roomCode);
+      await updateDoc(ref, { status: 'playing', updatedAt: serverTimestamp() }).catch(() => {});
+      this.sendDataChannel({ type: 'match_started' });
+      const next = { ...this.room, status: 'playing' as const };
+      this.room = next;
+      this.callbacks.onMatchStarted?.(next);
+    }
+  }
+
+  private sendDataChannel(msg: unknown): void {
+    if (this.dc && this.dc.readyState === 'open') {
+      try {
+        this.dc.send(JSON.stringify(msg));
+      } catch {
+        // ignore transient DC drop
+      }
+    }
+  }
+
+  public sendInput(payload: MultiplayerInputPayload): void {
+    if (this.transport === 'ws') {
+      if (this.ws?.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'input', payload }));
+      }
+    } else {
+      this.sendDataChannel({ type: 'input', payload });
+    }
+  }
+
+  public sendAction(payload: MultiplayerActionPayload): void {
+    if (this.transport === 'ws') {
+      if (this.ws?.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'action', payload }));
+      }
+    } else {
+      this.sendDataChannel({ type: 'action', payload });
+    }
+  }
+
+  public sendSnapshot(payload: MultiplayerSnapshot): void {
+    if (this.transport === 'ws') {
+      if (this.ws?.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'snapshot', payload }));
+      }
+    } else {
+      this.sendDataChannel({ type: 'snapshot', payload });
+    }
+  }
+
+  public sendEvent(payload: MultiplayerMatchEvent): void {
+    if (this.transport === 'ws') {
+      if (this.ws?.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'event', payload }));
+      }
+    } else {
+      this.sendDataChannel({ type: 'event', payload });
+    }
+  }
+
+  public requestSync(): void {
+    if (this.transport === 'ws') {
+      if (this.ws?.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'request_sync' }));
+      }
+    } else {
+      this.sendDataChannel({ type: 'request_sync' });
+    }
+  }
+
+  public leaveRoom(): void {
+    this.intentionalClose = true;
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({ type: 'leave_room' }));
+      } catch {
+        // ignore
+      }
+    }
+    this.cleanup();
+  }
+
+  public cleanup(): void {
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.unsubDoc) {
+      this.unsubDoc();
+      this.unsubDoc = null;
+    }
+    if (this.dc) {
+      try {
+        this.dc.close();
+      } catch {
+        // ignore
+      }
+      this.dc = null;
+    }
+    if (this.pc) {
+      try {
+        this.pc.close();
+      } catch {
+        // ignore
+      }
+      this.pc = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws.close();
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
+    this.role = null;
+    this.room = null;
+    this.rtcAnswerApplied = false;
+    this.rtcOfferApplied = false;
+  }
+}
+
+export const multiplayerSession = new MultiplayerSession();

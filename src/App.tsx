@@ -6,8 +6,11 @@ import { HeaderNav } from './components/HeaderNav';
 import { LeaderboardView } from './components/LeaderboardView';
 import { MainMenuView } from './components/MainMenuView';
 import { MatchView } from './components/MatchView';
+import { MultiplayerModal } from './components/MultiplayerModal';
 import { SquadCardsView } from './components/SquadCardsView';
 import { TournamentView } from './components/TournamentView';
+import { AwayMultiplayerLineup } from './engine/MatchEngine3D';
+import { multiplayerSession } from './services/multiplayerService';
 import {
   DEFAULT_CAPTAIN_ID,
   DEFAULT_STARTER_IDS,
@@ -39,7 +42,10 @@ import {
   FormationId,
   LeaderboardEntry,
   LiveScoreboardState,
+  MultiplayerRole,
+  MultiplayerRoomState,
   OpponentTeam,
+  PlayerProfile,
   PlayerSeasonStat,
   TournamentMatch,
   TournamentState,
@@ -50,6 +56,13 @@ interface ActiveMatchConfig {
   opponent: OpponentTeam;
   stageLabel: string;
   tournamentMatchId?: string;
+  homeStarterIds?: string[];
+  homeCaptainId?: string;
+  homeFormation?: FormationId;
+  durationSeconds?: number;
+  multiplayerRole?: MultiplayerRole | null;
+  awayLineup?: AwayMultiplayerLineup | null;
+  roomCode?: string | null;
 }
 
 const LOCAL_SQUAD_CONFIG_KEY = 'hvv_u12_squad_config_v3';
@@ -139,6 +152,17 @@ export default function App() {
   );
   const [loadingBoard, setLoadingBoard] = useState<boolean>(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [deepLinkRoomCode, setDeepLinkRoomCode] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('room') || '';
+    const cleaned = raw.replace(/\D/g, '').slice(0, 4);
+    return cleaned.length === 4 ? cleaned : null;
+  });
+  const [multiplayerOpen, setMultiplayerOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const raw = new URLSearchParams(window.location.search).get('room') || '';
+    return /^\d{4}$/.test(raw);
+  });
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -354,11 +378,25 @@ export default function App() {
       setTournament(updated);
     }
 
+    const statsForBoard: LiveScoreboardState =
+      matchInfo.multiplayerRole === 'guest'
+        ? {
+            ...finalState,
+            homeScore: finalState.awayScore,
+            awayScore: finalState.homeScore,
+            homePossessionPct: 100 - finalState.homePossessionPct,
+          }
+        : finalState;
+
     const { syncedToCloud } = await recordMatchResult({
-      scoreboard: finalState,
+      scoreboard: statsForBoard,
       mode: matchInfo.mode,
       tournamentStage: matchInfo.stageLabel,
     });
+
+    if (matchInfo.multiplayerRole) {
+      multiplayerSession.leaveRoom();
+    }
 
     await refreshLeaderboard();
     setActiveMatch(null);
@@ -369,6 +407,56 @@ export default function App() {
         : 'Geen verbinding — wedstrijd lokaal bewaard en wordt later automatisch gesynchroniseerd.'
     );
   };
+
+  const handleMultiplayerMatchStarted = useCallback((room: MultiplayerRoomState) => {
+    matchAudio.unlock();
+    const role: MultiplayerRole = multiplayerSession.getRole() || 'host';
+    const resolveStarters = (ids: string[], capId: string): PlayerProfile[] => {
+      const safe = sanitizeStarterIds(ids, capId);
+      return safe
+        .map((id) => HOUTHALEN_U12_SQUAD.find((p) => p.id === id))
+        .filter((p): p is PlayerProfile => Boolean(p));
+    };
+
+    const hostStarters = sanitizeStarterIds(room.host.starterIds, room.host.captainId);
+    const awayGuest = room.guest || room.host;
+    const awayLineup: AwayMultiplayerLineup = {
+      starters: resolveStarters(awayGuest.starterIds, awayGuest.captainId),
+      formation: awayGuest.formation,
+      captainId: awayGuest.captainId,
+      captainName: awayGuest.captainName,
+    };
+
+    const awayOpponent: OpponentTeam = {
+      id: 'mp-away',
+      name: `${awayGuest.captainName} XI`,
+      shortName: awayGuest.captainName.slice(0, 3).toUpperCase(),
+      rating: 74,
+      primaryColor: '#1D4ED8',
+      secondaryColor: '#F8FAFC',
+      gkColor: '#F97316',
+      style: '1v1 Live Tegenstander',
+    };
+
+    setMultiplayerOpen(false);
+    setDeepLinkRoomCode(null);
+    if (typeof window !== 'undefined' && window.location.search.includes('room=')) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+
+    setActiveMatch({
+      mode: 'friendly',
+      opponent: awayOpponent,
+      stageLabel: `1v1 Kamer ${room.roomCode}`,
+      homeStarterIds: hostStarters,
+      homeCaptainId: room.host.captainId,
+      homeFormation: room.host.formation,
+      durationSeconds: room.durationSeconds,
+      multiplayerRole: role,
+      awayLineup,
+      roomCode: room.roomCode,
+    });
+  }, []);
 
   const handleSyncPending = async () => {
     const count = await syncPendingLocalEntries();
@@ -390,20 +478,29 @@ export default function App() {
         {activeMatch ? (
           <MatchView
             squad={HOUTHALEN_U12_SQUAD}
-            starterIds={starterIds}
-            formation={formation}
-            captainId={captainId}
+            starterIds={activeMatch.homeStarterIds || starterIds}
+            formation={activeMatch.homeFormation || formation}
+            captainId={activeMatch.homeCaptainId || captainId}
             opponent={activeMatch.opponent}
-            matchDurationSeconds={matchDurationSeconds}
+            matchDurationSeconds={activeMatch.durationSeconds || matchDurationSeconds}
             mode={activeMatch.mode}
             stageLabel={activeMatch.stageLabel}
+            multiplayerRole={activeMatch.multiplayerRole || null}
+            awayLineup={activeMatch.awayLineup || null}
+            roomCode={activeMatch.roomCode || null}
             onUpdateLineup={(nextStarters, nextCap) => {
+              if (activeMatch.multiplayerRole) return;
               setStarterIds(nextStarters);
               setCaptainId(nextCap);
               persistSquadConfig(nextCap, formation, nextStarters);
             }}
             onFinishMatch={handleFinishMatch}
-            onExitMatch={() => setActiveMatch(null)}
+            onExitMatch={() => {
+              if (activeMatch.multiplayerRole) {
+                multiplayerSession.leaveRoom();
+              }
+              setActiveMatch(null);
+            }}
           />
         ) : (
           <>
@@ -431,6 +528,7 @@ export default function App() {
                   onStartFriendly={handleStartFriendly}
                   onOpenTournament={() => setActiveTab('tournament')}
                   onOpenCards={() => setActiveTab('cards')}
+                  onOpenMultiplayer={() => setMultiplayerOpen(true)}
                 />
               )}
 
@@ -477,6 +575,21 @@ export default function App() {
             </main>
           </>
         )}
+
+        <MultiplayerModal
+          isOpen={multiplayerOpen}
+          initialRoomCode={deepLinkRoomCode}
+          captainId={captainId}
+          captainName={captainName}
+          formation={formation}
+          starterIds={starterIds}
+          durationSeconds={matchDurationSeconds}
+          onClose={() => {
+            setMultiplayerOpen(false);
+            setDeepLinkRoomCode(null);
+          }}
+          onMatchStarted={handleMultiplayerMatchStarted}
+        />
 
         {/* Non-blocking status toast */}
         {toast && (

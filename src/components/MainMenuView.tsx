@@ -27,6 +27,7 @@ interface MainMenuViewProps {
   onStartFriendly: () => void;
   onOpenTournament: () => void;
   onOpenCards: () => void;
+  onOpenMultiplayer: () => void;
 }
 
 export const MainMenuView: React.FC<MainMenuViewProps> = ({
@@ -45,6 +46,7 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
   onStartFriendly,
   onOpenTournament,
   onOpenCards,
+  onOpenMultiplayer,
 }) => {
   const captain = squad.find((p) => p.id === captainId) || squad[0];
   const [showCaptainInfo, setShowCaptainInfo] = useState(false);
@@ -207,6 +209,15 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
             </div>
 
             <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onOpenMultiplayer}
+                title="Speel 1v1 tegen een vriend zonder account"
+                className="flex-1 sm:flex-none min-h-[46px] px-4 py-2.5 rounded-xl bg-sky-600/20 hover:bg-sky-600/35 border border-sky-400/50 text-sky-200 text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
+              >
+                <Users className="w-4 h-4 text-sky-400" />
+                1v1 Online
+              </button>
               <button
                 type="button"
                 onClick={onOpenTournament}

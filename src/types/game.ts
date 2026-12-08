@@ -116,6 +116,99 @@ export interface LiveScoreboardState {
   goalBanner: GoalEvent | null;
   goalEvents: GoalEvent[];
   playerStats: PlayerMatchStat[];
+  multiplayerRole?: MultiplayerRole | null;
+  awayControlledName?: string;
+  awayCaptainName?: string;
+}
+
+export type MultiplayerRole = 'host' | 'guest';
+
+export interface MultiplayerParticipant {
+  captainId: string;
+  captainName: string;
+  formation: FormationId;
+  starterIds: string[];
+  ready: boolean;
+  connected: boolean;
+}
+
+export interface MultiplayerRoomState {
+  roomCode: string;
+  status: 'waiting' | 'ready' | 'playing' | 'finished';
+  durationSeconds: number;
+  transport: 'ws' | 'webrtc';
+  host: MultiplayerParticipant;
+  guest: MultiplayerParticipant | null;
+}
+
+export interface MultiplayerInputPayload {
+  mx: number;
+  mz: number;
+  sp: boolean;
+}
+
+export interface MultiplayerActionPayload {
+  kind: 'start_charge' | 'set_lob' | 'release_charge' | 'tackle';
+  action?: 'shot' | 'pass' | 'through' | 'lob';
+  lob?: boolean;
+}
+
+export interface MultiplayerSnapshotPlayer {
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  f: number;
+  st: number;
+}
+
+export interface MultiplayerSnapshot {
+  seq: number;
+  st: 'playing' | 'paused' | 'halftime' | 'fulltime';
+  h: 1 | 2;
+  sec: number;
+  hs: number;
+  as: number;
+  hc: number; // home controlled idx
+  ac: number; // away controlled idx
+  pc: number; // away pass candidate idx (-1 if none)
+  gk: number; // gkHolder idx (-1 if none)
+  spT: 'none' | 'corner' | 'throwin' | 'goalkick';
+  spTeam: 'home' | 'away';
+  ltTeam: 'home' | 'away';
+  grt: number; // goalResetTimer
+  rc: boolean; // remote guest charge active
+  rcl: boolean; // remote guest charge lob
+  rcp: number; // remote guest charge level
+  cm: 'neutral' | 'happy' | 'sad';
+  com: string;
+  hp: number; // home poss pct
+  bx: number;
+  by: number;
+  bz: number;
+  bvx: number;
+  bvy: number;
+  bvz: number;
+  bqx: number;
+  bqy: number;
+  bqz: number;
+  bqw: number;
+  pl: MultiplayerSnapshotPlayer[];
+}
+
+export interface MultiplayerMatchEvent {
+  type: 'goal' | 'kick' | 'post' | 'catch' | 'whistle' | 'action' | 'pause' | 'resume_half';
+  team?: 'home' | 'away';
+  scorerId?: string;
+  scorerName?: string;
+  assistName?: string;
+  speedKmh?: number;
+  minute?: number;
+  power?: number;
+  isLong?: boolean;
+  playerIdx?: number;
+  anim?: string;
+  paused?: boolean;
 }
 
 export interface TournamentMatch {

@@ -266,5 +266,58 @@ service cloud.firestore {
         ]);
       allow delete: if isVerifiedUser() && request.auth.uid == userId;
     }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 4 && code.matches('^[0-9]{4}$');
+    }
+
+    function isValidMultiplayerRoom(data) {
+      return data.keys().hasAll([
+        'roomCode', 'status', 'durationSeconds', 'hostToken',
+        'hostCaptainId', 'hostCaptainName', 'hostFormation', 'hostStarterIds',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'roomCode', 'status', 'durationSeconds', 'hostToken',
+        'hostCaptainId', 'hostCaptainName', 'hostFormation', 'hostStarterIds',
+        'guestToken', 'guestCaptainId', 'guestCaptainName', 'guestFormation', 'guestStarterIds',
+        'offerSdp', 'answerSdp', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidRoomCode(data.roomCode) &&
+      data.status in ['waiting', 'ready', 'playing', 'finished'] &&
+      data.durationSeconds is int && data.durationSeconds >= 120 && data.durationSeconds <= 600 &&
+      isValidId(data.hostToken) &&
+      isOfficialU12Player(data.hostCaptainId) &&
+      data.hostCaptainName is string && data.hostCaptainName.size() >= 1 && data.hostCaptainName.size() <= 32 &&
+      data.hostFormation in ['1-2-3-2', '1-3-2-2', '1-2-2-3'] &&
+      data.hostStarterIds is list && data.hostStarterIds.size() == 8 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp &&
+      (!('guestToken' in data) || isValidId(data.guestToken)) &&
+      (!('guestCaptainId' in data) || isOfficialU12Player(data.guestCaptainId)) &&
+      (!('guestCaptainName' in data) || (data.guestCaptainName is string && data.guestCaptainName.size() >= 1 && data.guestCaptainName.size() <= 32)) &&
+      (!('guestFormation' in data) || data.guestFormation in ['1-2-3-2', '1-3-2-2', '1-2-2-3']) &&
+      (!('guestStarterIds' in data) || (data.guestStarterIds is list && data.guestStarterIds.size() == 8)) &&
+      (!('offerSdp' in data) || (data.offerSdp is string && data.offerSdp.size() <= 12000)) &&
+      (!('answerSdp' in data) || (data.answerSdp is string && data.answerSdp.size() <= 12000));
+    }
+
+    match /multiplayerRooms/{roomCode} {
+      allow get: if isValidRoomCode(roomCode) && existing().roomCode == roomCode;
+      allow list: if false;
+      allow create: if isValidRoomCode(roomCode) &&
+        isValidMultiplayerRoom(incoming()) &&
+        incoming().roomCode == roomCode &&
+        incoming().status == 'waiting' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidRoomCode(roomCode) &&
+        isValidMultiplayerRoom(incoming()) &&
+        incoming().roomCode == existing().roomCode &&
+        incoming().hostToken == existing().hostToken &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin();
+    }
   }
 }
