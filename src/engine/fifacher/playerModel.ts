@@ -1578,20 +1578,20 @@ function mirrorAction(def: ActionDef): ActionDef {
 }
 
 const ACT_PASS: ActionDef = {
-  dur: 0.55, lock: 'free', head: 0.55,
+  dur: 0.48, lock: 'free', head: 0.55,
   tracks: {
-    thighR_z: [[0, 0.05], [0.16, -0.55], [0.30, 0.78], [0.42, 0.45], [1, 0.1]],
-    shinR_z: [[0, -0.1], [0.16, -0.95], [0.30, -0.12], [0.5, -0.35], [1, -0.2]],
-    thighR_y: [[0, 0], [0.14, -0.35], [0.34, -0.55], [0.6, -0.25], [1, 0]],
-    footR_z: [[0, 0], [0.25, 0.28], [0.55, 0.1], [1, 0]],
-    thighL_z: [[0, 0], [0.2, -0.12], [0.6, -0.06], [1, 0]],
-    shinL_z: [[0, 0], [0.2, -0.3], [0.6, -0.18], [1, -0.05]],
-    hips_py: [[0, 0], [0.25, -0.06], [0.6, -0.03], [1, 0]],
+    thighR_z: [[0, 0.05], [0.16, -0.52], [0.32, 0.80], [0.46, 0.44], [1, 0.08]],
+    shinR_z: [[0, -0.1], [0.16, -0.92], [0.32, -0.10], [0.55, -0.32], [1, -0.16]],
+    thighR_y: [[0, 0], [0.14, -0.38], [0.34, -0.62], [0.62, -0.24], [1, 0]],
+    footR_z: [[0, 0], [0.26, 0.28], [0.56, 0.1], [1, 0]],
+    thighL_z: [[0, 0], [0.2, -0.14], [0.6, -0.06], [1, 0]],
+    shinL_z: [[0, 0], [0.2, -0.34], [0.6, -0.18], [1, -0.05]],
+    hips_py: [[0, 0], [0.24, -0.07], [0.6, -0.03], [1, 0]],
     spine_z: [[0, 0], [0.3, -0.14], [1, -0.02]],
-    chest_y: [[0, 0], [0.18, 0.18], [0.35, -0.15], [1, 0]],
-    uarmL_x: [[0, 0.1], [0.3, 0.55], [0.7, 0.2], [1, 0.08]],
-    uarmR_x: [[0, -0.1], [0.3, -0.35], [1, -0.08]],
-    uarmL_z: [[0, 0], [0.3, 0.35], [1, 0]],
+    chest_y: [[0, 0], [0.18, 0.18], [0.35, -0.16], [1, 0]],
+    uarmL_x: [[0, 0.1], [0.3, 0.58], [0.7, 0.22], [1, 0.08]],
+    uarmR_x: [[0, -0.1], [0.3, -0.36], [1, -0.08]],
+    uarmL_z: [[0, 0], [0.3, 0.36], [1, 0]],
     uarmR_z: [[0, 0], [0.3, -0.3], [1, 0]],
   },
 };
@@ -1638,25 +1638,25 @@ const ACT_TACKLE: ActionDef = {
 };
 
 const ACT_GK_DIVE_L: ActionDef = {
-  dur: 1.05, lock: 'stop', head: 0.15,
+  dur: 1.08, lock: 'stop', head: 0.15,
   tracks: {
-    hips_py: [[0, 0], [0.10, -0.18], [0.22, 0.12], [0.38, -0.35], [0.52, -0.60], [0.75, -0.62], [0.9, -0.35], [1, -0.02]],
-    hips_pz: [[0, 0], [0.12, -0.1], [0.45, -0.75], [0.7, -0.95], [0.9, -0.35], [1, 0]],
-    tilt_x: [[0, 0], [0.10, -0.2], [0.4, -1.05], [0.62, -1.32], [0.82, -0.85], [1, 0]],
-    tilt_z: [[0, 0], [0.12, -0.15], [0.5, -0.1], [1, 0]],
-    uarmL_x: [[0, 0.1], [0.12, 0.6], [0.35, 2.75], [0.7, 2.85], [0.88, 0.9], [1, 0.08]],
-    uarmR_x: [[0, -0.1], [0.12, -0.4], [0.38, -2.55], [0.7, -2.65], [0.88, -0.7], [1, -0.08]],
-    uarmL_z: [[0, 0], [0.35, 0.15], [1, 0]],
-    uarmR_z: [[0, 0], [0.38, 0.2], [1, 0]],
-    farmL_z: [[0, 0.2], [0.35, 0.12], [1, 0.2]],
-    farmR_z: [[0, 0.2], [0.38, 0.12], [1, 0.2]],
-    thighL_z: [[0, 0], [0.12, 0.9], [0.3, 0.25], [0.6, 0.15], [1, 0]],
-    shinL_z: [[0, 0], [0.12, -1.1], [0.35, -0.25], [1, -0.05]],
-    thighR_z: [[0, 0], [0.15, 0.5], [0.4, 0.3], [0.65, 0.35], [1, 0]],
-    thighR_x: [[0, 0], [0.4, 0.35], [0.7, 0.4], [1, 0]],
-    shinR_z: [[0, 0], [0.15, -0.7], [0.5, -0.3], [1, -0.05]],
-    spine_z: [[0, 0], [0.12, -0.2], [0.5, 0.05], [1, 0]],
-    head_x: [[0, 0], [0.4, 0.5], [0.8, 0.3], [1, 0]],
+    hips_py: [[0, 0], [0.09, -0.18], [0.21, 0.08], [0.38, -0.36], [0.54, -0.60], [0.72, -0.60], [0.87, -0.30], [1, -0.02]],
+    hips_pz: [[0, 0], [0.09, -0.08], [0.36, -0.68], [0.62, -0.88], [0.85, -0.32], [1, 0]],
+    tilt_x: [[0, 0], [0.09, -0.18], [0.34, -1.12], [0.58, -1.36], [0.78, -0.92], [0.92, -0.28], [1, 0]],
+    tilt_z: [[0, 0], [0.10, -0.14], [0.46, -0.08], [1, 0]],
+    uarmL_x: [[0, 0.36], [0.10, 0.72], [0.32, 2.86], [0.64, 2.92], [0.84, 1.05], [1, 0.36]],
+    uarmR_x: [[0, -0.36], [0.10, -0.52], [0.34, -2.62], [0.64, -2.70], [0.84, -0.85], [1, -0.36]],
+    uarmL_z: [[0, 0.32], [0.32, 0.20], [1, 0.32]],
+    uarmR_z: [[0, 0.32], [0.34, 0.24], [1, 0.32]],
+    farmL_z: [[0, 0.92], [0.32, 0.14], [0.78, 0.55], [1, 0.92]],
+    farmR_z: [[0, 0.92], [0.34, 0.16], [0.78, 0.55], [1, 0.92]],
+    thighL_z: [[0, 0.28], [0.10, 0.95], [0.30, 0.22], [0.62, 0.18], [1, 0.28]],
+    shinL_z: [[0, -0.52], [0.10, -1.15], [0.34, -0.20], [0.80, -0.65], [1, -0.52]],
+    thighR_z: [[0, 0.28], [0.14, 0.55], [0.36, 0.18], [0.64, 0.34], [1, 0.28]],
+    thighR_x: [[0, -0.14], [0.36, 0.42], [0.68, 0.45], [1, -0.14]],
+    shinR_z: [[0, -0.52], [0.14, -0.78], [0.48, -0.22], [0.82, -0.60], [1, -0.52]],
+    spine_z: [[0, -0.14], [0.10, -0.24], [0.46, 0.04], [1, -0.14]],
+    head_x: [[0, 0], [0.38, 0.52], [0.78, 0.30], [1, 0]],
   },
 };
 
@@ -1955,37 +1955,56 @@ export function createFifacherAthlete(
       accSm.x = damp(accSm.x, rawAx, 4.5, safeDt);
       accSm.z = damp(accSm.z, rawAz, 4.5, safeDt);
       velPrev.set(vx, 0, vz);
-      const af = accSm.x * Math.sin(facingSim) + accSm.z * Math.cos(facingSim);
+
+      // Project velocity & acceleration onto local forward (+facingSim) and right (-cos, +sin) axes
+      const sinF = Math.sin(facingSim);
+      const cosF = Math.cos(facingSim);
+      const vFwd = vx * sinF + vz * cosF;
+      const vLat = -vx * cosF + vz * sinF;
+      const af = accSm.x * sinF + accSm.z * cosF;
+      const al = -accSm.x * cosF + accSm.z * sinF;
 
       const runK = clamp(gaitSpeed / 6.2, 0, 1);
-      const moveW = smooth01(gaitSpeed / 0.55);
-      const stepLen = clamp(0.52 + 0.22 * gaitSpeed, 0.56, 1.95) * s;
-      if (moveW > 0.001) phase += TAU * (gaitSpeed / (2 * stepLen)) * safeDt;
+      const moveW = smooth01(gaitSpeed / 0.48);
+      const absFwd = Math.abs(vFwd);
+      const absLat = Math.abs(vLat);
+      const latRatio = clamp(absLat / Math.max(0.25, absFwd + absLat), 0, 1);
+      const latW = smooth01((latRatio - 0.34) / 0.38) * moveW;
+      const sagW = moveW * (1 - latW);
+      const backSign = vFwd < -0.28 ? -1 : 1;
+      const backW = vFwd < -0.28 ? smooth01((-vFwd - 0.25) / 0.85) * sagW : 0;
+      const fwdW = Math.max(0, sagW - backW);
+
+      const stepLen = clamp((0.50 + 0.21 * gaitSpeed) * lerp(1, 0.72, latW), 0.48, 1.92) * s;
+      if (moveW > 0.001) {
+        const phaseDir = latW < 0.5 && backSign < 0 ? -1 : 1;
+        phase += phaseDir * TAU * (gaitSpeed / (2 * stepLen)) * safeDt;
+      }
       tIdle += safeDt * idleRate;
 
       resetPose();
 
-      // Base stance (authentic athletic GK ready crouch vs outfield ready stance)
+      // Base stance (authentic athletic GK set-position vs outfield ready stance)
       if (spec.isGK) {
-        pose.thighL_z = 0.28;
-        pose.thighR_z = 0.28;
+        pose.thighL_z = 0.26;
+        pose.thighR_z = 0.26;
         pose.thighL_x = 0.14;
         pose.thighR_x = -0.14;
-        pose.shinL_z = -0.52;
-        pose.shinR_z = -0.52;
-        pose.footL_z = 0.24;
-        pose.footR_z = 0.24;
-        pose.hips_py = -0.075;
+        pose.shinL_z = -0.50;
+        pose.shinR_z = -0.50;
+        pose.footL_z = 0.22;
+        pose.footR_z = 0.22;
+        pose.hips_py = -0.072;
         pose.spine_z = -0.14;
-        pose.chest_z = -0.08;
+        pose.chest_z = -0.09;
         pose.uarmL_x = 0.36;
         pose.uarmR_x = -0.36;
-        pose.uarmL_z = 0.32;
-        pose.uarmR_z = 0.32;
-        pose.farmL_z = 0.92;
-        pose.farmR_z = 0.92;
-        pose.handL_z = -0.10;
-        pose.handR_z = -0.10;
+        pose.uarmL_z = 0.34;
+        pose.uarmR_z = 0.34;
+        pose.farmL_z = 0.94;
+        pose.farmR_z = 0.94;
+        pose.handL_z = -0.08;
+        pose.handR_z = -0.08;
       } else {
         pose.uarmL_x = 0.13;
         pose.uarmR_x = -0.13;
@@ -2007,79 +2026,129 @@ export function createFifacherAthlete(
       if (iw > 0.001) {
         const sway = Math.sin(tIdle * 0.65);
         const breathe = Math.sin(tIdle * 1.55);
-        const gkBounce = spec.isGK ? Math.sin(tIdle * 3.1) : 0;
-        pose.hips_pz += iw * (spec.isGK ? 0.042 : 0.032) * sway;
-        pose.hips_rx += iw * -0.038 * sway;
-        pose.spine_x += iw * 0.048 * sway;
+        const gkBounce = spec.isGK ? Math.sin(tIdle * 3.0) : 0;
+        pose.hips_pz += iw * (spec.isGK ? 0.036 : 0.030) * sway;
+        pose.hips_rx += iw * -0.035 * sway;
+        pose.spine_x += iw * 0.044 * sway;
         pose.spine_z += iw * (-0.012 + 0.016 * breathe);
         pose.chest_z += iw * 0.014 * breathe;
-        pose.hips_py += iw * ((spec.isGK ? 0.014 * gkBounce : -0.008) + 0.005 * Math.sin(tIdle * 1.55 + 1));
-        pose.uarmL_z += iw * 0.040 * Math.sin(tIdle * 0.85 + 1.3);
-        pose.uarmR_z += iw * 0.040 * Math.sin(tIdle * 0.78);
-        pose.shinL_z += iw * (-0.035 * (0.5 + 0.5 * sway) - (spec.isGK ? 0.04 * gkBounce : 0));
-        pose.shinR_z += iw * (-0.035 * (0.5 - 0.5 * sway) - (spec.isGK ? 0.04 * gkBounce : 0));
+        pose.hips_py += iw * ((spec.isGK ? 0.013 * gkBounce : -0.008) + 0.005 * Math.sin(tIdle * 1.55 + 1));
+        pose.uarmL_z += iw * 0.038 * Math.sin(tIdle * 0.85 + 1.3);
+        pose.uarmR_z += iw * 0.038 * Math.sin(tIdle * 0.78);
+        pose.shinL_z += iw * (-0.035 * (0.5 + 0.5 * sway) - (spec.isGK ? 0.038 * gkBounce : 0));
+        pose.shinR_z += iw * (-0.035 * (0.5 - 0.5 * sway) - (spec.isGK ? 0.038 * gkBounce : 0));
       }
 
-      // Gait layer (pelvis-chest counter-twist, explosive drive lean, corner banking, toe-off spring)
-      if (moveW > 0.001) {
+      // Forward & Backpedal biomechanical gait layer
+      if (sagW > 0.001) {
         const cL = Math.cos(phase), sL = Math.sin(phase);
         const cR = -cL, sR = -sL;
-        const thighAmp = (0.30 + 0.58 * runK) * moveW;
+        const backScale = backW / Math.max(0.001, sagW);
+        const strideMult = lerp(1.0, 0.62, backScale);
+
+        const thighAmp = (0.30 + 0.58 * runK) * sagW * strideMult;
         pose.thighL_z += thighAmp * cL;
         pose.thighR_z += thighAmp * cR;
 
-        // Subtle hip abduction when turning sharply for realistic sidestep/cut
-        const cutLat = clamp(turnSm * 0.032, -0.16, 0.16) * moveW;
-        pose.thighL_x += cutLat * 0.55;
-        pose.thighR_x += cutLat * 0.55;
+        // Outside-foot hip abduction during sharp cuts & deceleration plant
+        const cutLat = clamp(turnSm * 0.034 + al * 0.006, -0.18, 0.18) * sagW;
+        pose.thighL_x += cutLat * 0.58;
+        pose.thighR_x += cutLat * 0.58;
 
-        const kneeSwing = (0.58 + 1.06 * runK) * moveW;
-        const stanceFlex = (0.12 + 0.26 * runK) * moveW;
-        const swL = Math.pow(Math.max(0, -sL), 1.22);
-        const swR = Math.pow(Math.max(0, -sR), 1.22);
-        pose.shinL_z += -(kneeSwing * swL + stanceFlex * Math.max(0, sL));
-        pose.shinR_z += -(kneeSwing * swR + stanceFlex * Math.max(0, sR));
+        const kneeSwing = (0.58 + 1.06 * runK) * sagW * lerp(1.0, 0.72, backScale);
+        const stanceFlex = (0.14 + 0.28 * runK) * sagW + clamp(-af * 0.022, 0, 0.18) * sagW;
+        const swL = Math.pow(Math.max(0, -sL * backSign), 1.20);
+        const swR = Math.pow(Math.max(0, -sR * backSign), 1.20);
+        pose.shinL_z += -(kneeSwing * swL + stanceFlex * Math.max(0, sL * backSign));
+        pose.shinR_z += -(kneeSwing * swR + stanceFlex * Math.max(0, sR * backSign));
 
-        const stL = smooth01(sL * 1.65), stR = smooth01(sR * 1.65);
-        const pushOffL = Math.pow(Math.max(0, -cL), 1.5) * (0.14 + 0.22 * runK) * moveW;
-        const pushOffR = Math.pow(Math.max(0, -cR), 1.5) * (0.14 + 0.22 * runK) * moveW;
-        const swingFootL = -0.46 * moveW * swL + 0.30 * moveW * Math.max(0, -Math.sin(phase + 0.72));
-        const swingFootR = -0.46 * moveW * swR + 0.30 * moveW * Math.max(0, -Math.sin(phase + Math.PI + 0.72));
-        pose.footL_z += lerp(swingFootL, -(pose.thighL_z + pose.shinL_z) * 0.85, stL) - pushOffL;
-        pose.footR_z += lerp(swingFootR, -(pose.thighR_z + pose.shinR_z) * 0.85, stR) - pushOffR;
+        const stL = smooth01(sL * backSign * 1.65), stR = smooth01(sR * backSign * 1.65);
+        const pushOffL = Math.pow(Math.max(0, -cL * backSign), 1.5) * (0.14 + 0.22 * runK) * fwdW;
+        const pushOffR = Math.pow(Math.max(0, -cR * backSign), 1.5) * (0.14 + 0.22 * runK) * fwdW;
+        const swingFootL = -0.44 * sagW * swL + 0.26 * sagW * Math.max(0, -Math.sin(phase + 0.72));
+        const swingFootR = -0.44 * sagW * swR + 0.26 * sagW * Math.max(0, -Math.sin(phase + Math.PI + 0.72));
+        pose.footL_z += lerp(swingFootL, -(pose.thighL_z + pose.shinL_z) * 0.84, stL) - pushOffL;
+        pose.footR_z += lerp(swingFootR, -(pose.thighR_z + pose.shinR_z) * 0.84, stR) - pushOffR;
 
-        const crouch = legLen * (1 - Math.cos(thighAmp)) * 0.74;
-        const bobAmp = (0.011 + 0.025 * runK) * moveW;
+        // Braking plant lowers center of gravity realistically
+        const brakeCrouch = clamp(-af * 0.008, 0, 0.055) * sagW;
+        const crouch = legLen * (1 - Math.cos(thighAmp)) * 0.74 + brakeCrouch;
+        const bobAmp = (0.011 + 0.024 * runK) * sagW * strideMult;
         pose.hips_py += -crouch + bobAmp * Math.sin(2 * phase + 1.1);
-        pose.hips_pz += moveW * ((1 - runK) * 0.018 * sL + clamp(turnSm * speed * 0.005, -0.035, 0.035));
+        pose.hips_pz += sagW * ((1 - runK) * 0.016 * sL + clamp(turnSm * speed * 0.005, -0.035, 0.035));
 
-        // Realistic pelvis & upper torso counter-rotation
-        pose.hips_ry += -0.105 * (0.5 + 0.55 * runK) * moveW * cL;
-        pose.spine_y += 0.055 * (0.5 + 0.55 * runK) * moveW * cL;
-        pose.chest_y += 0.145 * (0.5 + 0.65 * runK) * moveW * cL;
+        // Pelvis & upper torso counter-rotation
+        pose.hips_ry += -0.105 * (0.5 + 0.55 * runK) * sagW * cL;
+        pose.spine_y += 0.055 * (0.5 + 0.55 * runK) * sagW * cL;
+        pose.chest_y += 0.145 * (0.5 + 0.65 * runK) * sagW * cL;
 
-        // Forward drive lean, braking lean (af < 0), and sharp corner banking (turnSm * speed)
-        const baseLean = (0.06 + 0.24 * runK) * moveW;
-        const brakeOrAccelLean = clamp(af * 0.046, -0.22, 0.28);
-        const bankAngle = clamp(turnSm * speed * 0.046, -0.34, 0.34);
+        // Forward drive lean vs backpedal upright/forward chest counterbalance + corner banking
+        const baseLean = (0.06 + 0.24 * runK) * fwdW + 0.08 * backW;
+        const brakeOrAccelLean = clamp(af * 0.044, -0.20, 0.28) * (fwdW / Math.max(0.001, sagW));
+        const bankAngle = clamp(turnSm * speed * 0.046, -0.34, 0.34) * sagW;
         pose.spine_z += -baseLean * 0.45;
         pose.chest_z += -baseLean * 0.42;
         pose.tilt_z += -(baseLean * 0.38 + brakeOrAccelLean);
         pose.tilt_x += bankAngle;
         pose.hips_rx += bankAngle * 0.22;
 
-        // Counter-balanced athletic arm pump + slight inward flare at sprint
-        const armAmp = (0.28 + 0.64 * runK) * moveW;
+        // Counter-balanced athletic arm pump (GK keeps gloved hands slightly higher when sweeping/backpedaling)
+        const armMult = spec.isGK ? lerp(1.0, 0.38, backScale) : 1.0;
+        const armAmp = (0.28 + 0.64 * runK) * sagW * strideMult * armMult;
         pose.uarmL_z += -armAmp * cL;
         pose.uarmR_z += armAmp * cL;
-        pose.uarmL_x += -(0.04 + 0.10 * runK) * moveW;
-        pose.uarmR_x += (0.04 + 0.10 * runK) * moveW;
-        pose.uarmL_y += -0.08 * runK * cL;
-        pose.uarmR_y += 0.08 * runK * cL;
-        pose.farmL_z += (0.18 + 0.96 * runK) * moveW + 0.34 * armAmp * (0.5 - 0.5 * cL);
-        pose.farmR_z += (0.18 + 0.96 * runK) * moveW + 0.34 * armAmp * (0.5 + 0.5 * cL);
-        pose.handL_z += 0.18 * moveW;
-        pose.handR_z += 0.18 * moveW;
+        pose.uarmL_x += -(0.04 + 0.10 * runK) * fwdW;
+        pose.uarmR_x += (0.04 + 0.10 * runK) * fwdW;
+        pose.uarmL_y += -0.08 * runK * cL * armMult;
+        pose.uarmR_y += 0.08 * runK * cL * armMult;
+        if (!spec.isGK) {
+          pose.farmL_z += (0.18 + 0.96 * runK) * sagW + 0.34 * armAmp * (0.5 - 0.5 * cL);
+          pose.farmR_z += (0.18 + 0.96 * runK) * sagW + 0.34 * armAmp * (0.5 + 0.5 * cL);
+          pose.handL_z += 0.18 * sagW;
+          pose.handR_z += 0.18 * sagW;
+        }
+      }
+
+      // Lateral Side-Shuffle / Jockey Footwork Layer (natural GK goal-line shuffling & defender jockey)
+      if (latW > 0.001) {
+        const sLat = Math.sin(phase);
+        const cLat = Math.cos(phase);
+        const latDir = vLat >= 0 ? 1 : -1;
+        const shuffleAmp = (0.22 + 0.26 * runK) * latW;
+
+        // Athletic ready crouch + sideways stepping leg abduction/adduction
+        pose.hips_py += -0.075 * latW + 0.014 * latW * Math.abs(cLat);
+        pose.hips_pz += 0.032 * latW * sLat;
+        pose.thighL_z += 0.22 * latW + 0.06 * latW * cLat;
+        pose.thighR_z += 0.22 * latW - 0.06 * latW * cLat;
+        pose.shinL_z += -0.46 * latW - 0.16 * latW * Math.max(0, sLat * latDir);
+        pose.shinR_z += -0.46 * latW - 0.16 * latW * Math.max(0, -sLat * latDir);
+        pose.footL_z += 0.18 * latW;
+        pose.footR_z += 0.18 * latW;
+
+        // Scissoring lateral step (thigh_x: + is right/- is left)
+        pose.thighL_x += 0.12 * latW + shuffleAmp * (0.55 + 0.45 * sLat);
+        pose.thighR_x += -0.12 * latW - shuffleAmp * (0.55 - 0.45 * sLat);
+
+        // Lean slightly into the direction of lateral push-off while keeping chest facing ball
+        const latLean = clamp(vLat * 0.042, -0.22, 0.22) * latW;
+        pose.tilt_x += latLean;
+        pose.spine_z += -0.10 * latW;
+        pose.chest_z += -0.06 * latW;
+        pose.hips_rx += latLean * 0.25;
+
+        // Balance arms (GK keeps gloves forward & ready; outfield jockey spreads arms subtly for balance)
+        if (spec.isGK) {
+          pose.uarmL_z += 0.05 * latW * cLat;
+          pose.uarmR_z += -0.05 * latW * cLat;
+          pose.uarmL_x += 0.06 * latW;
+          pose.uarmR_x += -0.06 * latW;
+        } else {
+          pose.uarmL_x += (0.34 + 0.08 * cLat) * latW;
+          pose.uarmR_x += (-0.34 + 0.08 * cLat) * latW;
+          pose.farmL_z += 0.72 * latW;
+          pose.farmR_z += 0.72 * latW;
+        }
       }
 
       // Action overlay
