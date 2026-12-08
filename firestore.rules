@@ -147,7 +147,7 @@ service cloud.firestore {
     }
 
     match /leaderboardEntries/{entryId} {
-      allow get: if isValidId(entryId) && existing().isPublic == true;
+      allow get: if isValidId(entryId) && (resource == null || existing().isPublic == true);
       allow list: if existing().isPublic == true;
       allow create: if isValidId(entryId) &&
         isValidLeaderboardEntry(incoming()) &&
@@ -160,7 +160,7 @@ service cloud.firestore {
     }
 
     match /captainLeaderboard/{playerId} {
-      allow get: if isOfficialU12Player(playerId) && existing().teamCode == 'HVV_U12';
+      allow get: if isOfficialU12Player(playerId) && (resource == null || existing().teamCode == 'HVV_U12');
       allow list: if existing().teamCode == 'HVV_U12';
       allow create: if isOfficialU12Player(playerId) &&
         isValidCaptainLeaderboard(incoming()) &&
@@ -208,7 +208,7 @@ service cloud.firestore {
     }
 
     match /playerSeasonStats/{playerId} {
-      allow get: if isOfficialU12Player(playerId) && existing().teamCode == 'HVV_U12';
+      allow get: if isOfficialU12Player(playerId) && (resource == null || existing().teamCode == 'HVV_U12');
       allow list: if existing().teamCode == 'HVV_U12';
       allow create: if isOfficialU12Player(playerId) &&
         isValidPlayerSeasonStat(incoming()) &&

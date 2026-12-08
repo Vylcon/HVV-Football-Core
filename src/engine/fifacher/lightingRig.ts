@@ -15,9 +15,9 @@ interface TowerDef {
 }
 
 const TOWERS: TowerDef[] = [
-  { sx: -1, sz: -1, shadow: true, gain: 1.12 },  // NW cool-rim flood
+  { sx: -1, sz: -1, shadow: true, gain: 1.12 },  // NW cool-rim flood (2nd shadow caster)
   { sx: 1, sz: -1, shadow: false, gain: 0.84 },  // NE warm fill
-  { sx: 1, sz: 1, shadow: true, gain: 1.08 },    // SE warm key
+  { sx: 1, sz: 1, shadow: false, gain: 1.06 },   // SE warm key
   { sx: -1, sz: 1, shadow: false, gain: 0.88 },  // SW front fill
 ];
 
@@ -99,7 +99,7 @@ export function createFifacherLighting(
       void main() {
         vec3 d = normalize(vDir);
         float h = d.y;
-        vec3 col = mix(uHorizon, uZenith, pow(clamp(h * 1.15, 0.0, 1.0), 1.45));
+        vec3 col = mix(uHorizon, uZenith, pow(clamp(h * 1.15, 0.001, 1.0), 1.45));
         float az = atan(d.z, d.x);
         vec2 cp = vec2(az * 2.4, h * 9.0);
         float cloud = 0.62 * vnoise(cp) + 0.28 * vnoise(cp * 2.7 + 11.3) + 0.10 * vnoise(cp * 6.1 + 4.1);
@@ -273,7 +273,7 @@ export function createFifacherLighting(
   // 4 corner floodlights (3 shadow casters -> 3-way soft player cross-shadows)
   const spots: THREE.SpotLight[] = [];
   const towers: THREE.Vector3[] = [];
-  const shadowMapSize = low ? 1024 : 2048;
+  const shadowMapSize = low ? 512 : 1024;
 
   for (let i = 0; i < TOWERS.length; i++) {
     const { sx, sz, shadow, gain } = TOWERS[i];
@@ -416,8 +416,8 @@ export function createFifacherLighting(
           return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
         }
         void main() {
-          float axial = pow(clamp(vUv.y, 0.0, 1.0), 1.6);
-          float edge = pow(abs(dot(normalize(vN), normalize(vV))), 1.25);
+          float axial = pow(clamp(vUv.y, 0.001, 1.0), 1.6);
+          float edge = pow(max(abs(dot(normalize(vN), normalize(vV))), 0.001), 1.25);
           float drift = 0.86 + 0.14 * sin(vUv.x * 18.0 + uTime * 0.35) * sin(vUv.y * 5.0 - uTime * 0.21);
           float hFade = smoothstep(20.0, 32.0, vWY);
           float dFade = smoothstep(45.0, 120.0, vDist);

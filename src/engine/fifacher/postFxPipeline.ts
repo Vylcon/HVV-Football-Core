@@ -200,7 +200,10 @@ function makeLensShader(taps: number) {
         float zC = viewDist( vUv );
         float rC = coc( zC, focus );
         vec4 texel = texture2D( tDiffuse, vUv );
-        vec3 col = max( texel.rgb, vec3( 0.0 ) );
+        vec3 col = clamp( texel.rgb, vec3( 0.0 ), vec3( 100.0 ) );
+        if ( !( col.r >= 0.0 && col.g >= 0.0 && col.b >= 0.0 ) ) {
+          col = vec3( 0.0 );
+        }
 
         if ( rC > 0.65 ) {
           float ang = hash12( gl_FragCoord.xy ) * 6.2831853;
@@ -216,8 +219,11 @@ function makeLensShader(taps: number) {
             vec2 uv = clamp( vUv + offPx * uTexel, vec2( 0.0 ), vec2( 1.0 ) );
             float rT = coc( viewDist( uv ), focus );
             float w = clamp( rT - length( offPx ) + 1.0, 0.0, 1.0 );
-            sum += max( texture2D( tDiffuse, uv ).rgb, vec3( 0.0 ) ) * w;
-            wsum += w;
+            vec3 tap = clamp( texture2D( tDiffuse, uv ).rgb, vec3( 0.0 ), vec3( 100.0 ) );
+            if ( tap.r >= 0.0 && tap.g >= 0.0 && tap.b >= 0.0 ) {
+              sum += tap * w;
+              wsum += w;
+            }
           }
           col = sum / wsum;
         }
@@ -231,7 +237,7 @@ function makeLensShader(taps: number) {
         col = mix( col, uHazeColor, clamp( hz * uHaze, 0.0, 1.0 ) );
 
         col *= uExposure;
-        col = pow( col * ( 1.0 / uPivot ), vec3( uContrast ) ) * uPivot;
+        col = pow( max( col, vec3( 1e-4 ) ) * ( 1.0 / uPivot ), vec3( uContrast ) ) * uPivot;
         float l = luma( col );
         col *= mix( 1.0 - uToe, 1.0, smoothstep( 0.0, uToeRange, l ) );
         l = luma( col );
@@ -250,7 +256,7 @@ function makeLensShader(taps: number) {
         float gw = smoothstep( 0.030, 0.095, l ) * ( 0.25 + 0.75 * min( l * 3.0, 1.0 ) );
         float n = hash12( gl_FragCoord.xy + vec2( uGrainSeed * 31.7, uGrainSeed * 17.3 ) );
         col += ( n - 0.5 ) * uGrain * gw;
-        gl_FragColor = vec4( max( col, vec3( 0.0 ) ), texel.a );
+        gl_FragColor = vec4( clamp( col, vec3( 0.0 ), vec3( 10.0 ) ), texel.a );
       }
     `,
   };
@@ -268,8 +274,14 @@ export function createFifacherPostFX(
   camera: THREE.PerspectiveCamera,
   isSoftwareGl: boolean
 ): PostFxController {
-  // Software WebGL (headless SwiftShader / weak device) renders directly for smooth FPS
-  if (isSoftwareGl) {
+  // Software WebGL or non-WebGL2 devices render directly for guaranteed visibility and smooth FPS
+  const isWebGL2 = renderer.capabilities.isWebGL2;
+  const supportsHalfFloat =
+    isWebGL2 &&
+    (renderer.extensions.has('EXT_color_buffer_float') ||
+      renderer.extensions.has('EXT_color_buffer_half_float'));
+
+  if (isSoftwareGl || !isWebGL2 || !supportsHalfFloat) {
     return {
       render() {
         renderer.render(scene, camera);
@@ -284,9 +296,12 @@ export function createFifacherPostFX(
   const pw = Math.max(1, Math.floor(size.x * pixelRatio));
   const ph = Math.max(1, Math.floor(size.y * pixelRatio));
 
+  // Do NOT attach a single-sample DepthTexture to a multisampled FBO on WebGL2,
+  // because some drivers (Safari/Metal/mobile ANGLE) flag FRAMEBUFFER_INCOMPLETE_MULTISAMPLE
+  // and render pure black. Use samples: 0 here for 100% cross-GPU compatibility.
   const sceneTarget = new THREE.WebGLRenderTarget(pw, ph, {
     type: THREE.HalfFloatType,
-    samples: 4,
+    samples: 0,
     stencilBuffer: false,
   });
   sceneTarget.depthTexture = new THREE.DepthTexture(pw, ph, THREE.UnsignedIntType);
@@ -300,10 +315,10 @@ export function createFifacherPostFX(
   const renderPass = new SceneDepthPass(scene, camera, sceneTarget);
   composer.addPass(renderPass);
 
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(pw, ph), 0.28, 0.56, 0.84);
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(pw, ph), 0.18, 0.44, 0.97);
   const highPassUniforms = bloomPass.highPassUniforms as Record<string, { value: number }> | undefined;
   if (highPassUniforms?.smoothWidth) {
-    highPassUniforms.smoothWidth.value = 0.22;
+    highPassUniforms.smoothWidth.value = 0.12;
   }
   composer.addPass(bloomPass);
 
@@ -318,6 +333,9 @@ export function createFifacherPostFX(
 
   let timeAcc = 0;
   let avgDt = 1 / 60;
+  let postFxHealthy = true;
+  let verifiedFirstFrame = false;
+
   const syncCamera = () => {
     const e = camera.projectionMatrix.elements;
     const tx = e[0] !== 0 ? 1 / Math.abs(e[0]) : 0.5;
@@ -335,6 +353,7 @@ export function createFifacherPostFX(
   };
 
   const resize = (w: number, h: number) => {
+    if (!postFxHealthy) return;
     const pr = renderer.getPixelRatio();
     composer.setPixelRatio(pr);
     composer.setSize(w, h);
@@ -348,6 +367,11 @@ export function createFifacherPostFX(
 
   return {
     render(dt: number) {
+      if (!postFxHealthy) {
+        renderer.setRenderTarget(null);
+        renderer.render(scene, camera);
+        return;
+      }
       timeAcc += dt;
       if (dt > 0 && dt < 0.2) {
         avgDt = avgDt * 0.92 + dt * 0.08;
@@ -356,7 +380,23 @@ export function createFifacherPostFX(
       gu.uDof.value = avgDt > 0.024 ? 0.0 : 0.72;
       gu.uGrainSeed.value = Math.floor(timeAcc * 60) % 64;
       syncCamera();
-      composer.render();
+      try {
+        composer.render();
+        if (!verifiedFirstFrame) {
+          verifiedFirstFrame = true;
+          const gl = renderer.getContext();
+          const err = gl.getError();
+          if (err !== gl.NO_ERROR) {
+            postFxHealthy = false;
+            renderer.setRenderTarget(null);
+            renderer.render(scene, camera);
+          }
+        }
+      } catch {
+        postFxHealthy = false;
+        renderer.setRenderTarget(null);
+        renderer.render(scene, camera);
+      }
     },
     resize,
     dispose() {

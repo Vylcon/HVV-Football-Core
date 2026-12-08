@@ -398,10 +398,10 @@ export class MatchEngine3D {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.75)
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
@@ -2721,11 +2721,11 @@ export class MatchEngine3D {
         if (ast) ast.assists++;
         this.addPlayerRating(this.prevHomeTouchPlayer.id, 0.65);
       }
-      this.commentary = `DOELPUNT!! ${scorerName} scoort! Trainer Marniq juicht langs de lijn!`;
+      this.commentary = `GOOOAAAL!! ${scorerName} knalt 'm binnen! Trainer Marniq springt op langs de lijn!`;
       this.coachMood = 'happy';
       this.coachMoodTimer = 13.5;
       this.spawnDust(this.coachRig.baseX, 0, this.coachRig.baseZ, 10, 3.2);
-      matchAudio.speakCommentary(`Goal!! Wat een knal van ${scorerName}!`, true);
+      matchAudio.speakCommentary(`GOOOAAAL!! Wat een fenomenale treffer van ${scorerName}!`, true);
     } else {
       const awayShooter =
         this.lastTouchTeam === 'away' && this.lastTouchPlayer
@@ -3615,8 +3615,9 @@ export class MatchEngine3D {
             matchAudio.triggerHaptic(16);
             if (p.team === 'home') {
               this.controlledPlayer = p;
-              this.commentary = `${p.name} vangt de bal klemvast! Kies richting en trap uit!`;
-              matchAudio.speakCommentary(`Knappe vangbal van ${p.name}!`);
+              this.commentary = `WAT EEN REDDING van ${p.name}! Klemvast! Kies richting en trap uit!`;
+              matchAudio.playCrowdCheer();
+              matchAudio.speakCommentary(`Wat een wereldredding van ${p.name}!`, true);
             } else if (isHostMp) {
               this.awayControlledPlayer = p;
               this.commentary = `${p.name} vangt de bal klemvast!`;
@@ -3659,8 +3660,9 @@ export class MatchEngine3D {
               if (Math.abs(aimZ) <= GOAL_HALF_Z) this.homeShotsOnTarget++;
               const st = this.playerStatsMap.get(p.id);
               if (st) st.shots++;
-              this.commentary = `KOPBAL van ${p.name}!`;
-              matchAudio.speakCommentary(this.commentary);
+              this.commentary = `WAT EEN KOPBAL van ${p.name}!`;
+              matchAudio.playCrowdCheer();
+              matchAudio.speakCommentary(`Heerlijke kopbal van ${p.name}!`, true);
             } else {
               this.awayShots++;
               if (Math.abs(aimZ) <= GOAL_HALF_Z) this.awayShotsOnTarget++;
@@ -4086,7 +4088,8 @@ export class MatchEngine3D {
           matchAudio.playCrowdOoh();
           this.onSendEvent?.({ type: 'post' });
           matchAudio.triggerHaptic(24);
-          this.commentary = 'OP DE PAAL! Wat scheelde dat weinig!';
+          this.commentary = 'OOOOH! KNALHARD OP DE PAAL! Wat scheelde dat weinig!';
+          matchAudio.speakCommentary('Ooooh! Op de paal! Ongelooflijk!', true);
         }
       }
     }

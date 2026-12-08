@@ -185,7 +185,7 @@ export async function fetchLeaderboardEntries(): Promise<LeaderboardEntry[]> {
     const q = query(
       collection(db, path),
       where('isPublic', '==', true),
-      limit(50)
+      limit(100)
     );
     const snap = await getDocs(q);
     const cloud: LeaderboardEntry[] = snap.docs.map((d) => {
@@ -342,6 +342,136 @@ export async function fetchPlayerSeasonStats(): Promise<PlayerSeasonStat[]> {
     }
     return local;
   }
+}
+
+export function reconcileCaptainLeaderboardWithEntries(
+  captains: CaptainLeaderboardStat[],
+  entries: LeaderboardEntry[]
+): CaptainLeaderboardStat[] {
+  if (entries.length === 0) return captains;
+  const sortedEntries = [...entries].sort(
+    (a, b) => b.createdAtMs - a.createdAtMs || b.pointsEarned - a.pointsEarned
+  );
+
+  const aggMap = new Map<
+    string,
+    {
+      captainPoints: number;
+      bestMatchPoints: number;
+      captainMatches: number;
+      captainWins: number;
+      captainDraws: number;
+      goalsScored: number;
+      goalsConceded: number;
+      cleanSheets: number;
+      lastOpponent: string;
+    }
+  >();
+
+  for (const e of sortedEntries) {
+    const id = e.captainId;
+    if (!id) continue;
+    const won = e.homeScore > e.awayScore ? 1 : 0;
+    const draw = e.homeScore === e.awayScore ? 1 : 0;
+    const cs = e.awayScore === 0 ? 1 : 0;
+    const prev = aggMap.get(id);
+    if (!prev) {
+      aggMap.set(id, {
+        captainPoints: e.pointsEarned,
+        bestMatchPoints: e.pointsEarned,
+        captainMatches: 1,
+        captainWins: won,
+        captainDraws: draw,
+        goalsScored: e.homeScore,
+        goalsConceded: e.awayScore,
+        cleanSheets: cs,
+        lastOpponent: e.opponentName || '-',
+      });
+    } else {
+      prev.captainPoints += e.pointsEarned;
+      prev.bestMatchPoints = Math.max(prev.bestMatchPoints, e.pointsEarned);
+      prev.captainMatches += 1;
+      prev.captainWins += won;
+      prev.captainDraws += draw;
+      prev.goalsScored += e.homeScore;
+      prev.goalsConceded += e.awayScore;
+      prev.cleanSheets += cs;
+    }
+  }
+
+  return captains.map((cap) => {
+    const agg = aggMap.get(cap.playerId);
+    if (!agg) return cap;
+    return {
+      ...cap,
+      captainPoints: Math.max(cap.captainPoints, agg.captainPoints),
+      bestMatchPoints: Math.max(cap.bestMatchPoints, agg.bestMatchPoints),
+      captainMatches: Math.max(cap.captainMatches, agg.captainMatches),
+      captainWins: Math.max(cap.captainWins, agg.captainWins),
+      captainDraws: Math.max(cap.captainDraws, agg.captainDraws),
+      goalsScored: Math.max(cap.goalsScored, agg.goalsScored),
+      goalsConceded: Math.max(cap.goalsConceded, agg.goalsConceded),
+      cleanSheets: Math.max(cap.cleanSheets, agg.cleanSheets),
+      lastOpponent:
+        cap.captainMatches > agg.captainMatches && cap.lastOpponent !== '-'
+          ? cap.lastOpponent
+          : agg.lastOpponent,
+    };
+  });
+}
+
+export function reconcilePlayerStatsWithEntries(
+  stats: PlayerSeasonStat[],
+  entries: LeaderboardEntry[]
+): PlayerSeasonStat[] {
+  if (entries.length === 0) return stats;
+  const capMap = new Map<string, { matches: number; wins: number; cleanSheets: number }>();
+  const mvpMap = new Map<string, { count: number; wins: number; cleanSheets: number }>();
+
+  for (const e of entries) {
+    const won = e.homeScore > e.awayScore ? 1 : 0;
+    const cs = e.awayScore === 0 ? 1 : 0;
+
+    if (e.captainId) {
+      const c = capMap.get(e.captainId) || { matches: 0, wins: 0, cleanSheets: 0 };
+      c.matches += 1;
+      c.wins += won;
+      c.cleanSheets += cs;
+      capMap.set(e.captainId, c);
+    }
+
+    const mvpKey = e.mvpPlayerName.trim().toLowerCase();
+    if (mvpKey) {
+      const m = mvpMap.get(mvpKey) || { count: 0, wins: 0, cleanSheets: 0 };
+      m.count += 1;
+      m.wins += won;
+      m.cleanSheets += cs;
+      mvpMap.set(mvpKey, m);
+    }
+  }
+
+  return stats.map((st) => {
+    const cap = capMap.get(st.playerId);
+    const mvp = mvpMap.get(st.playerName.trim().toLowerCase());
+    if (!cap && !mvp) return st;
+
+    const minMatches = Math.max(cap?.matches || 0, mvp?.count || 0);
+    const minWins = Math.max(cap?.wins || 0, mvp?.wins || 0);
+    const minCleanSheets = Math.max(cap?.cleanSheets || 0, mvp?.cleanSheets || 0);
+    const minMvpFloor =
+      (mvp ? mvp.count * 20 + mvp.wins * 12 + (mvp.count - mvp.wins) * 4 : 0) ||
+      (cap ? cap.wins * 12 + (cap.matches - cap.wins) * 4 : 0);
+
+    return {
+      ...st,
+      matchesPlayed: Math.max(st.matchesPlayed, minMatches),
+      wins: Math.max(st.wins, minWins),
+      cleanSheets: Math.max(st.cleanSheets, minCleanSheets),
+      captainAppearances: Math.max(st.captainAppearances, cap?.matches || 0),
+      mvpAwards: Math.max(st.mvpAwards, mvp?.count || 0),
+      mvpPoints: Math.max(st.mvpPoints, minMvpFloor),
+    };
+  });
 }
 
 export function calculateMatchPoints(state: LiveScoreboardState, mode: 'friendly' | 'tournament', stage: string): number {
@@ -556,58 +686,59 @@ async function syncEntryToCloud(
 
   const won = scoreboard.homeScore > scoreboard.awayScore;
   const cleanSheet = scoreboard.awayScore === 0;
-  for (const ps of scoreboard.playerStats) {
-    const statRef = doc(db, 'playerSeasonStats', ps.playerId);
-    const isMvp = ps.playerId === mvpPlayerId;
-    const goalAdd = Math.min(20, Math.max(0, Math.round(ps.goals)));
-    const assistAdd = Math.min(20, Math.max(0, Math.round(ps.assists)));
-    const mvpGain = Math.min(
-      100,
-      goalAdd * 15 + assistAdd * 10 + (won ? 12 : 4) + (isMvp ? 20 : 0)
-    );
+  await Promise.allSettled(
+    scoreboard.playerStats.map(async (ps) => {
+      const statRef = doc(db, 'playerSeasonStats', ps.playerId);
+      const isMvp = ps.playerId === mvpPlayerId;
+      const goalAdd = Math.min(20, Math.max(0, Math.round(ps.goals)));
+      const assistAdd = Math.min(20, Math.max(0, Math.round(ps.assists)));
+      const mvpGain = Math.min(
+        100,
+        goalAdd * 15 + assistAdd * 10 + (won ? 12 : 4) + (isMvp ? 20 : 0)
+      );
 
-    try {
-      await runTransaction(db, async (tx) => {
-        const snap = await tx.get(statRef);
-        if (!snap.exists()) {
-          tx.set(statRef, {
-            playerId: ps.playerId,
-            playerName: ps.playerName,
-            teamCode: 'HVV_U12',
-            goals: goalAdd,
-            assists: assistAdd,
-            matchesPlayed: 1,
-            wins: won ? 1 : 0,
-            cleanSheets: cleanSheet ? 1 : 0,
-            captainAppearances: ps.isCaptain ? 1 : 0,
-            mvpAwards: isMvp ? 1 : 0,
-            mvpPoints: mvpGain,
-            lastUpdatedByUid: actorUid,
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          const prev = snap.data();
-          tx.update(statRef, {
-            goals: Number(prev.goals || 0) + goalAdd,
-            assists: Number(prev.assists || 0) + assistAdd,
-            matchesPlayed: Number(prev.matchesPlayed || 0) + 1,
-            wins: Number(prev.wins || 0) + (won ? 1 : 0),
-            cleanSheets: Number(prev.cleanSheets || 0) + (cleanSheet ? 1 : 0),
-            captainAppearances: Number(prev.captainAppearances || 0) + (ps.isCaptain ? 1 : 0),
-            mvpAwards: Number(prev.mvpAwards || 0) + (isMvp ? 1 : 0),
-            mvpPoints: Number(prev.mvpPoints || 0) + mvpGain,
-            lastUpdatedByUid: actorUid,
-            updatedAt: serverTimestamp(),
-          });
+      try {
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(statRef);
+          if (!snap.exists()) {
+            tx.set(statRef, {
+              playerId: ps.playerId,
+              playerName: ps.playerName,
+              teamCode: 'HVV_U12',
+              goals: goalAdd,
+              assists: assistAdd,
+              matchesPlayed: 1,
+              wins: won ? 1 : 0,
+              cleanSheets: cleanSheet ? 1 : 0,
+              captainAppearances: ps.isCaptain ? 1 : 0,
+              mvpAwards: isMvp ? 1 : 0,
+              mvpPoints: mvpGain,
+              lastUpdatedByUid: actorUid,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            const prev = snap.data();
+            tx.update(statRef, {
+              goals: Number(prev.goals || 0) + goalAdd,
+              assists: Number(prev.assists || 0) + assistAdd,
+              matchesPlayed: Number(prev.matchesPlayed || 0) + 1,
+              wins: Number(prev.wins || 0) + (won ? 1 : 0),
+              cleanSheets: Number(prev.cleanSheets || 0) + (cleanSheet ? 1 : 0),
+              captainAppearances: Number(prev.captainAppearances || 0) + (ps.isCaptain ? 1 : 0),
+              mvpAwards: Number(prev.mvpAwards || 0) + (isMvp ? 1 : 0),
+              mvpPoints: Number(prev.mvpPoints || 0) + mvpGain,
+              lastUpdatedByUid: actorUid,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        });
+      } catch (error) {
+        if (isPermissionError(error)) {
+          handleFirestoreError(error, OperationType.WRITE, `playerSeasonStats/${ps.playerId}`);
         }
-      });
-    } catch (error) {
-      if (isPermissionError(error)) {
-        handleFirestoreError(error, OperationType.WRITE, `playerSeasonStats/${ps.playerId}`);
       }
-      // Continue remaining stats gracefully if network drops mid-loop
-    }
-  }
+    })
+  );
 
   return true;
 }

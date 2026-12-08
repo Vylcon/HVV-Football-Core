@@ -26,6 +26,8 @@ import {
   getLocalLeaderboardEntries,
   getLocalPlayerSeasonStats,
   loadUserSquadConfig,
+  reconcileCaptainLeaderboardWithEntries,
+  reconcilePlayerStatsWithEntries,
   recordMatchResult,
   saveUserSquadConfig,
   syncPendingLocalEntries,
@@ -141,14 +143,20 @@ export default function App() {
   const [tournament, setTournament] = useState<TournamentState>(() => loadTournamentState());
   const [activeMatch, setActiveMatch] = useState<ActiveMatchConfig | null>(null);
 
-  const [captainLeaderboard, setCaptainLeaderboard] = useState<CaptainLeaderboardStat[]>(() =>
-    getLocalCaptainLeaderboard()
-  );
   const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntry[]>(() =>
     getLocalLeaderboardEntries()
   );
+  const [captainLeaderboard, setCaptainLeaderboard] = useState<CaptainLeaderboardStat[]>(() =>
+    reconcileCaptainLeaderboardWithEntries(
+      getLocalCaptainLeaderboard(),
+      getLocalLeaderboardEntries()
+    )
+  );
   const [playerSeasonStats, setPlayerSeasonStats] = useState<PlayerSeasonStat[]>(() =>
-    getLocalPlayerSeasonStats()
+    reconcilePlayerStatsWithEntries(
+      getLocalPlayerSeasonStats(),
+      getLocalLeaderboardEntries()
+    )
   );
   const [loadingBoard, setLoadingBoard] = useState<boolean>(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -179,9 +187,9 @@ export default function App() {
         fetchLeaderboardEntries(),
         fetchPlayerSeasonStats(),
       ]);
-      setCaptainLeaderboard(captains);
       setLeaderboardEntries(entries);
-      setPlayerSeasonStats(stats);
+      setCaptainLeaderboard(reconcileCaptainLeaderboardWithEntries(captains, entries));
+      setPlayerSeasonStats(reconcilePlayerStatsWithEntries(stats, entries));
     } finally {
       setLoadingBoard(false);
     }
@@ -388,11 +396,17 @@ export default function App() {
           }
         : finalState;
 
-    const { syncedToCloud } = await recordMatchResult({
-      scoreboard: statsForBoard,
-      mode: matchInfo.mode,
-      tournamentStage: matchInfo.stageLabel,
-    });
+    let syncedToCloud = false;
+    try {
+      const res = await recordMatchResult({
+        scoreboard: statsForBoard,
+        mode: matchInfo.mode,
+        tournamentStage: matchInfo.stageLabel,
+      });
+      syncedToCloud = res.syncedToCloud;
+    } catch {
+      syncedToCloud = false;
+    }
 
     if (matchInfo.multiplayerRole) {
       multiplayerSession.leaveRoom();
@@ -404,7 +418,7 @@ export default function App() {
     showToast(
       syncedToCloud
         ? `Punten opgeslagen voor Kapitein ${finalState.activeCaptainName} in het Leaderboard!`
-        : 'Geen verbinding — wedstrijd lokaal bewaard en wordt later automatisch gesynchroniseerd.'
+        : 'Geen verbinding — wedstrijd lokaal bewaard en zichtbaar in het overzicht.'
     );
   };
 

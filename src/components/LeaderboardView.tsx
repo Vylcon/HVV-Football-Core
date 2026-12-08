@@ -183,7 +183,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                         )}
                       </div>
                       <p className="text-[11px] text-slate-400 font-mono-num">
-                        {cap.captainMatches}W · {cap.captainWins}Z/{cap.captainDraws}G · {cap.goalsScored}:{cap.goalsConceded} ({goalDiff >= 0 ? `+${goalDiff}` : goalDiff})
+                        {cap.captainMatches} Wed · {cap.captainWins}W/{cap.captainDraws}G · {cap.goalsScored}:{cap.goalsConceded} ({goalDiff >= 0 ? `+${goalDiff}` : goalDiff})
                       </p>
                     </div>
                   </div>

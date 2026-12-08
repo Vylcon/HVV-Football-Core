@@ -681,8 +681,8 @@ export function createFifacherPitch(
   if (hi) {
     // Crossed tapered V-tuft geometry (4 triangles per tuft)
     const tPos = new Float32Array([
-      -0.024, 0.0, 0.0,    0.024, 0.0, 0.0,    0.0, 0.068, 0.014,
-      -0.016, 0.0, -0.018, 0.016, 0.0, 0.018,  0.006, 0.056, -0.012,
+      -0.019, 0.0, 0.0,    0.019, 0.0, 0.0,    0.0, 0.054, 0.012,
+      -0.014, 0.0, -0.015, 0.014, 0.0, 0.015,  0.005, 0.046, -0.010,
     ]);
     const tHgt = new Float32Array([0, 0, 1, 0, 0, 1]);
     tuftGeo = new THREE.BufferGeometry();
@@ -694,8 +694,8 @@ export function createFifacherPitch(
     const tuftCol = new Float32Array(TUFT_COUNT * 3);
     const tuftPhase = new Float32Array(TUFT_COUNT);
     const dummy = new THREE.Object3D();
-    const stripeColA = new THREE.Color('#1f5e24');
-    const stripeColB = new THREE.Color('#2c782d');
+    const stripeColA = new THREE.Color('#4f7c3f');
+    const stripeColB = new THREE.Color('#608f4c');
     const tmpGrass = new THREE.Color();
 
     tuftMat = new THREE.ShaderMaterial({
@@ -715,8 +715,8 @@ export function createFifacherPitch(
           vColor = aColor;
           vec3 pos = position;
           vec4 worldInst = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-          float sway = sin(uTime * 2.2 + worldInst.x * 0.35 + worldInst.z * 0.28 + aPhase) * 0.026
-                     + sin(uTime * 4.1 + worldInst.x * 0.8 + aPhase * 1.7) * 0.010;
+          float sway = sin(uTime * 2.2 + worldInst.x * 0.35 + worldInst.z * 0.28 + aPhase) * 0.022
+                     + sin(uTime * 4.1 + worldInst.x * 0.8 + aPhase * 1.7) * 0.008;
           pos.x += sway * aTip;
           pos.z += sway * 0.65 * aTip;
           vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(pos, 1.0);
@@ -730,9 +730,10 @@ export function createFifacherPitch(
         #include <common>
         #include <fog_pars_fragment>
         void main() {
-          vec3 rootAo = vColor * mix(0.46, 1.18, pow(vTip, 0.72));
-          // Subsurface floodlight tip sheen
-          rootAo += vec3(0.06, 0.11, 0.02) * pow(vTip, 2.2);
+          float tip = pow(max(vTip, 0.001), 0.72);
+          vec3 rootAo = vColor * mix(0.88, 1.18, tip);
+          // Subtle floodlight tip sheen without darkening the base into speckles
+          rootAo += vec3(0.03, 0.055, 0.012) * pow(max(vTip, 0.001), 2.2);
           gl_FragColor = vec4(rootAo, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -2560,7 +2561,7 @@ export function createFifacherStadium(
         else if (pt == 2.0) base = mix(aSkin.rgb * aSkin.a, aShirt.rgb, aPants.a);
         else if (pt == 4.0 || pt == 6.0) base = aSkin.rgb;
         else if (pt > 6.5) base = aPants.rgb;
-        float rim = pow(clamp(1.0 - abs(n.z), 0.0, 1.0), 2.2) * 0.36;
+        float rim = pow(clamp(1.0 - abs(n.z), 0.001, 1.0), 2.2) * 0.36;
         float lam = 0.20 + 0.52 * max(n.y, 0.0) + 0.48 * max(n.z, 0.0) + 0.18 * abs(n.x) + rim;
         vCol = base * aShirt.a * lam;
         vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(p, 1.0);
