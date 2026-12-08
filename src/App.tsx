@@ -520,7 +520,12 @@ export default function App() {
           <>
             <HeaderNav
               activeTab={activeTab}
-              onSelectTab={setActiveTab}
+              onSelectTab={(tab) => {
+                setActiveTab(tab);
+                if (tab === 'leaderboard') {
+                  refreshLeaderboard();
+                }
+              }}
               onQuickKickoff={handleStartFriendly}
             />
 

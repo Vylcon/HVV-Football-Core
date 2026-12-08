@@ -185,7 +185,7 @@ export async function fetchLeaderboardEntries(): Promise<LeaderboardEntry[]> {
     const q = query(
       collection(db, path),
       where('isPublic', '==', true),
-      limit(100)
+      limit(200)
     );
     const snap = await getDocs(q);
     const cloud: LeaderboardEntry[] = snap.docs.map((d) => {
@@ -755,26 +755,35 @@ export async function syncPendingLocalEntries(): Promise<number> {
     const item = updated[i];
     if (!item.pendingSync) continue;
     try {
-      await setDoc(doc(db, 'leaderboardEntries', item.id), {
-        authorUid: actorUid,
-        displayName: item.displayName,
-        captainId: item.captainId,
-        captainName: item.captainName,
-        opponentName: item.opponentName,
-        homeScore: item.homeScore,
-        awayScore: item.awayScore,
-        matchDurationSeconds: item.matchDurationSeconds,
-        mode: item.mode,
-        tournamentStage: item.tournamentStage,
-        mvpPlayerName: item.mvpPlayerName,
-        pointsEarned: item.pointsEarned,
-        possessionPct: item.possessionPct,
-        shots: item.shots,
-        passesCompleted: item.passesCompleted,
-        isPublic: true,
-        createdAt: serverTimestamp(),
-      });
-      await incrementCaptainLeaderboardInCloud(item);
+      const entryRef = doc(db, 'leaderboardEntries', item.id);
+      const existingEntry = await getDoc(entryRef);
+      if (!existingEntry.exists()) {
+        await setDoc(entryRef, {
+          authorUid: actorUid,
+          displayName: item.displayName,
+          captainId: item.captainId,
+          captainName: item.captainName,
+          opponentName: item.opponentName,
+          homeScore: item.homeScore,
+          awayScore: item.awayScore,
+          matchDurationSeconds: item.matchDurationSeconds,
+          mode: item.mode,
+          tournamentStage: item.tournamentStage,
+          mvpPlayerName: item.mvpPlayerName,
+          pointsEarned: item.pointsEarned,
+          possessionPct: item.possessionPct,
+          shots: item.shots,
+          passesCompleted: item.passesCompleted,
+          isPublic: true,
+          createdAt: serverTimestamp(),
+        });
+        await incrementCaptainLeaderboardInCloud(item);
+      } else {
+        const capSnap = await getDoc(doc(db, 'captainLeaderboard', item.captainId));
+        if (!capSnap.exists()) {
+          await incrementCaptainLeaderboardInCloud(item);
+        }
+      }
       updated[i] = { ...item, authorUid: actorUid, pendingSync: false };
       count++;
     } catch (error) {
