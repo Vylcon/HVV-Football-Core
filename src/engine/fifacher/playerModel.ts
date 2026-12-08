@@ -17,29 +17,29 @@ const J = {
   ankle: 0.08,
   knee: 0.52,
   hip: 0.97,
-  hipLat: 0.088,
+  hipLat: 0.086,
   hipsBone: 1.00,
   spine: 1.13,
   chest: 1.30,
-  neckBase: 1.485,
-  neckTop: 1.585,
-  headC: 1.700,
-  headR: 0.099,
+  neckBase: 1.488,
+  neckTop: 1.588,
+  headC: 1.702,
+  headR: 0.097,
   clavY: 1.455,
   clavLat: 0.045,
-  shoulder: 1.470,
-  shoulderLat: 0.170,
+  shoulder: 1.468,
+  shoulderLat: 0.174,
   elbow: 1.155,
-  elbowLat: 0.197,
+  elbowLat: 0.198,
   wrist: 0.885,
-  wristLat: 0.216,
+  wristLat: 0.214,
   handTip: 0.706,
-  handTipLat: 0.222,
+  handTipLat: 0.220,
 };
 
 const HEAD_SX = 0.99;
-const HEAD_SY = 1.13;
-const HEAD_SZ = 0.855;
+const HEAD_SY = 1.115;
+const HEAD_SZ = 0.845;
 const HEAD_CX = 0.008;
 const HEAD_TH_MAX = 2.85;
 
@@ -585,10 +585,20 @@ function makeKitTexture(spec: AthleteSpec, rng: () => number, size: number): THR
       g.fill();
     }
 
-    // Arm cell: sleeve -> cuff -> forearm skin -> hand / GK gloves
+    // Arm cell: sleeve -> cuff -> forearm skin with subtle muscle shading -> hand / GK gloves
     const cuffTop = armV(1.2925), cuffBot = armV(1.2705), cuffUnder = armV(1.2555);
     const gloveTop = armV(0.930);
     cRect(CELL.arm, 0, 0, 1, 1, spec.isCoach ? spec.shirt : spec.skin);
+    if (!spec.isCoach) {
+      const [au0, av0] = cellUV(CELL.arm, 0, 0), [au1, av1] = cellUV(CELL.arm, 1, cuffUnder);
+      const armGrad = g.createLinearGradient(px(au0), 0, px(au1), 0);
+      armGrad.addColorStop(0, 'rgba(0,0,0,0.12)');
+      armGrad.addColorStop(0.45, 'rgba(255,255,255,0.06)');
+      armGrad.addColorStop(1, 'rgba(0,0,0,0.14)');
+      g.fillStyle = armGrad;
+      g.fillRect(px(au0), py(av1), px(au1 - au0), py(av0) - py(av1));
+      cRect(CELL.arm, 0, armV(1.135), 1, armV(1.168), 'rgba(0,0,0,0.07)');
+    }
     cRect(CELL.arm, 0, cuffUnder, 1, 1, spec.shirt);
     cRect(CELL.arm, 0, cuffBot, 1, cuffTop, spec.trim);
     cRect(CELL.arm, 0, cuffUnder, 1, cuffBot, shadeHex(spec.trim, -0.62));
@@ -600,9 +610,20 @@ function makeKitTexture(spec: AthleteSpec, rng: () => number, size: number): THR
     }
     if (spec.isGK) cRect(CELL.arm, 0, 0, 1, gloveTop, spec.gloveColor);
 
-    // Leg cell: bare legs + shorts + socks
+    // Leg cell: bare legs with knee/quad/calf contour shading + shorts + socks
     const shortsEnd = SHORTS_V0, sockTop = legV(0.452), bandBot = legV(0.400);
     cRect(CELL.leg, 0, 0, 1, 1, spec.isCoach ? spec.shorts : spec.skin);
+    if (!spec.isCoach) {
+      const [lu0, lv0] = cellUV(CELL.leg, 0, sockTop), [lu1, lv1] = cellUV(CELL.leg, 1, shortsEnd);
+      const legGrad = g.createLinearGradient(px(lu0), 0, px(lu1), 0);
+      legGrad.addColorStop(0, 'rgba(0,0,0,0.14)');
+      legGrad.addColorStop(0.5, 'rgba(255,255,255,0.06)');
+      legGrad.addColorStop(1, 'rgba(0,0,0,0.14)');
+      g.fillStyle = legGrad;
+      g.fillRect(px(lu0), py(lv1), px(lu1 - lu0), py(lv0) - py(lv1));
+      cRect(CELL.leg, 0.25, legV(0.505), 0.75, legV(0.545), 'rgba(255,255,255,0.07)');
+      cRect(CELL.leg, 0, legV(0.545), 1, legV(0.575), 'rgba(0,0,0,0.07)');
+    }
     cRect(CELL.leg, 0, shortsEnd, 1, 1, spec.shorts);
     cRect(CELL.leg, 0, 0, 1, sockTop, spec.isCoach ? spec.shorts : spec.socks);
     if (!spec.isCoach) {
@@ -633,24 +654,25 @@ function makeKitTexture(spec: AthleteSpec, rng: () => number, size: number): THR
       g.lineCap = 'butt';
     }
 
-    // Head cell + anisotropic mm-accurate face paint
+    // Head cell + realistic anatomical face shading, detailed eyes, brows, nose & sculpted lips
     cRect(CELL.head, 0, 0, 1, 1, spec.skin);
     const hc = CELL.head;
     {
       const [u0, v0] = cellUV(hc, 0, 0), [u1, v1] = cellUV(hc, 1, 1);
       const gr = g.createLinearGradient(0, py(v1), 0, py(v0));
-      gr.addColorStop(0, 'rgba(255,255,255,0.05)');
-      gr.addColorStop(0.55, 'rgba(0,0,0,0)');
-      gr.addColorStop(1, 'rgba(0,0,0,0.18)');
+      gr.addColorStop(0.00, 'rgba(255,255,255,0.08)');
+      gr.addColorStop(0.45, 'rgba(0,0,0,0)');
+      gr.addColorStop(0.78, 'rgba(0,0,0,0.10)');
+      gr.addColorStop(1.00, 'rgba(0,0,0,0.28)');
       g.fillStyle = gr;
       g.fillRect(px(u0), py(v1), px(u1 - u0), py(v0) - py(v1));
 
       const sg2 = g.createLinearGradient(px(u0), 0, px(u1), 0);
-      sg2.addColorStop(0.00, 'rgba(0,0,0,0.22)');
-      sg2.addColorStop(0.26, 'rgba(0,0,0,0.14)');
-      sg2.addColorStop(0.50, 'rgba(255,255,255,0.05)');
-      sg2.addColorStop(0.74, 'rgba(0,0,0,0.14)');
-      sg2.addColorStop(1.00, 'rgba(0,0,0,0.22)');
+      sg2.addColorStop(0.00, 'rgba(0,0,0,0.26)');
+      sg2.addColorStop(0.24, 'rgba(0,0,0,0.14)');
+      sg2.addColorStop(0.50, 'rgba(255,255,255,0.06)');
+      sg2.addColorStop(0.76, 'rgba(0,0,0,0.14)');
+      sg2.addColorStop(1.00, 'rgba(0,0,0,0.26)');
       g.fillStyle = sg2;
       g.fillRect(px(u0), py(v1), px(u1 - u0), py(v0) - py(v1));
     }
@@ -659,49 +681,204 @@ function makeKitTexture(spec: AthleteSpec, rng: () => number, size: number): THR
     const facV = (th: number) => UV_INSET + (1 - 2 * UV_INSET) * (1 - th / Math.PI);
     const mmY = (th: number) => ((th - 1.605) * (FMM_V * (1 - 2 * UV_INSET))) / Math.PI;
     const EYE_DX = 35.6;
+    const eyePalettes = ['#3e2a1c', '#4a3520', '#2b4c6f', '#355c44', '#584023'];
+    const irisHex = eyePalettes[Math.floor(rng() * eyePalettes.length)] || '#3e2a1c';
+    const irisDark = shadeHex(irisHex, -0.42);
+    const upperLipCol = shadeHex(spec.skin, -0.28);
+    const lowerLipCol = shadeHex(spec.skin, -0.15);
+
     {
       const [fu, fv] = cellUV(hc, 0.5, facV(1.605));
       g.save();
       g.translate(px(fu), py(fv));
       g.scale(((CELL.head[1] - CELL.head[0]) * W) / FMM_U, ((CELL.head[3] - CELL.head[2]) * H) / FMM_V);
       g.lineJoin = 'round';
+
+      // Subtle forehead glow & cheekbone rosy warmth
+      const fhGrad = g.createRadialGradient(0, -34, 4, 0, -34, 42);
+      fhGrad.addColorStop(0, 'rgba(255,244,232,0.12)');
+      fhGrad.addColorStop(1, 'rgba(255,244,232,0)');
+      g.fillStyle = fhGrad;
+      g.beginPath(); g.arc(0, -34, 42, 0, TAU); g.fill();
+
+      for (const sd of [-1, 1] as const) {
+        const ck = g.createRadialGradient(sd * 42, 24, 3, sd * 42, 24, 24);
+        ck.addColorStop(0, 'rgba(205,92,82,0.12)');
+        ck.addColorStop(1, 'rgba(205,92,82,0)');
+        g.fillStyle = ck;
+        g.beginPath(); g.arc(sd * 42, 24, 24, 0, TAU); g.fill();
+      }
+
+      // Adult 5-o'clock stubble shadow for Trainer Marniq & Referee
+      if (spec.isCoach || spec.isRef) {
+        const jawY = mmY(2.26);
+        const sb = g.createRadialGradient(0, jawY - 6, 12, 0, jawY - 2, 68);
+        sb.addColorStop(0, 'rgba(32,28,26,0.17)');
+        sb.addColorStop(0.65, 'rgba(32,28,26,0.12)');
+        sb.addColorStop(1, 'rgba(32,28,26,0)');
+        g.fillStyle = sb;
+        g.beginPath();
+        g.ellipse(0, jawY - 4, 66, 36, 0, 0, TAU);
+        g.fill();
+      }
+
+      // Nose bridge highlight + alar shadow + delicate nostrils
+      const noseTopY = mmY(1.62);
+      const noseTipY = mmY(1.88);
+      const noseBridge = g.createLinearGradient(0, noseTopY, 0, noseTipY);
+      noseBridge.addColorStop(0, 'rgba(255,248,240,0.03)');
+      noseBridge.addColorStop(0.65, 'rgba(255,248,240,0.16)');
+      noseBridge.addColorStop(1, 'rgba(255,248,240,0.06)');
+      g.fillStyle = noseBridge;
+      g.beginPath();
+      g.ellipse(0, (noseTopY + noseTipY) * 0.5, 5.2, (noseTipY - noseTopY) * 0.55, 0, 0, TAU);
+      g.fill();
+
+      const noseUnderY = mmY(1.94);
+      g.fillStyle = 'rgba(48,24,18,0.22)';
+      g.beginPath();
+      g.ellipse(0, noseUnderY + 1.5, 13.5, 4.2, 0, 0, TAU);
+      g.fill();
+      for (const sd of [-1, 1] as const) {
+        g.fillStyle = 'rgba(38,16,12,0.42)';
+        g.beginPath();
+        g.ellipse(sd * 7.6, noseUnderY + 0.5, 3.4, 2.0, sd * 0.25, 0, TAU);
+        g.fill();
+      }
+
+      // Layered realistic eyes + eyelid creases + feathered brows
       for (const sd of [-1, 1] as const) {
         g.save();
         g.translate(sd * EYE_DX, 0);
         g.scale(-sd, 1);
+
+        // Orbital hollow subtle shadow
+        const orb = g.createRadialGradient(0, -1, 4, 0, -1, 22);
+        orb.addColorStop(0, 'rgba(42,20,14,0.16)');
+        orb.addColorStop(1, 'rgba(42,20,14,0)');
+        g.fillStyle = orb;
+        g.beginPath(); g.ellipse(0, -1, 22, 13, 0, 0, TAU); g.fill();
+
         g.save();
         g.beginPath();
-        g.moveTo(13.2, 1.0);
-        g.quadraticCurveTo(2.0, -5.6, -13.4, -1.6);
-        g.quadraticCurveTo(-1.5, 4.6, 13.2, 1.0);
+        g.moveTo(13.4, 1.0);
+        g.quadraticCurveTo(2.0, -6.0, -13.6, -1.5);
+        g.quadraticCurveTo(-1.5, 4.9, 13.4, 1.0);
         g.closePath();
         g.clip();
-        g.fillStyle = '#aca698';
+
+        // Sclera gradient + soft inner tear duct pink
+        const scGrad = g.createLinearGradient(0, -7, 0, 5);
+        scGrad.addColorStop(0, '#969084');
+        scGrad.addColorStop(0.35, '#ddd8ce');
+        scGrad.addColorStop(1, '#c8c2b6');
+        g.fillStyle = scGrad;
         g.fillRect(-16, -10, 32, 20);
-        g.fillStyle = '#3b2a1c';
-        g.beginPath(); g.arc(0.4, -0.3, 5.2, 0, TAU); g.fill();
-        g.fillStyle = '#100c08';
-        g.beginPath(); g.arc(0.4, -0.3, 2.3, 0, TAU); g.fill();
-        g.fillStyle = 'rgba(255,255,255,0.8)';
-        g.beginPath(); g.arc(-1.5, -2.2, 1.2, 0, TAU); g.fill();
+        g.fillStyle = 'rgba(186,98,92,0.42)';
+        g.beginPath(); g.arc(11.6, 0.8, 3.0, 0, TAU); g.fill();
+
+        // Iris + limbal ring + pupil + dual specular catchlights
+        g.fillStyle = irisDark;
+        g.beginPath(); g.arc(0.4, -0.2, 5.7, 0, TAU); g.fill();
+        g.fillStyle = irisHex;
+        g.beginPath(); g.arc(0.4, -0.2, 4.9, 0, TAU); g.fill();
+        g.fillStyle = '#0d0907';
+        g.beginPath(); g.arc(0.4, -0.2, 2.35, 0, TAU); g.fill();
+        g.fillStyle = 'rgba(255,255,255,0.88)';
+        g.beginPath(); g.arc(-1.6, -2.1, 1.25, 0, TAU); g.fill();
+        g.fillStyle = 'rgba(255,255,255,0.42)';
+        g.beginPath(); g.arc(2.0, 1.5, 0.7, 0, TAU); g.fill();
         g.restore();
 
-        g.strokeStyle = `rgba(${browRGB},0.28)`;
-        g.lineWidth = 4.2;
+        // Upper lash line & eyelid crease
+        g.strokeStyle = 'rgba(28,16,12,0.68)';
+        g.lineWidth = 1.65;
+        g.beginPath();
+        g.moveTo(13.4, 1.0);
+        g.quadraticCurveTo(2.0, -6.1, -13.6, -1.5);
+        g.stroke();
+
+        g.strokeStyle = 'rgba(54,26,18,0.28)';
+        g.lineWidth = 1.1;
+        g.beginPath();
+        g.moveTo(12.2, -3.2);
+        g.quadraticCurveTo(1.5, -9.8, -13.2, -5.0);
+        g.stroke();
+
+        // Lower eyelid rim
+        g.strokeStyle = 'rgba(72,38,28,0.24)';
+        g.lineWidth = 0.9;
+        g.beginPath();
+        g.moveTo(11.8, 2.0);
+        g.quadraticCurveTo(-1.0, 5.2, -12.0, -0.5);
+        g.stroke();
+
+        // Tapered natural eyebrow + hair strokes
+        g.strokeStyle = `rgba(${browRGB},0.46)`;
+        g.lineWidth = 4.6;
         g.lineCap = 'round';
         g.beginPath();
-        g.moveTo(25.0, -13.0);
-        g.quadraticCurveTo(3.0, -18.4, -20.0, -13.6);
+        g.moveTo(23.5, -12.6);
+        g.quadraticCurveTo(3.0, -18.2, -19.5, -13.2);
         g.stroke();
+
+        g.strokeStyle = `rgba(${browRGB},0.34)`;
+        g.lineWidth = 1.1;
+        for (let b = -18; b <= 20; b += 4.5) {
+          const arch = -15.6 + Math.pow(b / 22, 2) * 3.4;
+          g.beginPath();
+          g.moveTo(b, arch + 1.8);
+          g.lineTo(b - 3.0, arch - 2.1);
+          g.stroke();
+        }
         g.restore();
       }
+
+      // Sculpted philtrum + Cupid's bow upper & lower lips
       const my = mmY(2.130);
-      g.strokeStyle = 'rgba(52,22,16,0.50)';
-      g.lineWidth = 1.9;
+      g.fillStyle = 'rgba(42,18,14,0.14)';
+      g.fillRect(-3.6, noseUnderY + 3, 7.2, Math.max(4, my - noseUnderY - 6));
+
+      // Upper lip
+      g.fillStyle = upperLipCol;
       g.beginPath();
-      g.moveTo(-22, my - 1.2);
-      g.quadraticCurveTo(0, my + 3.4, 22, my - 1.2);
+      g.moveTo(-21, my - 0.8);
+      g.quadraticCurveTo(-8, my - 5.2, -3.5, my - 4.0);
+      g.lineTo(0, my - 3.0);
+      g.lineTo(3.5, my - 4.0);
+      g.quadraticCurveTo(8, my - 5.2, 21, my - 0.8);
+      g.quadraticCurveTo(0, my + 2.4, -21, my - 0.8);
+      g.closePath();
+      g.fill();
+
+      // Lower lip
+      g.fillStyle = lowerLipCol;
+      g.beginPath();
+      g.moveTo(-18.5, my - 0.2);
+      g.quadraticCurveTo(0, my + 8.6, 18.5, my - 0.2);
+      g.quadraticCurveTo(0, my + 2.4, -18.5, my - 0.2);
+      g.closePath();
+      g.fill();
+
+      // Lip line & soft lower lip sheen
+      g.strokeStyle = 'rgba(46,16,14,0.58)';
+      g.lineWidth = 1.65;
+      g.beginPath();
+      g.moveTo(-22, my - 1.0);
+      g.quadraticCurveTo(0, my + 3.0, 22, my - 1.0);
       g.stroke();
+
+      g.fillStyle = 'rgba(255,235,225,0.16)';
+      g.beginPath();
+      g.ellipse(0, my + 3.8, 9.0, 1.8, 0, 0, TAU);
+      g.fill();
+
+      // Chin shadow crease
+      g.fillStyle = 'rgba(42,20,14,0.15)';
+      g.beginPath();
+      g.ellipse(0, my + 12.0, 14, 2.5, 0, 0, TAU);
+      g.fill();
+
       g.restore();
     }
 
@@ -752,79 +929,79 @@ function buildSkeleton(s: number): THREE.Bone[] {
   return B;
 }
 
-const TORSO_RINGS: Array<[number, number, number, number, number, number, number, number?]> = [
-  [1.606, 0.013, 0.012, BI.head, 0.85, BI.neck, 0.15],
-  [1.598, 0.028, 0.027, BI.head, 0.50, BI.neck, 0.50],
-  [1.588, 0.038, 0.038, BI.neck, 0.85, BI.head, 0.15],
-  [1.576, 0.046, 0.047, BI.neck, 1.00, BI.head, 0.00],
-  [1.560, 0.052, 0.055, BI.neck, 1.00, BI.head, 0.00],
-  [1.545, 0.057, 0.060, BI.neck, 1.00, BI.head, 0.00],
-  [1.533, 0.061, 0.066, BI.neck, 0.86, BI.chest, 0.14],
-  [1.527, 0.073, 0.084, BI.neck, 0.55, BI.chest, 0.45],
-  [1.518, 0.077, 0.091, BI.chest, 0.72, BI.neck, 0.28],
-  [1.508, 0.081, 0.110, BI.chest, 0.82, BI.neck, 0.18],
-  [1.496, 0.091, 0.146, BI.chest, 0.92, BI.neck, 0.08],
-  [1.478, 0.106, 0.181, BI.chest, 1.00, BI.spine, 0.00],
-  [1.458, 0.120, 0.202, BI.chest, 1.00, BI.spine, 0.00],
-  [1.430, 0.132, 0.210, BI.chest, 1.00, BI.spine, 0.00],
-  [1.395, 0.140, 0.213, BI.chest, 1.00, BI.spine, 0.00],
-  [1.352, 0.143, 0.209, BI.chest, 1.00, BI.spine, 0.00],
-  [1.305, 0.140, 0.197, BI.chest, 0.82, BI.spine, 0.18],
-  [1.255, 0.133, 0.181, BI.spine, 0.58, BI.chest, 0.42],
-  [1.205, 0.127, 0.171, BI.spine, 0.88, BI.chest, 0.12],
-  [1.160, 0.123, 0.165, BI.spine, 0.78, BI.hips, 0.22],
-  [1.115, 0.121, 0.163, BI.hips, 0.55, BI.spine, 0.45],
-  [1.070, 0.123, 0.168, BI.hips, 0.80, BI.spine, 0.20],
-  [1.030, 0.126, 0.177, BI.hips, 1.00, BI.spine, 0.00],
-  [0.995, 0.130, 0.190, BI.hips, 1.00, BI.spine, 0.00],
-  [0.968, 0.132, 0.199, BI.hips, 1.00, BI.spine, 0.00, 0.55],
-  [0.952, 0.131, 0.198, BI.hips, 1.00, BI.spine, 0.00, 1.00],
-  [0.9455, 0.106, 0.170, BI.hips, 1.00, BI.spine, 0.00, 1.00],
-  [0.958, 0.092, 0.136, BI.hips, 1.00, BI.spine, 0.00, 0.70],
+const TORSO_RINGS: Array<[number, number, number, number, number, number, number, number?, number?]> = [
+  [1.606, 0.013, 0.012, BI.head, 0.85, BI.neck, 0.15, 0, -0.002],
+  [1.598, 0.028, 0.027, BI.head, 0.50, BI.neck, 0.50, 0, -0.002],
+  [1.588, 0.038, 0.038, BI.neck, 0.85, BI.head, 0.15, 0, -0.003],
+  [1.576, 0.045, 0.046, BI.neck, 1.00, BI.head, 0.00, 0, -0.004],
+  [1.560, 0.050, 0.054, BI.neck, 1.00, BI.head, 0.00, 0, -0.005],
+  [1.545, 0.055, 0.060, BI.neck, 1.00, BI.head, 0.00, 0, -0.004],
+  [1.533, 0.061, 0.068, BI.neck, 0.86, BI.chest, 0.14, 0, -0.002],
+  [1.527, 0.073, 0.088, BI.neck, 0.55, BI.chest, 0.45, 0, 0.000],
+  [1.518, 0.078, 0.102, BI.chest, 0.72, BI.neck, 0.28, 0, 0.002],
+  [1.508, 0.084, 0.122, BI.chest, 0.82, BI.neck, 0.18, 0, 0.004],
+  [1.496, 0.095, 0.156, BI.chest, 0.92, BI.neck, 0.08, 0, 0.005],
+  [1.478, 0.112, 0.188, BI.chest, 1.00, BI.spine, 0.00, 0, 0.007],
+  [1.458, 0.126, 0.208, BI.chest, 1.00, BI.spine, 0.00, 0, 0.009],
+  [1.430, 0.138, 0.217, BI.chest, 1.00, BI.spine, 0.00, 0, 0.011],
+  [1.395, 0.144, 0.219, BI.chest, 1.00, BI.spine, 0.00, 0, 0.012],
+  [1.352, 0.144, 0.211, BI.chest, 1.00, BI.spine, 0.00, 0, 0.010],
+  [1.305, 0.136, 0.194, BI.chest, 0.82, BI.spine, 0.18, 0, 0.006],
+  [1.255, 0.126, 0.175, BI.spine, 0.58, BI.chest, 0.42, 0, 0.002],
+  [1.205, 0.119, 0.163, BI.spine, 0.88, BI.chest, 0.12, 0, 0.000],
+  [1.160, 0.115, 0.158, BI.spine, 0.78, BI.hips, 0.22, 0, 0.002],
+  [1.115, 0.115, 0.157, BI.hips, 0.55, BI.spine, 0.45, 0, 0.005],
+  [1.070, 0.119, 0.164, BI.hips, 0.80, BI.spine, 0.20, 0, 0.003],
+  [1.030, 0.125, 0.176, BI.hips, 1.00, BI.spine, 0.00, 0, -0.002],
+  [0.995, 0.131, 0.188, BI.hips, 1.00, BI.spine, 0.00, 0, -0.007],
+  [0.968, 0.133, 0.196, BI.hips, 1.00, BI.spine, 0.00, 0.55, -0.008],
+  [0.952, 0.132, 0.195, BI.hips, 1.00, BI.spine, 0.00, 1.00, -0.006],
+  [0.9455, 0.106, 0.168, BI.hips, 1.00, BI.spine, 0.00, 1.00, -0.004],
+  [0.958, 0.092, 0.135, BI.hips, 1.00, BI.spine, 0.00, 0.70, -0.002],
 ];
 const shirtHem = (a: number) => 0.006 * Math.cos(3 * a) - 0.007 * Math.abs(Math.sin(a));
 
 const SHORTS_RINGS: Array<[number, number, number, number, number, number]> = [
-  [1.055, 0.112, 0.134, 0.026, 0.00, 0],
-  [1.020, 0.116, 0.138, 0.034, 0.00, 0],
-  [0.985, 0.120, 0.140, 0.044, 0.05, 0],
-  [0.950, 0.124, 0.136, 0.052, 0.14, 0],
-  [0.905, 0.129, 0.128, 0.068, 0.32, 0],
-  [0.860, 0.129, 0.124, 0.080, 0.55, 0],
-  [0.815, 0.124, 0.118, 0.086, 0.72, 0.35],
-  [0.785, 0.119, 0.114, 0.088, 0.82, 1.00],
-  [0.772, 0.114, 0.109, 0.088, 0.86, 1.00],
-  [0.763, 0.099, 0.093, 0.088, 0.88, 0.85],
-  [0.757, 0.083, 0.079, 0.088, 0.90, 0.60],
+  [1.055, 0.111, 0.132, 0.026, 0.00, 0],
+  [1.020, 0.116, 0.136, 0.034, 0.00, 0],
+  [0.985, 0.122, 0.138, 0.044, 0.05, 0],
+  [0.950, 0.127, 0.134, 0.052, 0.14, 0],
+  [0.905, 0.130, 0.127, 0.068, 0.32, 0],
+  [0.860, 0.128, 0.122, 0.080, 0.55, 0],
+  [0.815, 0.122, 0.116, 0.086, 0.72, 0.35],
+  [0.785, 0.116, 0.111, 0.088, 0.82, 1.00],
+  [0.772, 0.111, 0.106, 0.088, 0.86, 1.00],
+  [0.763, 0.096, 0.091, 0.088, 0.88, 0.85],
+  [0.757, 0.081, 0.077, 0.088, 0.90, 0.60],
 ];
 const shortsHem = (a: number) => 0.009 * Math.pow(Math.sin(a), 2) + 0.004 * Math.cos(4 * a);
 
 type LimbRole = 'chest' | 'uarm' | 'farm' | 'hand' | 'hips' | 'thigh' | 'shin' | 'foot';
-const ARM_RINGS: Array<[number, number, number, number, LimbRole, number, LimbRole, number]> = [
-  [1.492, 0.018, 0.1440, 0.000, 'chest', 0.80, 'uarm', 0.20],
-  [1.484, 0.034, 0.1480, 0.000, 'chest', 0.66, 'uarm', 0.34],
-  [1.470, 0.050, 0.1545, 0.000, 'chest', 0.46, 'uarm', 0.54],
-  [1.450, 0.060, 0.1600, 0.000, 'chest', 0.26, 'uarm', 0.74],
-  [1.422, 0.0648, 0.1665, -0.001, 'chest', 0.10, 'uarm', 0.90],
-  [1.385, 0.0630, 0.170, -0.002, 'uarm', 1.00, 'chest', 0.00],
-  [1.352, 0.0592, 0.175, -0.003, 'uarm', 1.00, 'farm', 0.00],
-  [1.316, 0.0556, 0.180, -0.004, 'uarm', 1.00, 'farm', 0.00],
-  [1.292, 0.0548, 0.1840, -0.004, 'uarm', 1.00, 'farm', 0.00],
-  [1.280, 0.0596, 0.1852, -0.004, 'uarm', 1.00, 'farm', 0.00],
-  [1.271, 0.0592, 0.1858, -0.004, 'uarm', 1.00, 'farm', 0.00],
-  [1.264, 0.0508, 0.1866, -0.004, 'uarm', 1.00, 'farm', 0.00],
-  [1.256, 0.0492, 0.1872, -0.004, 'uarm', 0.97, 'farm', 0.03],
-  [1.226, 0.0470, 0.1888, -0.004, 'uarm', 0.82, 'farm', 0.18],
-  [1.186, 0.0440, 0.1928, -0.003, 'uarm', 0.58, 'farm', 0.42],
-  [1.158, 0.0424, 0.1958, -0.005, 'uarm', 0.44, 'farm', 0.56],
-  [1.140, 0.0436, 0.1975, -0.009, 'farm', 0.72, 'uarm', 0.28],
-  [1.115, 0.0455, 0.1995, -0.004, 'farm', 0.90, 'uarm', 0.10],
-  [1.080, 0.0468, 0.2020, 0.000, 'farm', 1.00, 'hand', 0.00],
-  [1.035, 0.0436, 0.2045, 0.000, 'farm', 1.00, 'hand', 0.00],
-  [0.985, 0.0375, 0.2080, 0.000, 'farm', 1.00, 'hand', 0.00],
-  [0.935, 0.0306, 0.2120, 0.000, 'farm', 0.94, 'hand', 0.06],
-  [0.902, 0.0264, 0.2145, 0.000, 'farm', 0.70, 'hand', 0.30],
-  [0.888, 0.0250, 0.2155, 0.000, 'farm', 0.45, 'hand', 0.55],
+const ARM_RINGS: Array<[number, number, number, number, number, LimbRole, number, LimbRole, number]> = [
+  [1.492, 0.020, 0.018, 0.1450, 0.000, 'chest', 0.80, 'uarm', 0.20],
+  [1.484, 0.036, 0.034, 0.1500, 0.001, 'chest', 0.66, 'uarm', 0.34],
+  [1.470, 0.054, 0.050, 0.1570, 0.002, 'chest', 0.46, 'uarm', 0.54],
+  [1.450, 0.064, 0.058, 0.1640, 0.002, 'chest', 0.26, 'uarm', 0.74],
+  [1.422, 0.067, 0.059, 0.1700, 0.000, 'chest', 0.10, 'uarm', 0.90],
+  [1.385, 0.063, 0.055, 0.1730, -0.001, 'uarm', 1.00, 'chest', 0.00],
+  [1.352, 0.059, 0.051, 0.1770, -0.002, 'uarm', 1.00, 'farm', 0.00],
+  [1.316, 0.055, 0.048, 0.1815, -0.003, 'uarm', 1.00, 'farm', 0.00],
+  [1.292, 0.054, 0.047, 0.1845, -0.004, 'uarm', 1.00, 'farm', 0.00],
+  [1.280, 0.059, 0.054, 0.1856, -0.004, 'uarm', 1.00, 'farm', 0.00],
+  [1.271, 0.058, 0.053, 0.1862, -0.004, 'uarm', 1.00, 'farm', 0.00],
+  [1.264, 0.050, 0.045, 0.1870, -0.004, 'uarm', 1.00, 'farm', 0.00],
+  [1.256, 0.048, 0.043, 0.1876, -0.004, 'uarm', 0.97, 'farm', 0.03],
+  [1.226, 0.047, 0.042, 0.1892, -0.003, 'uarm', 0.82, 'farm', 0.18],
+  [1.186, 0.044, 0.039, 0.1930, -0.004, 'uarm', 0.58, 'farm', 0.42],
+  [1.158, 0.042, 0.038, 0.1960, -0.007, 'uarm', 0.44, 'farm', 0.56],
+  [1.140, 0.044, 0.039, 0.1976, -0.008, 'farm', 0.72, 'uarm', 0.28],
+  [1.115, 0.047, 0.041, 0.1995, -0.002, 'farm', 0.90, 'uarm', 0.10],
+  [1.080, 0.048, 0.041, 0.2020, 0.002, 'farm', 1.00, 'hand', 0.00],
+  [1.035, 0.044, 0.037, 0.2045, 0.002, 'farm', 1.00, 'hand', 0.00],
+  [0.985, 0.037, 0.032, 0.2080, 0.001, 'farm', 1.00, 'hand', 0.00],
+  [0.935, 0.030, 0.026, 0.2115, 0.000, 'farm', 0.94, 'hand', 0.06],
+  [0.902, 0.026, 0.023, 0.2135, 0.000, 'farm', 0.70, 'hand', 0.30],
+  [0.888, 0.024, 0.021, 0.2145, 0.000, 'farm', 0.45, 'hand', 0.55],
 ];
 
 const PALM_RINGS = [
@@ -845,31 +1022,31 @@ const FINGERS = [
 ];
 
 const LEG_RINGS: Array<[number, number, number, number, LimbRole, number, LimbRole, number]> = [
-  [1.010, 0.075, 0.070, 0.000, 'hips', 0.45, 'thigh', 0.55],
-  [0.950, 0.089, 0.082, -0.002, 'thigh', 0.85, 'hips', 0.15],
-  [0.885, 0.099, 0.094, -0.002, 'thigh', 1.00, 'shin', 0.00],
-  [0.830, 0.095, 0.090, -0.002, 'thigh', 1.00, 'shin', 0.00],
-  [0.790, 0.091, 0.0865, -0.002, 'thigh', 1.00, 'shin', 0.00],
-  [0.740, 0.087, 0.0825, -0.002, 'thigh', 1.00, 'shin', 0.00],
-  [0.680, 0.081, 0.0770, -0.001, 'thigh', 1.00, 'shin', 0.00],
-  [0.620, 0.0735, 0.0695, 0.000, 'thigh', 1.00, 'shin', 0.00],
-  [0.580, 0.0685, 0.0640, 0.001, 'thigh', 0.88, 'shin', 0.12],
-  [0.552, 0.0645, 0.0600, 0.003, 'thigh', 0.62, 'shin', 0.38],
-  [0.532, 0.0620, 0.0575, 0.006, 'thigh', 0.38, 'shin', 0.62],
-  [0.512, 0.0605, 0.0560, 0.006, 'thigh', 0.18, 'shin', 0.82],
-  [0.492, 0.0595, 0.0558, 0.000, 'shin', 0.90, 'thigh', 0.10],
-  [0.470, 0.0625, 0.0595, -0.008, 'shin', 1.00, 'thigh', 0.00],
-  [0.452, 0.0672, 0.0648, -0.013, 'shin', 1.00, 'foot', 0.00],
-  [0.436, 0.0690, 0.0662, -0.017, 'shin', 1.00, 'foot', 0.00],
-  [0.415, 0.0715, 0.0680, -0.021, 'shin', 1.00, 'foot', 0.00],
-  [0.380, 0.0680, 0.0640, -0.021, 'shin', 1.00, 'foot', 0.00],
-  [0.340, 0.0595, 0.0555, -0.018, 'shin', 1.00, 'foot', 0.00],
-  [0.290, 0.0490, 0.0450, -0.014, 'shin', 1.00, 'foot', 0.00],
-  [0.235, 0.0395, 0.0360, -0.008, 'shin', 0.92, 'foot', 0.08],
-  [0.185, 0.0330, 0.0300, -0.004, 'shin', 0.70, 'foot', 0.30],
-  [0.140, 0.0308, 0.0282, -0.001, 'shin', 0.40, 'foot', 0.60],
-  [0.105, 0.0315, 0.0288, 0.001, 'shin', 0.18, 'foot', 0.82],
-  [0.078, 0.0300, 0.0275, 0.002, 'foot', 1.00, 'shin', 0.00],
+  [1.010, 0.076, 0.071, -0.003, 'hips', 0.45, 'thigh', 0.55],
+  [0.950, 0.092, 0.083, -0.002, 'thigh', 0.85, 'hips', 0.15],
+  [0.885, 0.102, 0.093, 0.002, 'thigh', 1.00, 'shin', 0.00],
+  [0.830, 0.098, 0.089, 0.005, 'thigh', 1.00, 'shin', 0.00],
+  [0.790, 0.094, 0.085, 0.006, 'thigh', 1.00, 'shin', 0.00],
+  [0.740, 0.089, 0.081, 0.006, 'thigh', 1.00, 'shin', 0.00],
+  [0.680, 0.082, 0.075, 0.004, 'thigh', 1.00, 'shin', 0.00],
+  [0.620, 0.074, 0.068, 0.003, 'thigh', 1.00, 'shin', 0.00],
+  [0.580, 0.067, 0.062, 0.003, 'thigh', 0.88, 'shin', 0.12],
+  [0.552, 0.063, 0.058, 0.006, 'thigh', 0.62, 'shin', 0.38],
+  [0.532, 0.061, 0.056, 0.009, 'thigh', 0.38, 'shin', 0.62],
+  [0.512, 0.059, 0.054, 0.008, 'thigh', 0.18, 'shin', 0.82],
+  [0.492, 0.059, 0.054, 0.000, 'shin', 0.90, 'thigh', 0.10],
+  [0.470, 0.063, 0.058, -0.010, 'shin', 1.00, 'thigh', 0.00],
+  [0.452, 0.068, 0.063, -0.016, 'shin', 1.00, 'foot', 0.00],
+  [0.436, 0.071, 0.065, -0.020, 'shin', 1.00, 'foot', 0.00],
+  [0.415, 0.074, 0.067, -0.024, 'shin', 1.00, 'foot', 0.00],
+  [0.380, 0.070, 0.063, -0.024, 'shin', 1.00, 'foot', 0.00],
+  [0.340, 0.060, 0.054, -0.020, 'shin', 1.00, 'foot', 0.00],
+  [0.290, 0.048, 0.044, -0.015, 'shin', 1.00, 'foot', 0.00],
+  [0.235, 0.038, 0.035, -0.009, 'shin', 0.92, 'foot', 0.08],
+  [0.185, 0.032, 0.029, -0.004, 'shin', 0.70, 'foot', 0.30],
+  [0.140, 0.030, 0.027, -0.001, 'shin', 0.40, 'foot', 0.60],
+  [0.105, 0.031, 0.028, 0.001, 'shin', 0.18, 'foot', 0.82],
+  [0.078, 0.030, 0.027, 0.002, 'foot', 1.00, 'shin', 0.00],
 ];
 
 const BOOT_STATIONS = [
@@ -916,34 +1093,36 @@ function headProfile(th: number, a: number): [number, number, number] {
   const sf = Math.abs(Math.sin(a));
   const fa = Math.abs(a);
   let k = 1, fx = 0;
-  k += 0.024 * gs(th, 0.80, 0.50) * Math.max(0, -cf);
-  k -= 0.042 * gs(th, 1.15, 0.32) * sf;
+  k += 0.026 * gs(th, 0.80, 0.50) * Math.max(0, -cf);
+  k -= 0.048 * gs(th, 1.15, 0.30) * sf;
   const brow = gs(th, 1.42, 0.115) * Math.max(0, cf);
-  k += 0.058 * brow; fx += 0.048 * brow;
-  k -= 0.020 * gs(th, 1.35, 0.055) * gs(a, 0, 0.16);
+  k += 0.062 * brow; fx += 0.054 * brow;
+  k -= 0.022 * gs(th, 1.35, 0.055) * gs(a, 0, 0.16);
   const eyeA = gs(fa, 0.42, 0.155);
-  k -= 0.072 * gs(th, 1.575, 0.105) * eyeA * Math.max(0, cf);
-  k += 0.040 * gs(th, 1.605, 0.062) * gs(fa, 0.42, 0.115) * Math.max(0, cf);
+  k -= 0.078 * gs(th, 1.575, 0.105) * eyeA * Math.max(0, cf);
+  k += 0.042 * gs(th, 1.605, 0.062) * gs(fa, 0.42, 0.115) * Math.max(0, cf);
   k -= 0.022 * gs(th, 1.508, 0.038) * eyeA * Math.max(0, cf);
-  const bridge = gs(th, 1.60, 0.17) * gs(a, 0, 0.155);
-  const tip = gs(th, 1.855, 0.105) * gs(a, 0, 0.185);
-  fx += 0.072 * bridge + 0.250 * tip;
-  k += 0.034 * tip;
-  const alar = gs(th, 1.905, 0.070) * gs(fa, 0.24, 0.105);
-  fx += 0.090 * alar; k += 0.046 * alar;
-  fx -= 0.038 * gs(th, 1.972, 0.055) * gs(fa, 0.19, 0.150);
-  k += 0.048 * gs(th, 1.74, 0.155) * gs(fa, 0.70, 0.235);
-  fx -= 0.028 * gs(th, 2.030, 0.035) * gs(a, 0, 0.085);
-  fx += 0.052 * gs(th, 2.085, 0.048) * gs(a, 0, 0.30);
-  fx -= 0.040 * gs(th, 2.130, 0.024) * gs(a, 0, 0.30);
-  fx += 0.055 * gs(th, 2.180, 0.052) * gs(a, 0, 0.27);
-  fx -= 0.020 * gs(th, 2.255, 0.058) * gs(a, 0, 0.30);
-  const jt = smooth01((th - 1.70) / 0.95);
-  k -= 0.215 * jt * (0.28 + 0.68 * sf + 0.62 * Math.max(0, -cf));
-  k += 0.072 * gs(th, 2.03, 0.135) * gs(fa, 1.02, 0.27);
-  k += 0.030 * gs(th, 2.20, 0.20) * gs(fa, 0.72, 0.30);
-  const chin = gs(th, 2.42, 0.20) * gs(a, 0, 0.36);
-  fx += 0.150 * chin; k += 0.075 * chin;
+  const bridge = gs(th, 1.60, 0.17) * gs(a, 0, 0.150);
+  const tip = gs(th, 1.855, 0.105) * gs(a, 0, 0.178);
+  fx += 0.076 * bridge + 0.265 * tip;
+  k += 0.036 * tip;
+  const alar = gs(th, 1.905, 0.070) * gs(fa, 0.24, 0.102);
+  fx += 0.095 * alar; k += 0.048 * alar;
+  fx -= 0.040 * gs(th, 1.972, 0.055) * gs(fa, 0.19, 0.150);
+  // Sculpted zygomatic cheekbones
+  k += 0.062 * gs(th, 1.72, 0.145) * gs(fa, 0.68, 0.22);
+  fx -= 0.030 * gs(th, 2.030, 0.035) * gs(a, 0, 0.085);
+  fx += 0.056 * gs(th, 2.085, 0.048) * gs(a, 0, 0.29);
+  fx -= 0.042 * gs(th, 2.130, 0.024) * gs(a, 0, 0.29);
+  fx += 0.058 * gs(th, 2.180, 0.052) * gs(a, 0, 0.26);
+  fx -= 0.022 * gs(th, 2.255, 0.058) * gs(a, 0, 0.29);
+  const jt = smooth01((th - 1.68) / 0.94);
+  k -= 0.225 * jt * (0.28 + 0.68 * sf + 0.62 * Math.max(0, -cf));
+  // Defined mandibular jaw angle
+  k += 0.082 * gs(th, 2.04, 0.130) * gs(fa, 1.00, 0.25);
+  k += 0.034 * gs(th, 2.20, 0.19) * gs(fa, 0.72, 0.28);
+  const chin = gs(th, 2.42, 0.20) * gs(a, 0, 0.34);
+  fx += 0.155 * chin; k += 0.072 * chin;
   return [k, fx, 1 + 0.10 * chin];
 }
 
@@ -960,13 +1139,14 @@ function buildBodyGeometry(s: number, spec: AthleteSpec): AccGeom {
   const bw = spec.build;
   const bd = lerp(1, spec.build, 0.6);
 
-  // Torso
+  // Torso with natural spinal S-curve cx offset
   startPart(acc);
   const HEM_VY: Record<number, number> = { 0.968: 0.966, 0.952: 0.950, 0.9455: 0.928, 0.958: 0.907 };
-  const tRings: TubeRing[] = TORSO_RINGS.map(([y, rx, rz, ia, wa, ib, wb, hk]) => ({
+  const tRings: TubeRing[] = TORSO_RINGS.map(([y, rx, rz, ia, wa, ib, wb, hk, cx]) => ({
     y: y * s,
     rx: rx * bd * s,
     rz: rz * bw * s,
+    cx: (cx || 0) * s,
     w: [ia, wa, ib, wb],
     hk: (hk || 0) * s,
     vy: HEM_VY[y] !== undefined ? HEM_VY[y] * s : undefined,
@@ -1069,10 +1249,10 @@ function buildBodyGeometry(s: number, spec: AthleteSpec): AccGeom {
         : { chest: BI.chest, uarm: BI.uarmR, farm: BI.farmR, hand: BI.handR, hips: BI.hips, thigh: BI.thighR, shin: BI.shinR, foot: BI.footR };
 
     startPart(acc);
-    const armRings: TubeRing[] = ARM_RINGS.map(([y, r, lat, cx, ra, wa, rb, wb]) => ({
+    const armRings: TubeRing[] = ARM_RINGS.map(([y, rx, rz, lat, cx, ra, wa, rb, wb]) => ({
       y: y * s,
-      rx: r * bd * s,
-      rz: r * bw * s,
+      rx: rx * bd * s,
+      rz: rz * bw * s,
       cx: cx * s,
       cz: side * lat * s,
       w: [roleMap[ra], wa, roleMap[rb], wb],
@@ -1481,38 +1661,39 @@ const ACT_GK_DIVE_L: ActionDef = {
 };
 
 const ACT_CELEBRATE: ActionDef = {
-  dur: 3.6, lock: 'stop', head: 0.0,
+  dur: 4.8, lock: 'stop', head: 0.0,
   tracks: {
-    uarmL_x: [[0, 0.1], [0.10, 2.55], [0.35, 2.6], [0.48, 2.15], [0.62, 2.65], [0.76, 2.2], [0.88, 2.55], [1, 0.15]],
-    uarmR_x: [[0, -0.1], [0.10, -2.55], [0.35, -2.6], [0.48, -2.15], [0.62, -2.65], [0.76, -2.2], [0.88, -2.55], [1, -0.15]],
-    farmL_z: [[0, 0.2], [0.15, 0.35], [0.85, 0.35], [1, 0.2]],
-    farmR_z: [[0, 0.2], [0.15, 0.35], [0.85, 0.35], [1, 0.2]],
-    hips_py: [[0, 0], [0.12, -0.14], [0.22, 0.30], [0.32, -0.04], [0.45, 0], [0.58, 0.24], [0.70, -0.02], [1, 0]],
-    thighL_z: [[0, 0], [0.22, 0.50], [0.32, 0.10], [0.58, 0.42], [0.70, 0.05], [1, 0]],
-    shinL_z: [[0, 0], [0.22, -0.85], [0.32, -0.15], [0.58, -0.75], [0.70, -0.10], [1, -0.05]],
-    thighR_z: [[0, 0], [0.22, 0.50], [0.32, 0.10], [0.58, 0.42], [0.70, 0.05], [1, 0]],
-    shinR_z: [[0, 0], [0.22, -0.85], [0.32, -0.15], [0.58, -0.75], [0.70, -0.10], [1, -0.05]],
-    spine_z: [[0, 0], [0.15, 0.22], [0.75, 0.18], [1, 0]],
-    head_z: [[0, 0], [0.15, 0.35], [0.75, 0.28], [1, 0]],
+    uarmL_x: [[0, 0.1], [0.08, 2.55], [0.28, 2.65], [0.40, 2.10], [0.54, 2.68], [0.68, 2.15], [0.82, 2.62], [0.92, 2.30], [1, 0.15]],
+    uarmR_x: [[0, -0.1], [0.08, -2.55], [0.28, -2.65], [0.40, -2.10], [0.54, -2.68], [0.68, -2.15], [0.82, -2.62], [0.92, -2.30], [1, -0.15]],
+    farmL_z: [[0, 0.2], [0.12, 0.35], [0.54, 0.72], [0.86, 0.38], [1, 0.2]],
+    farmR_z: [[0, 0.2], [0.12, 0.35], [0.54, 0.72], [0.86, 0.38], [1, 0.2]],
+    hips_py: [[0, 0], [0.10, -0.14], [0.20, 0.30], [0.30, -0.04], [0.44, 0], [0.56, 0.26], [0.68, -0.02], [0.80, 0.16], [1, 0]],
+    thighL_z: [[0, 0], [0.20, 0.50], [0.30, 0.10], [0.56, 0.44], [0.68, 0.05], [0.80, 0.28], [1, 0]],
+    shinL_z: [[0, 0], [0.20, -0.85], [0.30, -0.15], [0.56, -0.78], [0.68, -0.10], [0.80, -0.45], [1, -0.05]],
+    thighR_z: [[0, 0], [0.20, 0.50], [0.30, 0.10], [0.56, 0.44], [0.68, 0.05], [0.80, 0.28], [1, 0]],
+    shinR_z: [[0, 0], [0.20, -0.85], [0.30, -0.15], [0.56, -0.78], [0.68, -0.10], [0.80, -0.45], [1, -0.05]],
+    spine_z: [[0, 0], [0.14, 0.22], [0.78, 0.18], [1, 0]],
+    head_y: [[0, 0], [0.25, -0.16], [0.55, 0.18], [0.82, 0.0], [1, 0]],
+    head_z: [[0, 0], [0.14, 0.35], [0.78, 0.28], [1, 0]],
   },
 };
 
 const ACT_COACH_SAD: ActionDef = {
-  dur: 3.6, lock: 'stop', head: 0.0,
+  dur: 4.8, lock: 'stop', head: 0.0,
   tracks: {
-    uarmL_x: [[0, 0.1], [0.14, 1.85], [0.82, 1.9], [1, 0.15]],
-    uarmR_x: [[0, -0.1], [0.14, -1.85], [0.82, -1.9], [1, -0.15]],
-    farmL_z: [[0, 0.2], [0.14, 1.95], [0.82, 1.9], [1, 0.2]],
-    farmR_z: [[0, 0.2], [0.14, 1.95], [0.82, 1.9], [1, 0.2]],
-    spine_z: [[0, 0], [0.16, -0.26], [0.82, -0.24], [1, 0]],
-    chest_z: [[0, 0], [0.16, -0.22], [0.82, -0.2], [1, 0]],
-    head_y: [[0, 0], [0.28, -0.22], [0.48, 0.22], [0.68, -0.18], [0.85, 0], [1, 0]],
-    head_z: [[0, 0], [0.16, -0.45], [0.82, -0.42], [1, 0]],
-    hips_py: [[0, 0], [0.2, -0.12], [0.82, -0.10], [1, 0]],
-    thighL_z: [[0, 0], [0.2, 0.22], [0.82, 0.2], [1, 0]],
-    shinL_z: [[0, 0], [0.2, -0.42], [0.82, -0.4], [1, -0.05]],
-    thighR_z: [[0, 0], [0.2, 0.22], [0.82, 0.2], [1, 0]],
-    shinR_z: [[0, 0], [0.2, -0.42], [0.82, -0.4], [1, -0.05]],
+    uarmL_x: [[0, 0.1], [0.12, 1.85], [0.86, 1.92], [1, 0.15]],
+    uarmR_x: [[0, -0.1], [0.12, -1.85], [0.86, -1.92], [1, -0.15]],
+    farmL_z: [[0, 0.2], [0.12, 1.95], [0.86, 1.90], [1, 0.2]],
+    farmR_z: [[0, 0.2], [0.12, 1.95], [0.86, 1.90], [1, 0.2]],
+    spine_z: [[0, 0], [0.14, -0.26], [0.86, -0.24], [1, 0]],
+    chest_z: [[0, 0], [0.14, -0.22], [0.86, -0.2], [1, 0]],
+    head_y: [[0, 0], [0.24, -0.22], [0.42, 0.22], [0.60, -0.20], [0.78, 0.16], [0.90, 0], [1, 0]],
+    head_z: [[0, 0], [0.14, -0.45], [0.86, -0.42], [1, 0]],
+    hips_py: [[0, 0], [0.18, -0.12], [0.86, -0.10], [1, 0]],
+    thighL_z: [[0, 0], [0.18, 0.22], [0.86, 0.2], [1, 0]],
+    shinL_z: [[0, 0], [0.18, -0.42], [0.86, -0.4], [1, -0.05]],
+    thighR_z: [[0, 0], [0.18, 0.22], [0.86, 0.2], [1, 0]],
+    shinR_z: [[0, 0], [0.18, -0.42], [0.86, -0.4], [1, -0.05]],
   },
 };
 

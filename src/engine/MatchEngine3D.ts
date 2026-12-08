@@ -149,7 +149,7 @@ const GOAL_HALF_Z = GOAL_DIMS.halfZ;
 const GOAL_HEIGHT = GOAL_DIMS.height;
 const BALL_RADIUS = 0.22;
 const MAX_PARTICLES = 84;
-const REPLAY_BUFFER_SIZE = 160;
+const REPLAY_BUFFER_SIZE = 320;
 const FIXED_SIM_DT = 1 / 120; // FIFAcher 120Hz decoupled physics
 
 const _camTarget = new THREE.Vector3();
@@ -200,8 +200,8 @@ function createCoachNameplateSprite(label: string): THREE.Sprite {
   tex.colorSpace = THREE.SRGBColorSpace;
   const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(2.15, 0.50, 1);
-  sprite.position.set(0, 2.28, 0);
+  sprite.scale.set(1.90, 0.42, 1);
+  sprite.position.set(0, 2.38, 0);
   return sprite;
 }
 
@@ -281,6 +281,7 @@ export class MatchEngine3D {
   private awayScore = 0;
   private goalResetTimer = 0;
   private goalCelebrationTeam: 'home' | 'away' | null = null;
+  private goalScorerPlayer: SimPlayer | null = null;
   private goalCutscenePhase: 'none' | 'scorer' | 'coach' | 'replay' = 'none';
   private goalBanner: GoalEvent | null = null;
   private goalEvents: GoalEvent[] = [];
@@ -290,6 +291,7 @@ export class MatchEngine3D {
   // Goal Instant Replay Ring Buffer (120Hz sampled every 2 ticks = 60fps replay)
   private replayRing: ReplayFrame[] = [];
   private replayPlaybackFrames: ReplayFrame[] = [];
+  private replayCapturePending = false;
   private replayActive = false;
   private replayIndex = 0;
   private replaySampleTick = 0;
@@ -1305,8 +1307,23 @@ export class MatchEngine3D {
       this.cameraShake = 0.24;
       matchAudio.playNetSwish();
       matchAudio.playGoalCelebration();
+      for (const p of this.players) {
+        if (p.team === evt.team && !p.isGK) {
+          p.rig.playAction('celebrate');
+        }
+      }
+      this.goalScorerPlayer =
+        this.players.find((p) => p.id === evt.scorerId) ||
+        this.players.find((p) => p.team === evt.team && !p.isGK) ||
+        null;
       this.goalCelebrationTeam = evt.team;
-      this.goalResetTimer = 8.4;
+      this.goalCutscenePhase = 'none';
+      this.goalResetTimer = 13.0;
+      this.coachMood = evt.team === 'home' ? 'happy' : 'sad';
+      this.coachMoodTimer = 13.5;
+      this.replayCapturePending = true;
+      this.replayActive = false;
+      this.replayIndex = 0;
       const gEvt: GoalEvent = {
         id: `g_mp_${Date.now()}`,
         minute: evt.minute || 1,
@@ -2616,6 +2633,7 @@ export class MatchEngine3D {
         this.lastTouchTeam === 'home' && this.lastTouchPlayer
           ? this.lastTouchPlayer
           : this.controlledPlayer;
+      this.goalScorerPlayer = shooter;
       scorerName = shooter.name;
       scorerId = shooter.id;
       const st = this.playerStatsMap.get(shooter.id);
@@ -2630,13 +2648,22 @@ export class MatchEngine3D {
       }
       this.commentary = `DOELPUNT!! ${scorerName} scoort! Trainer Marniq juicht langs de lijn!`;
       this.coachMood = 'happy';
-      this.coachMoodTimer = 8.8;
+      this.coachMoodTimer = 13.5;
       this.spawnDust(this.coachRig.baseX, 0, this.coachRig.baseZ, 10, 3.2);
       matchAudio.speakCommentary(`Goal!! Wat een knal van ${scorerName}!`, true);
     } else {
+      const awayShooter =
+        this.lastTouchTeam === 'away' && this.lastTouchPlayer
+          ? this.lastTouchPlayer
+          : this.findClosestPlayerToBall('away', false);
+      this.goalScorerPlayer = awayShooter;
+      if (this.multiplayerRole === 'host' && awayShooter) {
+        scorerName = awayShooter.name;
+        scorerId = awayShooter.id;
+      }
       this.commentary = `Tegendoelpunt van ${this.opponent.name}. Trainer Marniq slaat de handen voor het gezicht...`;
       this.coachMood = 'sad';
-      this.coachMoodTimer = 8.8;
+      this.coachMoodTimer = 13.5;
       matchAudio.speakCommentary(`Tegendoelpunt van ${this.opponent.name}.`, true);
     }
 
@@ -2653,7 +2680,7 @@ export class MatchEngine3D {
     this.goalEvents = [...this.goalEvents, evt];
     this.goalCelebrationTeam = scoringTeam;
     this.goalCutscenePhase = 'none';
-    this.goalResetTimer = 8.4;
+    this.goalResetTimer = 13.0;
     this.passTargetPlayer = null;
     this.passTargetTimer = 0;
 
@@ -2669,11 +2696,9 @@ export class MatchEngine3D {
       });
     }
 
-    if (this.replayRing.length > 24) {
-      this.replayPlaybackFrames = this.replayRing.slice(-120);
-    } else {
-      this.replayPlaybackFrames = [];
-    }
+    // Keep recording 0.65s post-goal so the replay captures the ball hitting the back of the net!
+    this.replayCapturePending = true;
+    this.replayPlaybackFrames = this.replayRing.slice(-210);
     this.replayActive = false;
     this.replayIndex = 0;
 
@@ -2788,12 +2813,39 @@ export class MatchEngine3D {
     // Guest client in 1v1 Multiplayer: interpolate smoothly from Host's authoritative snapshots
     if (this.multiplayerRole === 'guest') {
       if (this.goalResetTimer > 0) {
+        const prevTimer = this.goalResetTimer;
         this.goalResetTimer = Math.max(0, this.goalResetTimer - dt);
+
+        if (this.goalResetTimer > 12.35) {
+          this.recordReplaySnapshot();
+        } else if (this.replayCapturePending) {
+          this.replayCapturePending = false;
+          this.replayPlaybackFrames = this.replayRing.slice(-210);
+        }
+
+        if (prevTimer > 9.4 && this.goalResetTimer <= 9.4 && this.coachRig) {
+          this.coachRig.rig.playAction(this.coachMood === 'happy' ? 'celebrate' : 'coach_sad');
+        }
+
+        if (this.goalResetTimer <= 4.8 && this.replayPlaybackFrames.length > 20) {
+          this.replayActive = true;
+          const progress = THREE.MathUtils.clamp((1 - this.goalResetTimer / 4.8) * 1.08, 0, 1);
+          this.replayIndex = Math.min(
+            this.replayPlaybackFrames.length - 1,
+            progress * (this.replayPlaybackFrames.length - 1)
+          );
+        }
+
         if (this.goalResetTimer <= 0) {
           this.goalBanner = null;
+          this.replayActive = false;
+          this.replayCapturePending = false;
           this.goalCelebrationTeam = null;
+          this.goalScorerPlayer = null;
           this.emitHud(true);
         }
+      } else if (this.status === 'playing') {
+        this.recordReplaySnapshot();
       }
       if (this.activeChargeType !== 'none') {
         this.chargeLevel = Math.min(1, this.chargeLevel + dt * 0.88);
@@ -2819,19 +2871,44 @@ export class MatchEngine3D {
 
     this.updateReferee(dt);
 
-    // Goal Celebration (2.2s) -> Trainer Marniq Cutaway (3.2s) -> Slow-Mo Replay (3.0s) -> Kickoff Reset
+    // Goal Celebration (3.6s) -> Trainer Marniq Cutaway (4.6s) -> Full Slow-Mo Replay (4.8s) -> Kickoff Reset
     if (this.goalResetTimer > 0) {
       const prevTimer = this.goalResetTimer;
       this.goalResetTimer -= dt;
 
-      // Trigger Trainer Marniq's full reaction right as the broadcast cuts to the touchline
-      if (prevTimer > 6.2 && this.goalResetTimer <= 6.2 && this.coachRig) {
+      if (this.goalResetTimer > 12.35) {
+        // Continue ball-in-net physics & record frames so replay shows the full net ripple!
+        this.ballVel.y -= 18.5 * dt;
+        this.ballPos.addScaledVector(this.ballVel, dt);
+        if (this.ballPos.y < BALL_RADIUS) {
+          this.ballPos.y = BALL_RADIUS;
+          this.ballVel.y = Math.abs(this.ballVel.y) > 1.2 ? -this.ballVel.y * 0.38 : 0;
+        }
+        const netMaxX = PITCH_HALF_X + 2.05;
+        if (Math.abs(this.ballPos.x) > netMaxX) {
+          this.ballPos.x = Math.sign(this.ballPos.x) * netMaxX;
+          this.ballVel.x *= -0.22;
+        }
+        if (Math.abs(this.ballPos.z) > GOAL_HALF_Z - BALL_RADIUS) {
+          this.ballPos.z = Math.sign(this.ballPos.z) * (GOAL_HALF_Z - BALL_RADIUS);
+          this.ballVel.z *= -0.25;
+        }
+        this.ballVel.x *= Math.pow(0.28, dt);
+        this.ballVel.z *= Math.pow(0.28, dt);
+        this.recordReplaySnapshot();
+      } else if (this.replayCapturePending) {
+        this.replayCapturePending = false;
+        this.replayPlaybackFrames = this.replayRing.length > 24 ? this.replayRing.slice(-210) : [];
+      }
+
+      // Trigger Trainer Marniq's full 4.8s reaction right as the broadcast cuts to the touchline
+      if (prevTimer > 9.4 && this.goalResetTimer <= 9.4 && this.coachRig) {
         this.coachRig.rig.playAction(this.coachMood === 'happy' ? 'celebrate' : 'coach_sad');
       }
 
-      if (this.goalResetTimer <= 3.0 && this.replayPlaybackFrames.length > 20) {
+      if (this.goalResetTimer <= 4.8 && this.replayPlaybackFrames.length > 20) {
         this.replayActive = true;
-        const progress = THREE.MathUtils.clamp(1 - this.goalResetTimer / 3.0, 0, 1);
+        const progress = THREE.MathUtils.clamp((1 - this.goalResetTimer / 4.8) * 1.08, 0, 1);
         this.replayIndex = Math.min(
           this.replayPlaybackFrames.length - 1,
           progress * (this.replayPlaybackFrames.length - 1)
@@ -2839,13 +2916,19 @@ export class MatchEngine3D {
       } else {
         this.ballPos.addScaledVector(this.ballVel, dt);
         this.ballVel.multiplyScalar(Math.pow(0.25, dt));
+        if (this.ballPos.y < BALL_RADIUS) {
+          this.ballPos.y = BALL_RADIUS;
+          this.ballVel.y = 0;
+        }
       }
 
       if (this.goalResetTimer <= 0) {
         this.goalBanner = null;
         this.replayActive = false;
+        this.replayCapturePending = false;
         const concedeTeam = this.goalCelebrationTeam === 'home' ? 'away' : 'home';
         this.goalCelebrationTeam = null;
+        this.goalScorerPlayer = null;
         this.resetKickoff(concedeTeam);
         matchAudio.playWhistle(false);
         this.onSendEvent?.({ type: 'whistle', isLong: false });
@@ -3961,20 +4044,27 @@ export class MatchEngine3D {
       nextPhase = 'replay';
       const i0 = Math.min(this.replayPlaybackFrames.length - 1, Math.max(0, Math.floor(this.replayIndex)));
       const frame = this.replayPlaybackFrames[i0] || this.replayPlaybackFrames[0];
-      const goalX = this.goalCelebrationTeam === 'home' ? PITCH_HALF_X + 6.0 : -PITCH_HALF_X - 6.0;
-      _camPos.set(goalX, 4.9, frame.ballZ * 0.4 + 8.6);
-      _camTarget.set(frame.ballX, Math.max(0.8, frame.ballY), frame.ballZ);
-    } else if (this.goalResetTimer > 3.0 && this.goalResetTimer <= 6.2 && this.coachRig) {
+      const goalX = this.goalCelebrationTeam === 'home' ? PITCH_HALF_X + 5.2 : -PITCH_HALF_X - 5.2;
+      _camPos.set(goalX, 4.35, frame.ballZ * 0.45 + 7.8);
+      _camTarget.set(frame.ballX, Math.max(0.85, frame.ballY), frame.ballZ);
+    } else if (this.goalResetTimer > 4.8 && this.goalResetTimer <= 9.4 && this.coachRig) {
       nextPhase = 'coach';
-      const coachProgress = THREE.MathUtils.clamp((6.2 - this.goalResetTimer) / 3.2, 0, 1);
-      const dollyZ = THREE.MathUtils.lerp(4.2, 3.25, coachProgress);
-      _camPos.set(this.coachRig.baseX + 1.05, 1.98, this.coachRig.baseZ + dollyZ);
-      _camTarget.set(this.coachRig.baseX, 1.24, this.coachRig.baseZ);
+      const coachProgress = THREE.MathUtils.clamp((9.4 - this.goalResetTimer) / 4.6, 0, 1);
+      const dollyZ = THREE.MathUtils.lerp(4.0, 2.75, coachProgress);
+      const dollyY = THREE.MathUtils.lerp(1.88, 1.56, coachProgress);
+      _camPos.set(this.coachRig.baseX + 0.85, dollyY, this.coachRig.baseZ + dollyZ);
+      _camTarget.set(this.coachRig.baseX, 1.32, this.coachRig.baseZ);
     } else if (this.goalResetTimer > 0 && this.goalCelebrationTeam) {
       nextPhase = 'scorer';
-      const goalX = this.goalCelebrationTeam === 'home' ? PITCH_HALF_X - 4.0 : -PITCH_HALF_X + 4.0;
-      _camPos.set(goalX, 5.2, 9.6);
-      _camTarget.set(goalX, 1.2, 0);
+      const goalX = this.goalCelebrationTeam === 'home' ? PITCH_HALF_X - 3.0 : -PITCH_HALF_X + 3.0;
+      const focusX = this.goalResetTimer > 11.7 || !this.goalScorerPlayer
+        ? (this.goalCelebrationTeam === 'home' ? PITCH_HALF_X + 0.6 : -PITCH_HALF_X - 0.6)
+        : this.goalScorerPlayer.x;
+      const focusZ = this.goalResetTimer > 11.7 || !this.goalScorerPlayer
+        ? this.ballPos.z * 0.5
+        : this.goalScorerPlayer.z;
+      _camPos.set(goalX, 3.8, focusZ * 0.4 + 8.6);
+      _camTarget.set(focusX, 1.18, focusZ);
     } else if (this.setPiece.type === 'corner') {
       const signX = this.setPiece.spotX >= 0 ? 1 : -1;
       const targetX = signX * (PITCH_HALF_X - 8.5);
