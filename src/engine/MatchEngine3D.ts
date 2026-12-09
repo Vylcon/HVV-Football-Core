@@ -162,6 +162,11 @@ const _visBallQuat = new THREE.Quaternion();
 const _dummy = new THREE.Object3D();
 const _rollAxis = new THREE.Vector3();
 const _rollQuat = new THREE.Quaternion();
+const _probeCam = new THREE.PerspectiveCamera();
+const _projVec = new THREE.Vector3();
+const _cornerBoxPt = new THREE.Vector3();
+const _cornerSpotPt = new THREE.Vector3();
+const _throwSpotPt = new THREE.Vector3();
 
 function detectSoftwareWebGL(): boolean {
   try {
@@ -1328,6 +1333,8 @@ export class MatchEngine3D {
     if (snap.spT !== 'none') {
       this.setPiece.type = snap.spT;
       this.setPiece.team = snap.spTeam;
+      this.setPiece.spotX = snap.bx;
+      this.setPiece.spotZ = snap.bz;
     } else {
       this.setPiece.type = 'none';
     }
@@ -2688,17 +2695,7 @@ export class MatchEngine3D {
       }
       this.commentary = `Ingooi van ${taker.name}!`;
     } else if (type === 'corner') {
-      const boxSign = sp.spotX >= 0 ? 1 : -1;
-      const aimX = THREE.MathUtils.clamp(
-        boxSign * (PITCH_HALF_X - 5.4) + (hasStickAim ? stickIn.x * 2.8 : 0),
-        -PITCH_HALF_X + 2.4,
-        PITCH_HALF_X - 2.4
-      );
-      const aimZ = THREE.MathUtils.clamp(
-        hasStickAim ? stickIn.z * 5.2 : 0.2,
-        -PITCH_HALF_Z + 3.2,
-        PITCH_HALF_Z - 3.2
-      );
+      const { aimX, aimZ } = this.computeCornerAimTarget(sp.spotX, hasStickAim ? stickIn : undefined);
       const dx = aimX - this.ballPos.x;
       const dz = aimZ - this.ballPos.z;
       const d = Math.hypot(dx, dz) || 1;
@@ -2753,6 +2750,25 @@ export class MatchEngine3D {
       this.commentary = `Doelschop van ${taker.name} ver het middenveld in!`;
     }
     this.emitHud(true);
+  }
+
+  private computeCornerAimTarget(
+    spotX: number,
+    stick?: { x: number; z: number }
+  ): { aimX: number; aimZ: number } {
+    const boxSign = spotX >= 0 ? 1 : -1;
+    const hasStickAim = Boolean(stick && Math.hypot(stick.x, stick.z) > 0.14);
+    const aimX = THREE.MathUtils.clamp(
+      boxSign * (PITCH_HALF_X - 5.4) + (hasStickAim && stick ? stick.x * 2.8 : 0),
+      -PITCH_HALF_X + 2.4,
+      PITCH_HALF_X - 2.4
+    );
+    const aimZ = THREE.MathUtils.clamp(
+      hasStickAim && stick ? stick.z * 5.2 : 0.2,
+      -PITCH_HALF_Z + 3.2,
+      PITCH_HALF_Z - 3.2
+    );
+    return { aimX, aimZ };
   }
 
   private handleGoalScored(scoringTeam: 'home' | 'away'): void {
@@ -4283,13 +4299,107 @@ export class MatchEngine3D {
       this.awaySelectionChevron.visible = false;
     }
 
-    if (this.passCandidate) {
+    if (this.setPiece.type === 'corner') {
+      const myTeam: 'home' | 'away' = this.multiplayerRole === 'guest' ? 'away' : 'home';
+      if (this.setPiece.team === myTeam) {
+        const stick =
+          this.multiplayerRole === 'host' && this.setPiece.team === 'away'
+            ? this.remoteMoveInput
+            : this.moveInput;
+        const { aimX, aimZ } = this.computeCornerAimTarget(this.setPiece.spotX, stick);
+        this.passTargetRing.visible = true;
+        this.passTargetRing.position.set(aimX, 0.035, aimZ);
+      } else {
+        this.passTargetRing.visible = false;
+      }
+    } else if (this.passCandidate) {
       this.passTargetRing.visible = true;
       const px = THREE.MathUtils.lerp(this.passCandidate.prevX, this.passCandidate.x, alpha);
       const pz = THREE.MathUtils.lerp(this.passCandidate.prevZ, this.passCandidate.z, alpha);
       this.passTargetRing.position.set(px, 0.025, pz);
     } else {
       this.passTargetRing.visible = false;
+    }
+  }
+
+  private ensurePointsInSafeFrustum(
+    points: THREE.Vector3[],
+    camPos: THREE.Vector3,
+    camTarget: THREE.Vector3,
+    maxNdcX: number,
+    minNdcY: number,
+    maxNdcY: number
+  ): void {
+    if (points.length === 0) return;
+    _probeCam.fov = this.camera.fov;
+    _probeCam.aspect = this.camera.aspect || 1.6;
+    _probeCam.near = this.camera.near;
+    _probeCam.far = this.camera.far;
+    _probeCam.updateProjectionMatrix();
+
+    for (let iter = 0; iter < 5; iter++) {
+      _probeCam.position.copy(camPos);
+      _probeCam.lookAt(camTarget);
+      _probeCam.updateMatrixWorld();
+
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      let behindCamera = false;
+
+      for (const pt of points) {
+        _projVec.copy(pt).project(_probeCam);
+        if (_projVec.z > 1) behindCamera = true;
+        if (_projVec.x < minX) minX = _projVec.x;
+        if (_projVec.x > maxX) maxX = _projVec.x;
+        if (_projVec.y < minY) minY = _projVec.y;
+        if (_projVec.y > maxY) maxY = _projVec.y;
+      }
+
+      if (behindCamera) {
+        camPos.z += 4.5;
+        camPos.y += 1.4;
+        continue;
+      }
+
+      let adjusted = false;
+      const spanX = maxX - minX;
+      const spanY = maxY - minY;
+      if (spanX > maxNdcX * 1.9 || spanY > (maxNdcY - minNdcY) * 0.96) {
+        const dx = camPos.x - camTarget.x;
+        const dy = camPos.y - camTarget.y;
+        const dz = camPos.z - camTarget.z;
+        camPos.set(camTarget.x + dx * 1.12, camTarget.y + dy * 1.12, camTarget.z + dz * 1.12);
+        adjusted = true;
+      }
+
+      if (minY < minNdcY) {
+        const pushZ = Math.max(0.55, (minNdcY - minY) * 14.0);
+        camTarget.z += pushZ * 0.82;
+        camPos.z += pushZ * 1.12;
+        camPos.y += pushZ * 0.14;
+        adjusted = true;
+      } else if (maxY > maxNdcY) {
+        const pullZ = Math.max(0.55, (maxY - maxNdcY) * 14.0);
+        camTarget.z -= pullZ * 0.85;
+        camPos.z -= pullZ * 0.72;
+        adjusted = true;
+      }
+
+      if (minX < -maxNdcX && maxX < maxNdcX) {
+        const shiftX = Math.max(0.55, (-maxNdcX - minX) * 12.0);
+        camTarget.x -= shiftX;
+        camPos.x -= shiftX * 0.92;
+        adjusted = true;
+      } else if (maxX > maxNdcX && minX > -maxNdcX) {
+        const shiftX = Math.max(0.55, (maxX - maxNdcX) * 12.0);
+        camTarget.x += shiftX;
+        camPos.x += shiftX * 0.92;
+        adjusted = true;
+      }
+
+      if (!adjusted) break;
     }
   }
 
@@ -4326,29 +4436,53 @@ export class MatchEngine3D {
       _camTarget.set(focusX, 1.18, focusZ);
     } else if (this.setPiece.type === 'corner') {
       const signX = this.setPiece.spotX >= 0 ? 1 : -1;
-      const targetX = signX * (PITCH_HALF_X - 8.5);
-      const targetZ = this.setPiece.spotZ * 0.32;
-      const camHeight = isPortrait ? 13.4 : 10.6;
-      const camZOffset = isPortrait ? 21.2 : 18.8;
-      _camPos.set(signX * (PITCH_HALF_X - 14.0), camHeight, camZOffset + targetZ * 0.35);
-      _camTarget.set(targetX, 0.9, targetZ * 0.4);
+      const signZ = this.setPiece.spotZ >= 0 ? 1 : -1;
+      const boxTargetX = signX * (PITCH_HALF_X - 5.4);
+      if (signZ > 0) {
+        // Bottom corner: frame both the corner flag/taker (+19z) above HUD and the penalty box (0z)
+        _camTarget.set(boxTargetX, 0.9, 9.6);
+        _camPos.set(
+          signX * (PITCH_HALF_X - 11.2),
+          isPortrait ? 19.2 : 15.2,
+          isPortrait ? 39.2 : 35.6
+        );
+      } else {
+        // Top corner: frame both top corner flag/taker (-19z) and the penalty box (0z)
+        _camTarget.set(boxTargetX, 0.9, -7.4);
+        _camPos.set(
+          signX * (PITCH_HALF_X - 11.2),
+          isPortrait ? 19.0 : 15.0,
+          isPortrait ? 21.8 : 18.4
+        );
+      }
+      _cornerBoxPt.set(boxTargetX, 0.9, 0);
+      _cornerSpotPt.set(
+        this.setPiece.spotX + signX * 0.4,
+        0.5,
+        this.setPiece.spotZ + signZ * 0.45
+      );
+      this.ensurePointsInSafeFrustum([_cornerBoxPt, _cornerSpotPt], _camPos, _camTarget, 0.80, -0.56, 0.78);
     } else if (this.setPiece.type === 'throwin') {
-      const targetX = THREE.MathUtils.clamp(this.setPiece.spotX, -22, 22);
-      const targetZ = this.setPiece.spotZ * 0.62;
-      const camHeight = isPortrait ? 11.4 : 9.0;
-      const camZOffset = isPortrait ? 17.2 : 14.8;
-      _camPos.set(targetX * 0.92, camHeight, camZOffset + targetZ * 0.45);
-      _camTarget.set(targetX, 0.95, targetZ * 0.68);
+      const signZ = this.setPiece.spotZ >= 0 ? 1 : -1;
+      const targetX = THREE.MathUtils.clamp(this.setPiece.spotX, -24.5, 24.5);
+      const targetZ = this.setPiece.spotZ * 0.78;
+      const camHeight = isPortrait ? 12.6 : 10.4;
+      const camZOffset = isPortrait ? 19.5 : 17.5;
+      _camTarget.set(targetX, 0.95, targetZ);
+      _camPos.set(targetX * 0.90, camHeight, targetZ + camZOffset);
+      _throwSpotPt.set(this.setPiece.spotX, 1.0, this.setPiece.spotZ + signZ * 0.45);
+      this.ensurePointsInSafeFrustum([_throwSpotPt], _camPos, _camTarget, 0.80, -0.56, 0.78);
     } else if (this.setPiece.type === 'goalkick') {
       const signX = this.setPiece.spotX >= 0 ? 1 : -1;
       const targetX = signX * 14.5;
-      const camHeight = isPortrait ? 13.8 : 11.2;
-      const camZOffset = isPortrait ? 22.0 : 19.6;
+      const camHeight = isPortrait ? 14.2 : 11.6;
+      const camZOffset = isPortrait ? 22.4 : 20.0;
       _camPos.set(signX * 12.0, camHeight, camZOffset);
       _camTarget.set(targetX, 0.85, 0);
+      this.ensurePointsInSafeFrustum([_visBallPos], _camPos, _camTarget, 0.82, -0.58, 0.78);
     } else {
-      const targetX = THREE.MathUtils.clamp(_visBallPos.x * 0.78, -20.5, 20.5);
-      const targetZ = THREE.MathUtils.clamp(_visBallPos.z * 0.48, -9.0, 9.0);
+      const targetX = THREE.MathUtils.clamp(_visBallPos.x * 0.84, -24.5, 24.5);
+      const targetZ = THREE.MathUtils.clamp(_visBallPos.z * 0.72, -10.5, 14.5);
       const ballSpeed = Math.hypot(this.ballVel.x, this.ballVel.z);
 
       let desiredZoom = 0;
@@ -4357,30 +4491,31 @@ export class MatchEngine3D {
       } else if (ballSpeed > 7.2) {
         desiredZoom = THREE.MathUtils.clamp((ballSpeed - 7.2) / 9.5, 0.12, 0.92);
       } else if (Math.abs(_visBallPos.x) > 15.0 && ballSpeed < 6.4) {
-        desiredZoom = -0.46;
+        desiredZoom = -0.35;
       } else if (ballSpeed < 4.5) {
-        desiredZoom = -0.24;
+        desiredZoom = -0.16;
       }
 
       const zoomRate = desiredZoom > this.dynamicZoomSmooth ? 2.4 : 1.25;
       this.dynamicZoomSmooth = THREE.MathUtils.damp(this.dynamicZoomSmooth, desiredZoom, zoomRate, dt);
 
-      let baseH = isPortrait ? 14.0 : 10.6;
-      let baseZ = isPortrait ? 21.6 : 18.2;
+      let baseH = isPortrait ? 14.6 : 11.4;
+      let baseZ = isPortrait ? 23.0 : 20.0;
       if (this.cameraMode === 'pro') {
-        baseH = isPortrait ? 11.2 : 8.4;
-        baseZ = isPortrait ? 16.8 : 14.2;
+        baseH = isPortrait ? 11.8 : 9.4;
+        baseZ = isPortrait ? 18.2 : 16.0;
       } else if (this.cameraMode === 'aerial') {
-        baseH = isPortrait ? 21.5 : 18.6;
-        baseZ = isPortrait ? 29.8 : 26.8;
+        baseH = isPortrait ? 21.8 : 18.8;
+        baseZ = isPortrait ? 30.2 : 27.2;
       }
 
       const zoomScale = this.cameraMode === 'aerial' ? 0.55 : 1.0;
-      const camHeight = baseH + this.dynamicZoomSmooth * 2.8 * zoomScale;
-      const camZOffset = baseZ + this.dynamicZoomSmooth * 4.2 * zoomScale;
+      const camHeight = baseH + this.dynamicZoomSmooth * 2.6 * zoomScale;
+      const camZOffset = baseZ + this.dynamicZoomSmooth * 3.8 * zoomScale;
 
-      _camPos.set(targetX * 0.94, camHeight, camZOffset + targetZ * 0.45);
-      _camTarget.set(targetX, 0.85, targetZ * 0.58);
+      _camTarget.set(targetX, 0.85, targetZ);
+      _camPos.set(targetX * 0.92, camHeight, targetZ + camZOffset);
+      this.ensurePointsInSafeFrustum([_visBallPos], _camPos, _camTarget, 0.80, -0.58, 0.78);
     }
 
     if (nextPhase !== this.goalCutscenePhase) {
@@ -4388,8 +4523,9 @@ export class MatchEngine3D {
       this.camera.position.copy(_camPos);
       this.camLookPos.copy(_camTarget);
     } else {
-      const posRate = nextPhase === 'coach' ? 3.5 : 4.8;
-      const lookRate = nextPhase === 'coach' ? 5.0 : 6.4;
+      const isSetPiece = this.setPiece.type !== 'none' && nextPhase === 'none';
+      const posRate = nextPhase === 'coach' ? 3.5 : isSetPiece ? 7.2 : 5.8;
+      const lookRate = nextPhase === 'coach' ? 5.0 : isSetPiece ? 8.8 : 7.4;
       this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camPos.x, posRate, dt);
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _camPos.y, posRate, dt);
       this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camPos.z, posRate, dt);
@@ -4397,6 +4533,18 @@ export class MatchEngine3D {
       this.camLookPos.x = THREE.MathUtils.damp(this.camLookPos.x, _camTarget.x, lookRate, dt);
       this.camLookPos.y = THREE.MathUtils.damp(this.camLookPos.y, _camTarget.y, lookRate, dt);
       this.camLookPos.z = THREE.MathUtils.damp(this.camLookPos.z, _camTarget.z, lookRate, dt);
+
+      // Guarantee damped open-play camera never trails behind a fast ball into the bottom cutoff
+      if (nextPhase === 'none' && this.setPiece.type === 'none') {
+        this.ensurePointsInSafeFrustum(
+          [_visBallPos],
+          this.camera.position,
+          this.camLookPos,
+          0.84,
+          -0.66,
+          0.84
+        );
+      }
     }
 
     if (this.cameraShake > 0.002) {
