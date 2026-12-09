@@ -1640,23 +1640,23 @@ const ACT_TACKLE: ActionDef = {
 const ACT_GK_DIVE_L: ActionDef = {
   dur: 1.08, lock: 'stop', head: 0.15,
   tracks: {
-    hips_py: [[0, 0], [0.09, -0.18], [0.21, 0.08], [0.38, -0.36], [0.54, -0.60], [0.72, -0.60], [0.87, -0.30], [1, -0.02]],
-    hips_pz: [[0, 0], [0.09, -0.08], [0.36, -0.68], [0.62, -0.88], [0.85, -0.32], [1, 0]],
-    tilt_x: [[0, 0], [0.09, -0.18], [0.34, -1.12], [0.58, -1.36], [0.78, -0.92], [0.92, -0.28], [1, 0]],
-    tilt_z: [[0, 0], [0.10, -0.14], [0.46, -0.08], [1, 0]],
-    uarmL_x: [[0, 0.36], [0.10, 0.72], [0.32, 2.86], [0.64, 2.92], [0.84, 1.05], [1, 0.36]],
-    uarmR_x: [[0, -0.36], [0.10, -0.52], [0.34, -2.62], [0.64, -2.70], [0.84, -0.85], [1, -0.36]],
-    uarmL_z: [[0, 0.32], [0.32, 0.20], [1, 0.32]],
-    uarmR_z: [[0, 0.32], [0.34, 0.24], [1, 0.32]],
-    farmL_z: [[0, 0.92], [0.32, 0.14], [0.78, 0.55], [1, 0.92]],
-    farmR_z: [[0, 0.92], [0.34, 0.16], [0.78, 0.55], [1, 0.92]],
-    thighL_z: [[0, 0.28], [0.10, 0.95], [0.30, 0.22], [0.62, 0.18], [1, 0.28]],
-    shinL_z: [[0, -0.52], [0.10, -1.15], [0.34, -0.20], [0.80, -0.65], [1, -0.52]],
-    thighR_z: [[0, 0.28], [0.14, 0.55], [0.36, 0.18], [0.64, 0.34], [1, 0.28]],
-    thighR_x: [[0, -0.14], [0.36, 0.42], [0.68, 0.45], [1, -0.14]],
-    shinR_z: [[0, -0.52], [0.14, -0.78], [0.48, -0.22], [0.82, -0.60], [1, -0.52]],
-    spine_z: [[0, -0.14], [0.10, -0.24], [0.46, 0.04], [1, -0.14]],
-    head_x: [[0, 0], [0.38, 0.52], [0.78, 0.30], [1, 0]],
+    hips_py: [[0, 0], [0.09, -0.18], [0.22, 0.02], [0.44, -0.22], [0.68, -0.26], [0.86, -0.14], [1, -0.02]],
+    hips_pz: [[0, 0], [0.09, -0.04], [0.26, 0.44], [0.46, 0.42], [0.68, 0.24], [0.86, 0.08], [1, 0]],
+    tilt_x: [[0, 0], [0.09, -0.18], [0.28, -1.16], [0.52, -1.44], [0.74, -1.12], [0.90, -0.32], [1, 0]],
+    tilt_z: [[0, 0], [0.10, -0.08], [0.46, -0.04], [1, 0]],
+    uarmL_x: [[0, 0.36], [0.10, 0.78], [0.30, 2.94], [0.64, 2.98], [0.84, 1.05], [1, 0.36]],
+    uarmR_x: [[0, -0.36], [0.10, -0.62], [0.32, -2.90], [0.64, -2.94], [0.84, -0.85], [1, -0.36]],
+    uarmL_z: [[0, 0.32], [0.32, 0.24], [1, 0.32]],
+    uarmR_z: [[0, 0.32], [0.34, 0.26], [1, 0.32]],
+    farmL_z: [[0, 0.92], [0.30, 0.14], [0.78, 0.55], [1, 0.92]],
+    farmR_z: [[0, 0.92], [0.32, 0.16], [0.78, 0.55], [1, 0.92]],
+    thighL_z: [[0, 0.28], [0.10, 0.85], [0.34, 0.38], [0.66, 0.42], [1, 0.28]],
+    shinL_z: [[0, -0.52], [0.10, -1.12], [0.36, -0.88], [0.76, -0.95], [1, -0.52]],
+    thighR_z: [[0, 0.28], [0.12, 0.58], [0.36, 0.52], [0.68, 0.62], [1, 0.28]],
+    thighR_x: [[0, -0.14], [0.36, 0.26], [0.68, 0.28], [1, -0.14]],
+    shinR_z: [[0, -0.52], [0.12, -0.84], [0.40, -1.08], [0.78, -1.02], [1, -0.52]],
+    spine_z: [[0, -0.14], [0.10, -0.20], [0.46, 0.06], [1, -0.14]],
+    head_x: [[0, 0], [0.36, 0.42], [0.76, 0.24], [1, 0]],
   },
 };
 
@@ -2197,7 +2197,7 @@ export function createFifacherAthlete(
 
       writePose();
 
-      // Ground-sole pinning with smooth vertical damping + turf-floor anti-clipping
+      // Ground-sole pinning with smooth vertical damping + full-body world-Y anti-clipping
       const targetGk = !action ? 1 : action.def.lock === 'free' ? 0.78 : 0;
       const gk = lerp(1, targetGk, actionWeight);
       group.updateMatrixWorld(true);
@@ -2208,13 +2208,38 @@ export function createFifacherAthlete(
         bones[bi].localToWorld(_cp);
         if (_cp.y < lowest) lowest = _cp.y;
       }
-      const floorClamp = lowest < -0.01 ? lowest / s : 0;
       const pinVal = gk > 0 && lowest < 1e5 ? (clamp(lowest, -0.14, 0.14) * gk) / s : 0;
-      const targetPin = Math.min(pinVal, floorClamp);
-      solePinY = damp(solePinY, targetPin, lowest < 0 ? 24 : 12, safeDt);
+      solePinY = damp(solePinY, pinVal, 14, safeDt);
       if (Math.abs(solePinY) > 1e-4) {
         pose.hips_py -= solePinY;
         writePose();
+        group.updateMatrixWorld(true);
+      }
+
+      // Universal world-Y turf floor guard: prevent hips, torso, knees, arms, gloves, or head from ever sinking into the ground
+      const bodyProbes: ReadonlyArray<readonly [number, number, number, number]> = [
+        [BI.footL, CONTACT_X[0] * s, (STUD_Y - J.ankle) * s, 0.01],
+        [BI.footL, CONTACT_X[1] * s, (STUD_Y - J.ankle) * s, 0.01],
+        [BI.footR, CONTACT_X[0] * s, (STUD_Y - J.ankle) * s, 0.01],
+        [BI.footR, CONTACT_X[1] * s, (STUD_Y - J.ankle) * s, 0.01],
+        [BI.shinL, 0, 0, 0.065 * s],
+        [BI.shinR, 0, 0, 0.065 * s],
+        [BI.hips, 0, 0, 0.14 * s],
+        [BI.chest, 0, 0, 0.15 * s],
+        [BI.head, 0, (J.headC - J.neckTop) * s, 0.115 * s],
+        [BI.handL, 0, -0.06 * s, 0.055 * s],
+        [BI.handR, 0, -0.06 * s, 0.055 * s],
+      ];
+      let minWorldClearance = Infinity;
+      for (let i = 0; i < bodyProbes.length; i++) {
+        const [bi, offX, offY, radius] = bodyProbes[i];
+        _cp.set(offX, offY, 0);
+        bones[bi].localToWorld(_cp);
+        const clearance = _cp.y - radius;
+        if (clearance < minWorldClearance) minWorldClearance = clearance;
+      }
+      if (minWorldClearance < 0.01) {
+        group.position.y += 0.01 - minWorldClearance;
         group.updateMatrixWorld(true);
       }
 

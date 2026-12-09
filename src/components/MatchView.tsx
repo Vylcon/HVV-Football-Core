@@ -189,6 +189,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
     chargeLob: false,
     cameraMode: 'tele',
     isReplay: false,
+    isCutscene: false,
     coachMood: 'neutral',
     setPiece: { type: 'none', team: 'home', awaitingPlayer: false },
     commentary: 'Aftrap in het Mijnstadion · Houthalen VV U12 aan de bal!',
@@ -207,8 +208,11 @@ export const MatchView: React.FC<MatchViewProps> = ({
     playerStats: [],
   });
 
+  const isCutsceneActive = Boolean(
+    scoreboard.isCutscene || scoreboard.goalBanner || scoreboard.isReplay
+  );
   const isCutsceneActiveRef = useRef(false);
-  isCutsceneActiveRef.current = Boolean(scoreboard.goalBanner || scoreboard.isReplay);
+  isCutsceneActiveRef.current = isCutsceneActive;
 
   useEffect(() => {
     const mountEl = canvasMountRef.current;
@@ -499,7 +503,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
         handleStartFromReady();
         return;
       }
-      if (scoreboard.goalBanner || scoreboard.isReplay) {
+      if (isCutsceneActiveRef.current) {
         if (
           e.code === 'Space' ||
           e.code === 'Enter' ||
@@ -560,8 +564,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
   }, [
     scoreboard.status,
     scoreboard.chargeAction,
-    scoreboard.goalBanner,
-    scoreboard.isReplay,
+    isCutsceneActive,
     awaitingKickoff,
     isPortraitView,
     multiplayerRole,
@@ -895,8 +898,8 @@ export const MatchView: React.FC<MatchViewProps> = ({
         </div>
       )}
 
-      {/* Built-In TV Broadcast Scorebug (Top-Left) & Controls (Top-Right) - hidden during cutscenes */}
-      {!scoreboard.goalBanner && !scoreboard.isReplay && (
+      {/* Built-In TV Broadcast Scorebug (Top-Left) & Controls (Top-Right) - completely hidden during cutscenes */}
+      {!isCutsceneActive && (
         <div className="absolute top-0 left-0 right-0 z-20 safe-pt safe-px pointer-events-none">
           <div className="flex items-start justify-between gap-2 pt-1.5 sm:pt-2">
             <div className="pointer-events-auto flex flex-col items-start gap-1">
@@ -1042,8 +1045,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
 
       {/* Non-Blocking Broadcast Set-Piece Tag (Top Center) */}
       {scoreboard.status === 'playing' &&
-        !scoreboard.goalBanner &&
-        !scoreboard.isReplay &&
+        !isCutsceneActive &&
         scoreboard.setPiece.type !== 'none' && (
           <div className="absolute top-14 sm:top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
             <div className="px-3.5 py-1.5 rounded-lg bg-[#0B1018]/92 border border-[#F4C430]/75 shadow-xl flex items-center gap-2.5 text-center">
@@ -1072,39 +1074,16 @@ export const MatchView: React.FC<MatchViewProps> = ({
           </div>
         )}
 
-      {/* Sleek Lower-Third Goal Celebration Banner + Skip Button (never covers Trainer Marniq or center action!) */}
-      {(scoreboard.goalBanner || scoreboard.isReplay) && (
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 max-w-[95vw] flex flex-wrap items-center justify-center gap-2 pointer-events-none safe-pb">
-          {scoreboard.goalBanner && (
-            <div
-              className={`rounded-xl px-5 py-2 border shadow-2xl flex items-center gap-3 ${
-                scoreboard.goalBanner.team === 'home'
-                  ? 'bg-[#00A859]/92 border-[#F4C430] text-white'
-                  : 'bg-[#0B1018]/92 border-red-500 text-white'
-              }`}
-            >
-              <span className="font-display text-xl sm:text-2xl font-extrabold tracking-wider text-[#F4C430] shrink-0">
-                DOELPUNT!
-              </span>
-              <span className="h-5 w-px bg-white/30 shrink-0" />
-              <span className="text-xs sm:text-sm font-semibold truncate">
-                {scoreboard.goalBanner.scorerName} ({scoreboard.goalBanner.minute}&apos;)
-                {scoreboard.goalBanner.assistName
-                  ? ` · Assist: ${scoreboard.goalBanner.assistName}`
-                  : ''}
-                {scoreboard.goalBanner.speedKmh
-                  ? ` · ${scoreboard.goalBanner.speedKmh} km/u`
-                  : ''}
-              </span>
-            </div>
-          )}
+      {/* Subtle Corner Skip Button During Cutscenes (zero blocking banners) */}
+      {isCutsceneActive && (
+        <div className="absolute bottom-3 right-3 sm:right-5 z-30 pointer-events-none safe-pb">
           <button
             type="button"
             onClick={() => engineRef.current?.skipGoalCutscene()}
-            className="pointer-events-auto rounded-xl px-4 py-2 bg-[#0B1018]/90 hover:bg-[#162030] active:scale-95 border border-white/25 text-white text-xs sm:text-sm font-bold tracking-wide shadow-xl transition cursor-pointer flex items-center gap-1.5"
+            className="pointer-events-auto rounded-lg px-3.5 py-1.5 bg-[#0B1018]/82 hover:bg-[#162030] active:scale-95 border border-white/25 text-white text-xs font-bold tracking-wide shadow-lg transition cursor-pointer flex items-center gap-1.5"
           >
             <span>Overslaan</span>
-            <span className="hidden sm:inline text-[11px] text-white/60 font-medium">
+            <span className="hidden sm:inline text-[10px] text-white/60 font-medium">
               (Enter / Spatie)
             </span>
             <span aria-hidden="true">⏭</span>
@@ -1112,8 +1091,8 @@ export const MatchView: React.FC<MatchViewProps> = ({
         </div>
       )}
 
-      {/* Compact Non-Blocking Bottom HUD (hidden during goal cutscenes & replays so center view is 100% pure) */}
-      {!scoreboard.goalBanner && !scoreboard.isReplay && (
+      {/* Compact Non-Blocking Bottom HUD (hidden during cutscenes & replays so view is 100% pure) */}
+      {!isCutsceneActive && (
         <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-20 pointer-events-none safe-pb flex flex-col items-center gap-1">
           {/* Live Power & Sweet-Spot Charge Meter */}
           {scoreboard.chargeAction !== 'none' ? (
@@ -1245,7 +1224,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
       )}
 
       {/* Dedicated FIFA Action Cluster (tucked cleanly in lower corners for unobstructed landscape pitch) */}
-      {showTouchControls && scoreboard.status === 'playing' && !scoreboard.goalBanner && !scoreboard.isReplay && (
+      {showTouchControls && scoreboard.status === 'playing' && !isCutsceneActive && (
         <>
           {/* Left Thumb: Virtual Analog Joystick */}
           <div

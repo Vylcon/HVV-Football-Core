@@ -231,8 +231,8 @@ function createCoachNameplateSprite(label: string): THREE.Sprite {
     toneMapped: false,
   });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(2.05, 0.51, 1);
-  sprite.position.set(0, 2.38, 0);
+  sprite.scale.set(1.36, 0.34, 1);
+  sprite.position.set(0, 2.18, 0);
   sprite.renderOrder = 18;
   return sprite;
 }
@@ -261,8 +261,8 @@ function createCoachGlowSprite(): THREE.Sprite {
     opacity: 0,
   });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(3.4, 1.3, 1);
-  sprite.position.set(0, 2.38, 0);
+  sprite.scale.set(2.1, 0.82, 1);
+  sprite.position.set(0, 2.18, 0);
   sprite.renderOrder = 17;
   sprite.visible = false;
   return sprite;
@@ -828,8 +828,8 @@ export class MatchEngine3D {
     this.scene.add(rig.group);
 
     // Dedicated warm cutscene key light that turns on during Trainer Marniq's cutaway
-    const cutsceneLight = new THREE.PointLight('#FFE599', 0, 16, 1.4);
-    cutsceneLight.position.set(baseX + 0.5, 2.75, baseZ + 2.1);
+    const cutsceneLight = new THREE.PointLight('#FFE5A3', 0, 14, 1.5);
+    cutsceneLight.position.set(baseX + 1.4, 3.1, baseZ + 2.8);
     cutsceneLight.castShadow = false;
     this.scene.add(cutsceneLight);
 
@@ -1470,6 +1470,7 @@ export class MatchEngine3D {
     this.guestLastRecvTime = performance.now();
 
     const prevStatus = this.status;
+    const prevCutscene = this.goalResetTimer > 0 || this.replayActive;
     this.status = snap.st;
     this.half = snap.h;
     this.elapsedSeconds = snap.sec;
@@ -1488,6 +1489,7 @@ export class MatchEngine3D {
       this.replayCapturePending = false;
       this.goalCelebrationTeam = null;
       this.goalScorerPlayer = null;
+      this.goalCutscenePhase = 'none';
     }
 
     if (snap.spT !== 'none') {
@@ -1530,7 +1532,8 @@ export class MatchEngine3D {
       });
     }
 
-    if (prevStatus !== this.status || firstSync) {
+    const nextCutscene = this.goalResetTimer > 0 || this.replayActive;
+    if (prevStatus !== this.status || prevCutscene !== nextCutscene || firstSync) {
       this.emitHud(true);
     }
   }
@@ -4421,8 +4424,10 @@ export class MatchEngine3D {
     const inCutscene =
       this.goalResetTimer > 0 || this.replayActive || this.goalCutscenePhase !== 'none';
     const inCoachCutscene =
-      this.goalCutscenePhase === 'coach' ||
-      (this.goalResetTimer > 4.8 && this.goalResetTimer <= 9.4);
+      !(this.replayActive && this.replayPlaybackFrames.length > 0) &&
+      this.goalResetTimer > 4.8 &&
+      this.goalResetTimer <= 9.4 &&
+      Boolean(this.coachRig);
 
     if (this.coachRig) {
       this.coachRig.rig.updatePose(
@@ -4435,27 +4440,27 @@ export class MatchEngine3D {
         _visBallPos
       );
 
-      // Highlight & illuminate Trainer Marniq + his nameplate during his cutaway cutscene
+      // Highlight & illuminate Trainer Marniq + his nameplate cleanly during his cutaway cutscene
       if (inCoachCutscene) {
         const pulse = 0.5 + 0.5 * Math.sin(this.animTime * 4.8);
         this.coachRig.nameplate.visible = true;
-        this.coachRig.nameplate.scale.set(2.38 + pulse * 0.12, 0.59 + pulse * 0.03, 1);
+        this.coachRig.nameplate.scale.set(1.36 + pulse * 0.06, 0.34 + pulse * 0.015, 1);
         this.coachRig.nameplate.material.opacity = 1.0;
 
         this.coachRig.nameGlow.visible = true;
-        this.coachRig.nameGlow.scale.set(3.55 + pulse * 0.45, 1.32 + pulse * 0.18, 1);
-        this.coachRig.nameGlow.material.opacity = 0.68 + pulse * 0.28;
+        this.coachRig.nameGlow.scale.set(2.05 + pulse * 0.25, 0.80 + pulse * 0.10, 1);
+        this.coachRig.nameGlow.material.opacity = 0.44 + pulse * 0.22;
 
-        this.coachRig.cutsceneLight.color.set(this.coachMood === 'sad' ? '#DCEEFF' : '#FFE394');
+        this.coachRig.cutsceneLight.color.set(this.coachMood === 'sad' ? '#DCEEFF' : '#FFE5A3');
         this.coachRig.cutsceneLight.intensity = THREE.MathUtils.damp(
           this.coachRig.cutsceneLight.intensity,
-          34,
+          10.5,
           7.0,
           safeDt
         );
       } else {
         this.coachRig.nameplate.visible = !inCutscene;
-        this.coachRig.nameplate.scale.set(1.90, 0.47, 1);
+        this.coachRig.nameplate.scale.set(1.45, 0.36, 1);
         this.coachRig.nameplate.material.opacity = 0.78;
         this.coachRig.nameGlow.visible = false;
         this.coachRig.cutsceneLight.intensity = THREE.MathUtils.damp(
@@ -4708,17 +4713,17 @@ export class MatchEngine3D {
     } else if (this.goalResetTimer > 4.8 && this.goalResetTimer <= 9.4 && this.coachRig) {
       nextPhase = 'coach';
       const coachProgress = THREE.MathUtils.clamp((9.4 - this.goalResetTimer) / 4.6, 0, 1);
-      const dollyZ = THREE.MathUtils.lerp(4.0, 2.75, coachProgress);
-      const dollyY = THREE.MathUtils.lerp(1.88, 1.56, coachProgress);
-      _camPos.set(this.coachRig.baseX + 0.85, dollyY, this.coachRig.baseZ + dollyZ);
-      _camTarget.set(this.coachRig.baseX, 1.32, this.coachRig.baseZ);
+      const dollyZ = THREE.MathUtils.lerp(5.35, 4.35, coachProgress);
+      const dollyY = THREE.MathUtils.lerp(1.94, 1.66, coachProgress);
+      _camPos.set(this.coachRig.baseX + 1.05, dollyY, this.coachRig.baseZ + dollyZ);
+      _camTarget.set(this.coachRig.baseX, 1.46, this.coachRig.baseZ);
     } else if (this.goalResetTimer > 0 && this.goalCelebrationTeam) {
       nextPhase = 'scorer';
       const goalX = this.goalCelebrationTeam === 'home' ? PITCH_HALF_X - 3.0 : -PITCH_HALF_X + 3.0;
-      const focusX = this.goalResetTimer > 11.7 || !this.goalScorerPlayer
+      const focusX = this.goalResetTimer > 12.2 || !this.goalScorerPlayer
         ? (this.goalCelebrationTeam === 'home' ? PITCH_HALF_X + 0.6 : -PITCH_HALF_X - 0.6)
         : this.goalScorerPlayer.x;
-      const focusZ = this.goalResetTimer > 11.7 || !this.goalScorerPlayer
+      const focusZ = this.goalResetTimer > 12.2 || !this.goalScorerPlayer
         ? this.ballPos.z * 0.5
         : this.goalScorerPlayer.z;
       _camPos.set(goalX, 3.8, focusZ * 0.4 + 8.6);
@@ -4926,6 +4931,7 @@ export class MatchEngine3D {
       chargeLob: this.activeChargeLob,
       cameraMode: this.cameraMode,
       isReplay: this.replayActive,
+      isCutscene: this.goalResetTimer > 0 || this.replayActive || this.goalCutscenePhase !== 'none',
       coachMood: this.coachMood,
       setPiece: activeSetPiece,
       commentary: this.commentary,

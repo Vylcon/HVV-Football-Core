@@ -96,6 +96,7 @@ export interface LiveScoreboardState {
   chargeLob: boolean;
   cameraMode: CameraPreset;
   isReplay: boolean;
+  isCutscene: boolean;
   coachMood: 'neutral' | 'happy' | 'sad';
   commentary: string;
   setPiece: {
