@@ -41,6 +41,8 @@ const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun3.l.google.com:19302' },
   ],
 };
 
@@ -58,7 +60,7 @@ function getSessionToken(): string {
   }
 }
 
-function gatherIceAndLocalSdp(pc: RTCPeerConnection, timeoutMs = 1500): Promise<string> {
+function gatherIceAndLocalSdp(pc: RTCPeerConnection, timeoutMs = 2600): Promise<string> {
   return new Promise((resolve) => {
     let finished = false;
     const done = () => {
@@ -83,6 +85,7 @@ class MultiplayerSession {
   private dc: RTCDataChannel | null = null;
   private unsubDoc: Unsubscribe | null = null;
   private reconnectTimer: number | null = null;
+  private pingTimer: number | null = null;
 
   private role: MultiplayerRole | null = null;
   private room: MultiplayerRoomState | null = null;
@@ -114,7 +117,7 @@ class MultiplayerSession {
     return `${proto}//${window.location.host}/ws`;
   }
 
-  private connectWebSocket(): Promise<WebSocket> {
+  private openWsOnce(timeoutMs = 4500): Promise<WebSocket> {
     return new Promise((resolve, reject) => {
       if (this.isStaticHostOnly()) {
         reject(new Error('Static host uses P2P fallback'));
@@ -132,7 +135,7 @@ class MultiplayerSession {
           }
           reject(new Error('WS connect timeout'));
         }
-      }, 1800);
+      }, timeoutMs);
 
       ws.onopen = () => {
         if (settled) return;
@@ -151,9 +154,35 @@ class MultiplayerSession {
     });
   }
 
+  private async connectWebSocket(): Promise<WebSocket> {
+    try {
+      return await this.openWsOnce(4500);
+    } catch (firstErr) {
+      if (this.isStaticHostOnly()) throw firstErr;
+      await new Promise((r) => window.setTimeout(r, 250));
+      return await this.openWsOnce(4500);
+    }
+  }
+
+  private startWsPing(ws: WebSocket): void {
+    if (this.pingTimer !== null) {
+      window.clearInterval(this.pingTimer);
+    }
+    this.pingTimer = window.setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({ type: 'ping', t: Date.now() }));
+        } catch {
+          // ignore
+        }
+      }
+    }, 14000);
+  }
+
   private attachWsHandlers(ws: WebSocket): void {
     this.ws = ws;
     this.transport = 'ws';
+    this.startWsPing(ws);
 
     ws.onmessage = (evt) => {
       let msg: Record<string, unknown>;
@@ -164,6 +193,7 @@ class MultiplayerSession {
       }
 
       const type = String(msg.type || '');
+      if (type === 'pong') return;
       if (type === 'joined' || type === 'room_state') {
         const rawRoom = msg.room as Omit<MultiplayerRoomState, 'transport'>;
         if (msg.role === 'host' || msg.role === 'guest') {
@@ -195,6 +225,10 @@ class MultiplayerSession {
     };
 
     ws.onclose = () => {
+      if (this.pingTimer !== null) {
+        window.clearInterval(this.pingTimer);
+        this.pingTimer = null;
+      }
       if (this.ws === ws) {
         this.ws = null;
       }
@@ -219,10 +253,15 @@ class MultiplayerSession {
             ...this.lastConfig,
           })
         );
+        if (this.role === 'guest') {
+          window.setTimeout(() => this.requestSync(), 180);
+        } else if (this.role === 'host') {
+          window.setTimeout(() => this.callbacks.onSyncRequested?.(), 180);
+        }
       } catch {
         this.scheduleWsReconnect();
       }
-    }, 1500);
+    }, 1000);
   }
 
   public async createRoom(
@@ -321,6 +360,13 @@ class MultiplayerSession {
 
   private setupDataChannel(dc: RTCDataChannel): void {
     this.dc = dc;
+    dc.onopen = () => {
+      if (this.role === 'guest') {
+        this.requestSync();
+      } else if (this.role === 'host') {
+        this.callbacks.onSyncRequested?.();
+      }
+    };
     dc.onmessage = (evt) => {
       let msg: Record<string, unknown>;
       try {
@@ -357,7 +403,7 @@ class MultiplayerSession {
 
     const pc = new RTCPeerConnection(RTC_CONFIG);
     this.pc = pc;
-    const dc = pc.createDataChannel('match', { ordered: false, maxRetransmits: 1 });
+    const dc = pc.createDataChannel('match', { ordered: true });
     this.setupDataChannel(dc);
 
     const offer = await pc.createOffer();
@@ -595,10 +641,10 @@ class MultiplayerSession {
 
   public sendSnapshot(payload: MultiplayerSnapshot): void {
     if (this.transport === 'ws') {
-      if (this.ws?.readyState === WebSocket.OPEN) {
+      if (this.ws?.readyState === WebSocket.OPEN && this.ws.bufferedAmount < 131072) {
         this.ws.send(JSON.stringify({ type: 'snapshot', payload }));
       }
-    } else {
+    } else if (!this.dc || this.dc.bufferedAmount < 65536) {
       this.sendDataChannel({ type: 'snapshot', payload });
     }
   }
@@ -639,6 +685,10 @@ class MultiplayerSession {
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
+    }
+    if (this.pingTimer !== null) {
+      window.clearInterval(this.pingTimer);
+      this.pingTimer = null;
     }
     if (this.unsubDoc) {
       this.unsubDoc();

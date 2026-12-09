@@ -67,7 +67,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
               className="min-h-[40px] sm:min-h-[42px] px-4 sm:px-5 py-2 rounded-lg bg-[#00A859] hover:bg-[#059669] active:scale-[0.98] text-white text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 inline-flex items-center gap-2 shadow-md shadow-[#00A859]/20"
             >
               <Play className="w-4 h-4 fill-current" />
-              Aftrap 8v8
+              Start Wedstrijd
             </button>
           </div>
         </div>

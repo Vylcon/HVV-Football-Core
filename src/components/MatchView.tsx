@@ -19,7 +19,9 @@ import { multiplayerSession } from '../services/multiplayerService';
 import {
   FormationId,
   LiveScoreboardState,
+  MultiplayerMatchEvent,
   MultiplayerRole,
+  MultiplayerSnapshot,
   OpponentTeam,
   PlayerProfile,
 } from '../types/game';
@@ -80,6 +82,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
   const [chargingBtn, setChargingBtn] = useState<'none' | 'shot' | 'pass' | 'through' | 'lob'>('none');
   const [swipeLobActive, setSwipeLobActive] = useState(false);
   const [contextLost, setContextLost] = useState(false);
+  const [loadingReady, setLoadingReady] = useState(false);
+  const [loadingProgress, setLoadingProgress] = useState(6);
+  const [loadingLabel, setLoadingLabel] = useState('Mijnstadion voorbereiden...');
   const [muted, setMuted] = useState(matchAudio.isMuted());
   const [voiceOn, setVoiceOn] = useState(matchAudio.isVoiceEnabled());
   const [showTouchControls, setShowTouchControls] = useState(() => {
@@ -209,6 +214,12 @@ export const MatchView: React.FC<MatchViewProps> = ({
     const mountEl = canvasMountRef.current;
     if (!mountEl) return;
 
+    let cancelled = false;
+    let guestSyncInterval: number | null = null;
+    let guestFallbackTimer: number | null = null;
+    let pendingSnapshot: MultiplayerSnapshot | null = null;
+    const pendingEvents: MultiplayerMatchEvent[] = [];
+
     const initialPortrait = window.innerHeight > window.innerWidth;
     if (initialPortrait) {
       pausedByPortraitRef.current = true;
@@ -240,17 +251,92 @@ export const MatchView: React.FC<MatchViewProps> = ({
       multiplayerSession.setCallbacks({
         onRemoteInput: (inp) => engine.setRemoteInput(inp),
         onRemoteAction: (act) => engine.handleRemoteAction(act),
-        onRemoteSnapshot: (snap) => engine.applyMultiplayerSnapshot(snap),
-        onRemoteEvent: (evt) => engine.handleRemoteEvent(evt),
+        onRemoteSnapshot: (snap) => {
+          if (!engine.isInitialized()) {
+            pendingSnapshot = snap;
+            return;
+          }
+          engine.applyMultiplayerSnapshot(snap);
+          if (multiplayerRole === 'guest' && !cancelled) {
+            setLoadingProgress(100);
+            setLoadingReady(true);
+            if (guestSyncInterval !== null) {
+              window.clearInterval(guestSyncInterval);
+              guestSyncInterval = null;
+            }
+            if (guestFallbackTimer !== null) {
+              window.clearTimeout(guestFallbackTimer);
+              guestFallbackTimer = null;
+            }
+          }
+        },
+        onRemoteEvent: (evt) => {
+          if (!engine.isInitialized()) {
+            if (pendingEvents.length < 16) pendingEvents.push(evt);
+            return;
+          }
+          engine.handleRemoteEvent(evt);
+        },
         onSyncRequested: () => engine.emitMultiplayerSnapshotNow(),
         onRoomClosed: () => onExitMatch(),
       });
       if (multiplayerRole === 'guest') {
         multiplayerSession.requestSync();
-      } else {
-        engine.emitMultiplayerSnapshotNow();
       }
     }
+
+    engine
+      .initialize((pct, label) => {
+        if (cancelled) return;
+        setLoadingProgress(pct);
+        setLoadingLabel(label);
+      })
+      .then((ok) => {
+        if (cancelled || !ok) return;
+
+        if (pendingSnapshot) {
+          engine.applyMultiplayerSnapshot(pendingSnapshot);
+          pendingSnapshot = null;
+        }
+        while (pendingEvents.length > 0) {
+          const ev = pendingEvents.shift();
+          if (ev) engine.handleRemoteEvent(ev);
+        }
+
+        if (multiplayerRole === 'host') {
+          engine.emitMultiplayerSnapshotNow();
+          setLoadingReady(true);
+        } else if (multiplayerRole === 'guest') {
+          multiplayerSession.requestSync();
+          if (engine.hasGuestSync()) {
+            setLoadingReady(true);
+          } else {
+            setLoadingProgress(96);
+            setLoadingLabel('Live 1v1 wedstrijd synchroniseren met host...');
+            guestSyncInterval = window.setInterval(() => {
+              if (cancelled) return;
+              if (engine.hasGuestSync()) {
+                if (guestSyncInterval !== null) {
+                  window.clearInterval(guestSyncInterval);
+                  guestSyncInterval = null;
+                }
+                setLoadingProgress(100);
+                setLoadingReady(true);
+              } else {
+                multiplayerSession.requestSync();
+              }
+            }, 420);
+            guestFallbackTimer = window.setTimeout(() => {
+              if (!cancelled) {
+                setLoadingProgress(100);
+                setLoadingReady(true);
+              }
+            }, 4200);
+          }
+        } else {
+          setLoadingReady(true);
+        }
+      });
 
     const unlockOnGesture = () => {
       matchAudio.unlock();
@@ -265,6 +351,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
     orientationApi?.lock?.('landscape').catch(() => {});
 
     return () => {
+      cancelled = true;
+      if (guestSyncInterval !== null) window.clearInterval(guestSyncInterval);
+      if (guestFallbackTimer !== null) window.clearTimeout(guestFallbackTimer);
       window.removeEventListener('pointerdown', unlockOnGesture);
       window.removeEventListener('keydown', unlockOnGesture);
       orientationApi?.unlock?.();
@@ -653,6 +742,79 @@ export const MatchView: React.FC<MatchViewProps> = ({
       {/* Isolated WebGL 3D Canvas Container */}
       <div ref={canvasMountRef} className="w-full h-full" />
 
+      {/* Broadcast Matchday Loading Screen (shown immediately while 3D shaders & stadium initialize) */}
+      {!loadingReady && !contextLost && (
+        <div
+          data-testid="match-loading-screen"
+          className="absolute inset-0 z-[60] bg-gradient-to-br from-[#07110C] via-[#0B1018] to-[#0E1624] flex flex-col items-center justify-center p-6 text-center select-none"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-[#121A26]/90 border border-white/15 shadow-2xl p-6 sm:p-8 space-y-6">
+            <div className="space-y-1">
+              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#F4C430]">
+                {mode === 'tournament' ? stageLabel : multiplayerRole ? `1v1 Kamer ${roomCode || ''}` : 'Mijnstadion Matchday'}
+              </p>
+              <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+                Wedstrijd wordt geladen
+              </h2>
+            </div>
+
+            <div className="flex items-center justify-center gap-5 py-1">
+              <div className="flex flex-col items-center gap-1.5 min-w-[90px]">
+                <ClubCrest size={54} />
+                <span className="font-display text-sm font-bold text-white tracking-wide">
+                  {HOUTHALEN_CLUB.shortName}
+                </span>
+              </div>
+
+              <div className="px-3 py-1 rounded-lg bg-[#0B1018] border border-white/15 font-display text-sm font-extrabold text-[#F4C430]">
+                VS
+              </div>
+
+              <div className="flex flex-col items-center gap-1.5 min-w-[90px]">
+                <ClubCrest
+                  isHouthalen={false}
+                  primaryColor={opponent.primaryColor}
+                  secondaryColor={opponent.secondaryColor}
+                  label={opponent.shortName}
+                  size={54}
+                />
+                <span className="font-display text-sm font-bold text-white tracking-wide">
+                  {opponent.shortName}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-2 text-left">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-300 font-medium truncate pr-3">{loadingLabel}</span>
+                <span className="font-mono-num font-bold text-[#F4C430] shrink-0">
+                  {Math.round(loadingProgress)}%
+                </span>
+              </div>
+              <div className="h-2.5 w-full rounded-full bg-slate-800/90 border border-white/10 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#00A859] via-emerald-400 to-[#F4C430] transition-[width] duration-200 ease-out"
+                  style={{ width: `${Math.max(6, Math.min(100, loadingProgress))}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-1 border-t border-white/10 text-xs text-slate-400">
+              <span>
+                Kapitein: <strong className="text-white">{captainProfile.name}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={onExitMatch}
+                className="min-h-[36px] px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold transition-colors"
+              >
+                Annuleren
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {contextLost && (
         <div className="absolute inset-0 z-50 bg-[#0B1018] flex flex-col items-center justify-center p-6 text-center gap-4">
           <p className="font-display text-2xl font-bold text-white">
@@ -668,7 +830,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
         </div>
       )}
 
-      {isPortraitView && (
+      {loadingReady && isPortraitView && (
         <div className="absolute inset-0 z-50 bg-[#0B1018]/96 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center gap-4">
           <div className="w-16 h-16 rounded-2xl bg-[#00A859]/20 border border-[#F4C430]/60 flex items-center justify-center">
             <RotateCw className="w-8 h-8 text-[#F4C430] animate-spin" style={{ animationDuration: '4s' }} />
@@ -707,7 +869,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
       )}
 
       {/* Ready-for-Kickoff / Resume Overlay right after rotating to Landscape */}
-      {!isPortraitView && awaitingKickoff && scoreboard.status === 'paused' && (
+      {loadingReady && !isPortraitView && awaitingKickoff && scoreboard.status === 'paused' && (
         <div className="absolute inset-0 z-40 bg-black/40 backdrop-blur-[2px] flex flex-col items-center justify-center p-4 text-center">
           <div className="rounded-2xl bg-[#0B1018]/92 border border-[#F4C430]/60 px-6 py-5 shadow-2xl max-w-sm space-y-3">
             <p className="text-[11px] font-bold uppercase tracking-wider text-[#F4C430]">
@@ -726,7 +888,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
                 className="min-h-[46px] px-6 py-2.5 rounded-xl bg-[#00A859] hover:bg-emerald-500 text-white font-bold text-sm inline-flex items-center gap-2 shadow-lg shadow-[#00A859]/30"
               >
                 <Play className="w-4 h-4 fill-current" />
-                {scoreboard.matchSeconds === 0 ? 'Start Aftrap' : 'Hervat Wedstrijd'}
+                {scoreboard.matchSeconds === 0 ? 'Start Wedstrijd' : 'Hervat Wedstrijd'}
               </button>
             </div>
           </div>

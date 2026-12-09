@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
+import { GoogleGenAI } from '@google/genai';
 
 interface PlayerConfig {
   token: string;
@@ -23,6 +24,7 @@ interface RoomRecord {
   guest: PlayerConfig | null;
   hostWs: WebSocket | null;
   guestWs: WebSocket | null;
+  lastSnapshot: unknown | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -31,12 +33,29 @@ interface ClientMeta {
   roomCode: string | null;
   role: 'host' | 'guest' | null;
   token: string | null;
+  alive: boolean;
 }
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Dedicated Gemini TTS client (v1beta required for speechMetadata/speechConfig)
+const ttsAi = process.env.GEMINI_API_KEY
+  ? new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    })
+  : null;
+
+const ttsAudioCache = new Map<string, Buffer>();
+const TTS_CACHE_MAX = 60;
 
 const rooms = new Map<string, RoomRecord>();
 const clientMeta = new WeakMap<WebSocket, ClientMeta>();
@@ -127,7 +146,85 @@ async function startServer(): Promise<void> {
   app.use(express.json({ limit: '64kb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, rooms: rooms.size });
+    res.json({ ok: true, rooms: rooms.size, ttsConfigured: Boolean(ttsAi) });
+  });
+
+  app.post('/api/commentary-tts', async (req, res) => {
+    if (!ttsAi) {
+      res.status(503).json({ error: 'TTS_UNAVAILABLE' });
+      return;
+    }
+
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    const hype =
+      req.body?.hype === 'peak' || req.body?.hype === 'high' ? req.body.hype : 'normal';
+    if (!rawText || rawText.length > 240) {
+      res.status(400).json({ error: 'INVALID_TEXT' });
+      return;
+    }
+
+    const cacheKey = `${hype}:${rawText}`;
+    const cached = ttsAudioCache.get(cacheKey);
+    if (cached) {
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.send(cached);
+      return;
+    }
+
+    const styleDirection =
+      hype === 'peak'
+        ? 'Passionate, ecstatic Flemish/Dutch live television football commentator shouting an unforgettable goal or big chance with genuine stadium emotion, natural breathing, warm resonance, and crisp broadcast pacing — never sped up or robotic'
+        : hype === 'high'
+          ? 'Animated, enthusiastic Flemish/Dutch live television football commentator calling a shot, save, or corner with natural stadium energy and clear broadcast pacing'
+          : 'Warm, articulate Flemish/Dutch live television football commentator describing match action at a relaxed, natural broadcast cadence';
+
+    try {
+      const response = await ttsAi.models.generateContent({
+        model: 'gemini-3.8-flash-lite-tts',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: rawText,
+                speechMetadata: {
+                  style: styleDirection,
+                },
+              },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: 'Fenrir' },
+            },
+          },
+        },
+      });
+
+      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      if (!base64Audio) {
+        res.status(502).json({ error: 'EMPTY_AUDIO' });
+        return;
+      }
+
+      const wavBuffer = Buffer.from(base64Audio, 'base64');
+      if (ttsAudioCache.size >= TTS_CACHE_MAX) {
+        const oldestKey = ttsAudioCache.keys().next().value;
+        if (oldestKey) ttsAudioCache.delete(oldestKey);
+      }
+      ttsAudioCache.set(cacheKey, wavBuffer);
+
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.send(wavBuffer);
+    } catch (err) {
+      console.warn('Gemini TTS commentary error:', err instanceof Error ? err.message : err);
+      res.status(502).json({ error: 'TTS_FAILED' });
+    }
   });
 
   if (!IS_PROD) {
@@ -149,7 +246,11 @@ async function startServer(): Promise<void> {
   const wss = new WebSocketServer({ server, path: '/ws' });
 
   wss.on('connection', (ws) => {
-    clientMeta.set(ws, { roomCode: null, role: null, token: null });
+    clientMeta.set(ws, { roomCode: null, role: null, token: null, alive: true });
+    ws.on('pong', () => {
+      const m = clientMeta.get(ws);
+      if (m) m.alive = true;
+    });
 
     ws.on('message', (raw) => {
       let msg: Record<string, unknown>;
@@ -160,7 +261,8 @@ async function startServer(): Promise<void> {
       }
 
       const type = String(msg.type || '');
-      const meta = clientMeta.get(ws) || { roomCode: null, role: null, token: null };
+      const meta = clientMeta.get(ws) || { roomCode: null, role: null, token: null, alive: true };
+      meta.alive = true;
 
       if (type === 'ping') {
         safeSend(ws, { type: 'pong', t: Date.now() });
@@ -188,11 +290,12 @@ async function startServer(): Promise<void> {
           guest: null,
           hostWs: ws,
           guestWs: null,
+          lastSnapshot: null,
           createdAt: Date.now(),
           updatedAt: Date.now(),
         };
         rooms.set(code, room);
-        clientMeta.set(ws, { roomCode: code, role: 'host', token });
+        clientMeta.set(ws, { roomCode: code, role: 'host', token, alive: true });
         safeSend(ws, { type: 'joined', role: 'host', room: serializeRoom(room) });
         return;
       }
@@ -212,7 +315,7 @@ async function startServer(): Promise<void> {
           room.host.connected = true;
           room.host.lastSeen = Date.now();
           room.updatedAt = Date.now();
-          clientMeta.set(ws, { roomCode: code, role: 'host', token });
+          clientMeta.set(ws, { roomCode: code, role: 'host', token, alive: true });
           safeSend(ws, { type: 'joined', role: 'host', room: serializeRoom(room) });
           broadcastRoomState(room);
           return;
@@ -224,11 +327,12 @@ async function startServer(): Promise<void> {
           return;
         }
 
+        const isReconnectingGuest = Boolean(room.guest && room.guest.token === token);
         room.guest = {
           token,
-          captainId: String(msg.captainId || 'shpend').slice(0, 24),
-          captainName: String(msg.captainName || 'Shpend').slice(0, 32),
-          formation: sanitizeFormation(msg.formation),
+          captainId: String(msg.captainId || room.guest?.captainId || 'shpend').slice(0, 24),
+          captainName: String(msg.captainName || room.guest?.captainName || 'Shpend').slice(0, 32),
+          formation: sanitizeFormation(msg.formation || room.guest?.formation),
           starterIds: sanitizeStarters(msg.starterIds),
           ready: true,
           connected: true,
@@ -239,9 +343,13 @@ async function startServer(): Promise<void> {
           room.status = 'ready';
         }
         room.updatedAt = Date.now();
-        clientMeta.set(ws, { roomCode: code, role: 'guest', token });
+        clientMeta.set(ws, { roomCode: code, role: 'guest', token, alive: true });
         safeSend(ws, { type: 'joined', role: 'guest', room: serializeRoom(room) });
         broadcastRoomState(room);
+        if (isReconnectingGuest && room.status === 'playing' && room.lastSnapshot) {
+          safeSend(ws, { type: 'remote_snapshot', payload: room.lastSnapshot });
+          safeSend(room.hostWs, { type: 'sync_requested' });
+        }
         return;
       }
 
@@ -268,6 +376,7 @@ async function startServer(): Promise<void> {
       if (type === 'start_match' && meta.role === 'host') {
         if (!room.guest) return;
         room.status = 'playing';
+        room.lastSnapshot = null;
         const payload = { type: 'match_started', room: serializeRoom(room) };
         safeSend(room.hostWs, payload);
         safeSend(room.guestWs, payload);
@@ -290,7 +399,7 @@ async function startServer(): Promise<void> {
           room.status = 'waiting';
           broadcastRoomState(room);
         }
-        clientMeta.set(ws, { roomCode: null, role: null, token: null });
+        clientMeta.set(ws, { roomCode: null, role: null, token: null, alive: true });
         return;
       }
 
@@ -305,6 +414,7 @@ async function startServer(): Promise<void> {
       }
 
       if (type === 'snapshot' && meta.role === 'host') {
+        room.lastSnapshot = msg.payload;
         safeSend(room.guestWs, { type: 'remote_snapshot', payload: msg.payload });
         return;
       }
@@ -316,6 +426,9 @@ async function startServer(): Promise<void> {
       }
 
       if (type === 'request_sync' && meta.role === 'guest') {
+        if (room.lastSnapshot) {
+          safeSend(ws, { type: 'remote_snapshot', payload: room.lastSnapshot });
+        }
         safeSend(room.hostWs, { type: 'sync_requested' });
       }
     });
@@ -323,6 +436,23 @@ async function startServer(): Promise<void> {
     ws.on('close', () => handleDisconnect(ws));
     ws.on('error', () => handleDisconnect(ws));
   });
+
+  // WebSocket keepalive heartbeat so proxies never drop active rooms
+  setInterval(() => {
+    wss.clients.forEach((client) => {
+      const m = clientMeta.get(client);
+      if (m && !m.alive) {
+        client.terminate();
+        return;
+      }
+      if (m) m.alive = false;
+      try {
+        client.ping();
+      } catch {
+        // ignore closed client
+      }
+    });
+  }, 15 * 1000);
 
   // Periodic room garbage collection (idle > 30 min)
   setInterval(() => {

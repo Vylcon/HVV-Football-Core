@@ -9,6 +9,12 @@ class MatchAudioEngine {
   private speakQueueTimer: number | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
+  private ttsCache = new Map<string, AudioBuffer>();
+  private activeVoiceSource: AudioBufferSourceNode | null = null;
+  private voiceReqSeq = 0;
+  private voicePlayingUntil = 0;
+  private ttsBackoffUntil = 0;
+
   private initVoices(): void {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     const synth = window.speechSynthesis;
@@ -70,13 +76,14 @@ class MatchAudioEngine {
       const lang = v.lang.toLowerCase();
       const name = v.name.toLowerCase();
       let s = 0;
-      if (lang.startsWith('nl-be')) s += 40;
+      if (lang.startsWith('nl-be')) s += 42;
       else if (lang.startsWith('nl-nl')) s += 38;
       else if (lang.startsWith('nl')) s += 32;
       else return -100;
 
-      if (/google|natural|neural|online|enhanced|premium/.test(name)) s += 25;
-      if (/maarten|arnaud|ruben|xander|daan|colette|fenna|ellen|lot/.test(name)) s += 14;
+      if (/google|natural|neural|online|enhanced|premium/.test(name)) s += 26;
+      if (/maarten|arnaud|ruben|xander|daan|bart|willem/.test(name)) s += 16;
+      if (/colette|fenna|ellen|lot/.test(name)) s += 8;
       if (!v.localService) s += 8;
       if (v.default) s += 4;
       return s;
@@ -95,7 +102,7 @@ class MatchAudioEngine {
   }
 
   private energizeCommentaryText(raw: string): { text: string; hype: 'peak' | 'high' | 'normal' } {
-    const clean = raw.trim();
+    const clean = raw.replace(/\s*·\s*/g, ', ').trim();
     const upper = clean.toUpperCase();
     const isPeak =
       /GOAL|DOELPUNT|KRUISING|WERELD|FENOMENAAL|STIFT|PAAL|LAT|OH+!|JUICHT/.test(upper);
@@ -103,15 +110,147 @@ class MatchAudioEngine {
       isPeak || /SCHOT|KOPBAL|HOEKSCHOP|STEEKPASS|DIEPTEBAL|VANGBAL|REDDING|TACKLE|AFTRAP|!/.test(upper);
 
     let spoken = clean
-      .replace(/^Goal!!/i, 'GOOOAAAL!!')
-      .replace(/^DOELPUNT!!/i, 'JAAA! GOOOAAAL!!')
+      .replace(/^Goal!!?/i, 'Jaa, doelpunt!')
+      .replace(/^DOELPUNT!!?/i, 'Jaa! Goooaaal!')
+      .replace(/GOOOAAAL!!?/gi, 'Goooaaal!')
       .replace(/Wat een knal van/i, 'Wat een onwaarschijnlijke pegel van')
-      .replace(/OP DE PAAL!/i, 'OOOOH! KNALHARD OP DE PAAL!');
+      .replace(/OP DE PAAL!/i, 'Ooooh, op de paal!');
 
     if (isPeak && !spoken.includes('!')) {
       spoken += '!';
     }
     return { text: spoken, hype: isPeak ? 'peak' : isHigh ? 'high' : 'normal' };
+  }
+
+  private stopActiveVoice(): void {
+    this.voiceReqSeq++;
+    if (this.activeVoiceSource) {
+      try {
+        this.activeVoiceSource.stop();
+        this.activeVoiceSource.disconnect();
+      } catch {
+        // ignore stopped buffer source
+      }
+      this.activeVoiceSource = null;
+    }
+    this.voicePlayingUntil = 0;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private playDecodedCommentary(buffer: AudioBuffer, hype: 'peak' | 'high' | 'normal'): boolean {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted || !this.voiceEnabled) return false;
+
+    this.stopActiveVoice();
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    // Warm broadcast studio presence & gentle limiting so goal shouts punch clearly over crowd SFX
+    const warmth = ctx.createBiquadFilter();
+    warmth.type = 'lowshelf';
+    warmth.frequency.setValueAtTime(220, ctx.currentTime);
+    warmth.gain.setValueAtTime(2.5, ctx.currentTime);
+
+    const clarity = ctx.createBiquadFilter();
+    clarity.type = 'peaking';
+    clarity.frequency.setValueAtTime(2800, ctx.currentTime);
+    clarity.Q.setValueAtTime(1.1, ctx.currentTime);
+    clarity.gain.setValueAtTime(2.0, ctx.currentTime);
+
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.setValueAtTime(-14, ctx.currentTime);
+    comp.ratio.setValueAtTime(3.2, ctx.currentTime);
+    comp.attack.setValueAtTime(0.004, ctx.currentTime);
+    comp.release.setValueAtTime(0.14, ctx.currentTime);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(hype === 'peak' ? 1.05 : 0.92, ctx.currentTime);
+
+    src.connect(warmth);
+    warmth.connect(clarity);
+    clarity.connect(comp);
+    comp.connect(gain);
+    gain.connect(ctx.destination);
+
+    this.activeVoiceSource = src;
+    this.voicePlayingUntil = performance.now() + buffer.duration * 1000;
+    src.onended = () => {
+      if (this.activeVoiceSource === src) {
+        this.activeVoiceSource = null;
+        this.voicePlayingUntil = 0;
+      }
+    };
+    src.start(0);
+    return true;
+  }
+
+  private speakWithBrowserFallback(spokenText: string, hype: 'peak' | 'high' | 'normal', urgent: boolean): void {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    this.initVoices();
+
+    const triggerSpeak = () => {
+      try {
+        const synth = window.speechSynthesis;
+        if (synth.paused) synth.resume();
+
+        const voices = this.cachedVoices.length > 0 ? this.cachedVoices : synth.getVoices();
+        const nlVoice = this.pickEnthusiasticDutchVoice(voices);
+
+        const utt = new SpeechSynthesisUtterance(spokenText);
+        if (nlVoice) {
+          utt.voice = nlVoice;
+          utt.lang = nlVoice.lang;
+        } else {
+          const fallback = voices.find((v) => v.default) || voices[0];
+          if (fallback) {
+            utt.voice = fallback;
+            utt.lang = fallback.lang;
+          } else {
+            utt.lang = 'nl-NL';
+          }
+        }
+
+        // Natural human broadcast cadence (never sped up or chipmunky)
+        if (hype === 'peak' || urgent) {
+          utt.rate = 1.02;
+          utt.pitch = 1.10;
+          utt.volume = 1.0;
+        } else if (hype === 'high') {
+          utt.rate = 0.99;
+          utt.pitch = 1.05;
+          utt.volume = 0.94;
+        } else {
+          utt.rate = 0.96;
+          utt.pitch = 1.01;
+          utt.volume = 0.88;
+        }
+        synth.speak(utt);
+      } catch {
+        // ignore browser speech synthesis quirks
+      }
+    };
+
+    try {
+      const synth = window.speechSynthesis;
+      if (this.speakQueueTimer !== null) {
+        window.clearTimeout(this.speakQueueTimer);
+        this.speakQueueTimer = null;
+      }
+      if ((urgent || hype === 'peak') && (synth.speaking || synth.pending)) {
+        synth.cancel();
+        this.speakQueueTimer = window.setTimeout(triggerSpeak, 45);
+      } else if (!synth.speaking && !synth.pending) {
+        triggerSpeak();
+      }
+    } catch {
+      // ignore
+    }
   }
 
   public unlock(): void {
@@ -136,7 +275,7 @@ class MatchAudioEngine {
         synth.resume();
         const prime = new SpeechSynthesisUtterance('');
         prime.volume = 0;
-        prime.rate = 2;
+        prime.rate = 1;
         synth.speak(prime);
       } catch {
         // ignore speech prime failure
@@ -146,8 +285,8 @@ class MatchAudioEngine {
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
-    if (muted && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
+    if (muted) {
+      this.stopActiveVoice();
     }
   }
 
@@ -157,8 +296,8 @@ class MatchAudioEngine {
 
   public setVoiceEnabled(enabled: boolean): void {
     this.voiceEnabled = enabled;
-    if (!enabled && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
+    if (!enabled) {
+      this.stopActiveVoice();
     }
   }
 
@@ -167,82 +306,64 @@ class MatchAudioEngine {
   }
 
   public speakCommentary(text: string, urgent = false): void {
-    if (
-      this.muted ||
-      !this.voiceEnabled ||
-      !text.trim() ||
-      typeof window === 'undefined' ||
-      !('speechSynthesis' in window)
-    ) {
+    if (this.muted || !this.voiceEnabled || !text.trim() || typeof window === 'undefined') {
       return;
     }
 
-    if (!this.speechPrimed) return;
-
     const now = performance.now();
-    if (!urgent && now - this.lastSpokenAt < 2500) return;
-    this.lastSpokenAt = now;
-
-    this.initVoices();
     const { text: spokenText, hype } = this.energizeCommentaryText(text);
 
-    const triggerSpeak = () => {
-      try {
-        const synth = window.speechSynthesis;
-        if (synth.paused) synth.resume();
+    if (!urgent && now - this.lastSpokenAt < 3400) return;
+    if (!urgent && now < this.voicePlayingUntil) return;
+    this.lastSpokenAt = now;
 
-        const voices = this.cachedVoices.length > 0 ? this.cachedVoices : synth.getVoices();
-        const nlVoice = this.pickEnthusiasticDutchVoice(voices);
-
-        const utt = new SpeechSynthesisUtterance(spokenText);
-        if (nlVoice) {
-          utt.voice = nlVoice;
-          utt.lang = nlVoice.lang;
-        } else {
-          const fallback = voices.find((v) => v.default) || voices[0];
-          if (fallback) {
-            utt.voice = fallback;
-            utt.lang = fallback.lang;
-          } else {
-            utt.lang = 'nl-NL';
-          }
-        }
-
-        // Lively Dutch match-commentator cadence & expressive pitch
-        if (hype === 'peak' || urgent) {
-          utt.rate = 1.22;
-          utt.pitch = 1.32;
-          utt.volume = 1.0;
-        } else if (hype === 'high') {
-          utt.rate = 1.16;
-          utt.pitch = 1.18;
-          utt.volume = 0.94;
-        } else {
-          utt.rate = 1.10;
-          utt.pitch = 1.10;
-          utt.volume = 0.88;
-        }
-        synth.speak(utt);
-      } catch {
-        // ignore browser speech synthesis quirks
-      }
-    };
-
-    try {
-      const synth = window.speechSynthesis;
-      if (this.speakQueueTimer !== null) {
-        window.clearTimeout(this.speakQueueTimer);
-        this.speakQueueTimer = null;
-      }
-      if ((urgent || hype === 'peak') && (synth.speaking || synth.pending)) {
-        synth.cancel();
-        this.speakQueueTimer = window.setTimeout(triggerSpeak, 45);
-      } else if (!synth.speaking && !synth.pending) {
-        triggerSpeak();
-      }
-    } catch {
-      // ignore
+    const cacheKey = `${hype}:${spokenText}`;
+    const cachedBuf = this.ttsCache.get(cacheKey);
+    if (cachedBuf) {
+      this.playDecodedCommentary(cachedBuf, hype);
+      return;
     }
+
+    if (now < this.ttsBackoffUntil) {
+      if (this.speechPrimed) this.speakWithBrowserFallback(spokenText, hype, urgent);
+      return;
+    }
+
+    const reqSeq = ++this.voiceReqSeq;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    fetch('/api/commentary-tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: spokenText, hype }),
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(`TTS HTTP ${res.status}`);
+        }
+        return await res.arrayBuffer();
+      })
+      .then(async (arr) => {
+        if (this.muted || !this.voiceEnabled) return;
+        const decoded = await ctx.decodeAudioData(arr.slice(0));
+        if (this.ttsCache.size >= 40) {
+          const oldest = this.ttsCache.keys().next().value;
+          if (oldest) this.ttsCache.delete(oldest);
+        }
+        this.ttsCache.set(cacheKey, decoded);
+
+        // Drop stale non-urgent response if a newer urgent commentary already superseded it
+        if (reqSeq !== this.voiceReqSeq && !urgent) return;
+        this.playDecodedCommentary(decoded, hype);
+      })
+      .catch(() => {
+        // Brief backoff only on network/503 error, then seamlessly fall back to natural-cadence voice
+        this.ttsBackoffUntil = performance.now() + 20000;
+        if (this.speechPrimed && reqSeq === this.voiceReqSeq) {
+          this.speakWithBrowserFallback(spokenText, hype, urgent);
+        }
+      });
   }
 
   public playKick(power = 0.7): void {
