@@ -92,6 +92,7 @@ interface SimPlayer {
   diveVz?: number;
   gkSweeping?: boolean;
   rig: FifacherPlayerRig;
+  nameplate: THREE.Sprite;
 }
 
 interface CoachRig {
@@ -100,6 +101,9 @@ interface CoachRig {
   baseZ: number;
   facing: number;
   lastMoodAction: 'neutral' | 'happy' | 'sad';
+  nameplate: THREE.Sprite;
+  nameGlow: THREE.Sprite;
+  cutsceneLight: THREE.PointLight;
 }
 
 interface RefereeRig {
@@ -185,31 +189,146 @@ function detectSoftwareWebGL(): boolean {
 
 function createCoachNameplateSprite(label: string): THREE.Sprite {
   const canvas = document.createElement('canvas');
-  canvas.width = 280;
-  canvas.height = 64;
+  canvas.width = 420;
+  canvas.height = 104;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = 'rgba(11, 16, 24, 0.90)';
+  ctx.fillStyle = 'rgba(8, 13, 22, 0.94)';
   ctx.beginPath();
-  ctx.roundRect(10, 10, 260, 44, 10);
+  ctx.roundRect(10, 10, 400, 84, 16);
   ctx.fill();
 
-  ctx.strokeStyle = '#F4C430';
-  ctx.lineWidth = 3;
+  ctx.save();
+  ctx.shadowColor = 'rgba(244, 196, 48, 0.85)';
+  ctx.shadowBlur = 14;
+  ctx.strokeStyle = '#FFE066';
+  ctx.lineWidth = 4;
   ctx.stroke();
+  ctx.restore();
 
   ctx.fillStyle = '#F4C430';
-  ctx.font = '800 24px "Barlow Condensed", system-ui, sans-serif';
+  ctx.font = '800 18px "Barlow Condensed", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label.toUpperCase(), 140, 33);
+  ctx.fillText('COACH · K. HOUTHALEN VV', 210, 32);
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(255, 224, 102, 0.85)';
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '900 34px "Barlow Condensed", system-ui, sans-serif';
+  ctx.fillText(label.toUpperCase(), 210, 66);
+  ctx.restore();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
+  tex.minFilter = THREE.LinearFilter;
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    toneMapped: false,
+  });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(1.90, 0.42, 1);
+  sprite.scale.set(2.05, 0.51, 1);
   sprite.position.set(0, 2.38, 0);
+  sprite.renderOrder = 18;
+  return sprite;
+}
+
+function createCoachGlowSprite(): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(128, 64, 10, 128, 64, 120);
+  grad.addColorStop(0, 'rgba(255, 232, 120, 0.92)');
+  grad.addColorStop(0.45, 'rgba(244, 196, 48, 0.45)');
+  grad.addColorStop(1, 'rgba(244, 196, 48, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 128);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    depthTest: false,
+    toneMapped: false,
+    opacity: 0,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(3.4, 1.3, 1);
+  sprite.position.set(0, 2.38, 0);
+  sprite.renderOrder = 17;
+  sprite.visible = false;
+  return sprite;
+}
+
+function createPlayerNameplateSprite(
+  label: string,
+  number: number,
+  isHome: boolean,
+  accentColor: string,
+  isCaptain = false
+): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 320;
+  canvas.height = 76;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = isHome ? 'rgba(7, 17, 13, 0.90)' : 'rgba(11, 16, 26, 0.86)';
+  ctx.beginPath();
+  ctx.roundRect(8, 8, 304, 60, 14);
+  ctx.fill();
+
+  ctx.strokeStyle = isHome ? (isCaptain ? '#F4C430' : '#00D26A') : accentColor;
+  ctx.lineWidth = isHome ? 4 : 3;
+  ctx.stroke();
+
+  const numText = `${number}`;
+  const cleanName = label.toUpperCase().slice(0, 12);
+
+  // Number badge pill on left
+  ctx.fillStyle = isHome ? (isCaptain ? '#F4C430' : '#00A859') : accentColor;
+  ctx.beginPath();
+  ctx.roundRect(16, 16, 54, 44, 10);
+  ctx.fill();
+
+  ctx.fillStyle = isHome && isCaptain ? '#0B1018' : '#FFFFFF';
+  ctx.font = '900 28px "Barlow Condensed", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(numText, 43, 39);
+
+  // Player Name (crisp high-contrast white with drop shadow for 12yo readability)
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
+  ctx.shadowBlur = 6;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 30px "Barlow Condensed", system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(cleanName, 84, 39, 214);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    opacity: isHome ? 0.98 : 0.86,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(isHome ? 2.15 : 1.85, isHome ? 0.51 : 0.44, 1);
+  sprite.position.set(0, 2.08, 0);
+  sprite.renderOrder = isHome ? 14 : 11;
   return sprite;
 }
 
@@ -694,7 +813,9 @@ export class MatchEngine3D {
     };
 
     const rig = createFifacherAthlete(spec, 0x2402c0ac, this.isSoftwareGl);
+    const nameGlow = createCoachGlowSprite();
     const nameplate = createCoachNameplateSprite('Trainer Marniq');
+    rig.group.add(nameGlow);
     rig.group.add(nameplate);
 
     const baseX = -4.5;
@@ -702,8 +823,16 @@ export class MatchEngine3D {
     rig.updatePose(0.016, baseX, baseZ, 0, 0, 0, this.ballPos);
     this.scene.add(rig.group);
 
+    // Dedicated warm cutscene key light that turns on during Trainer Marniq's cutaway
+    const cutsceneLight = new THREE.PointLight('#FFE599', 0, 16, 1.4);
+    cutsceneLight.position.set(baseX + 0.5, 2.75, baseZ + 2.1);
+    cutsceneLight.castShadow = false;
+    this.scene.add(cutsceneLight);
+
     if (nameplate.material.map) this.disposables.push(nameplate.material.map);
     this.disposables.push(nameplate.material);
+    if (nameGlow.material.map) this.disposables.push(nameGlow.material.map);
+    this.disposables.push(nameGlow.material);
 
     this.coachRig = {
       rig,
@@ -711,6 +840,9 @@ export class MatchEngine3D {
       baseZ,
       facing: 0,
       lastMoodAction: 'neutral',
+      nameplate,
+      nameGlow,
+      cutsceneLight,
     };
   }
 
@@ -872,6 +1004,11 @@ export class MatchEngine3D {
       };
 
       const rig = createFifacherAthlete(spec, 0x24020000 + profile.number * 97, this.isSoftwareGl);
+      const nameplate = createPlayerNameplateSprite(profile.name, profile.number, true, '#00A859', isCaptain);
+      rig.group.add(nameplate);
+      if (nameplate.material.map) this.disposables.push(nameplate.material.map);
+      this.disposables.push(nameplate.material);
+
       const startX = slot.x * PITCH_HALF_X;
       const startZ = slot.z * PITCH_HALF_Z;
       rig.updatePose(0.016, startX, startZ, 0, 0, Math.PI / 2, this.ballPos);
@@ -907,6 +1044,7 @@ export class MatchEngine3D {
         touchCooldown: 0,
         diveTimer: 0,
         rig,
+        nameplate,
       };
       this.players.push(sim);
     });
@@ -947,6 +1085,11 @@ export class MatchEngine3D {
           sponsorColor: this.opponent.secondaryColor,
         };
         const rig = createFifacherAthlete(spec, 0x33020000 + profile.number * 131, this.isSoftwareGl);
+        const nameplate = createPlayerNameplateSprite(profile.name, profile.number, false, '#38BDF8', isCap);
+        rig.group.add(nameplate);
+        if (nameplate.material.map) this.disposables.push(nameplate.material.map);
+        this.disposables.push(nameplate.material);
+
         const startX = -slot.x * PITCH_HALF_X;
         const startZ = -slot.z * PITCH_HALF_Z;
         rig.updatePose(0.016, startX, startZ, 0, 0, -Math.PI / 2, this.ballPos);
@@ -981,6 +1124,7 @@ export class MatchEngine3D {
           touchCooldown: 0,
           diveTimer: 0,
           rig,
+          nameplate,
         });
       });
     } else {
@@ -1019,6 +1163,17 @@ export class MatchEngine3D {
         };
 
         const rig = createFifacherAthlete(spec, 0x33010000 + idx * 131, this.isSoftwareGl);
+        const nameplate = createPlayerNameplateSprite(
+          this.opponent.shortName,
+          idx + 1,
+          false,
+          this.opponent.primaryColor,
+          false
+        );
+        rig.group.add(nameplate);
+        if (nameplate.material.map) this.disposables.push(nameplate.material.map);
+        this.disposables.push(nameplate.material);
+
         const startX = -slot.x * PITCH_HALF_X;
         const startZ = -slot.z * PITCH_HALF_Z;
         rig.updatePose(0.016, startX, startZ, 0, 0, -Math.PI / 2, this.ballPos);
@@ -1055,6 +1210,7 @@ export class MatchEngine3D {
           touchCooldown: 0,
           diveTimer: 0,
           rig,
+          nameplate,
         };
         this.players.push(sim);
       });
@@ -4258,6 +4414,12 @@ export class MatchEngine3D {
       this.referee.rig.updatePose(safeDt, rx, rz, this.referee.vx, this.referee.vz, rFace, _visBallPos);
     }
 
+    const inCutscene =
+      this.goalResetTimer > 0 || this.replayActive || this.goalCutscenePhase !== 'none';
+    const inCoachCutscene =
+      this.goalCutscenePhase === 'coach' ||
+      (this.goalResetTimer > 4.8 && this.goalResetTimer <= 9.4);
+
     if (this.coachRig) {
       this.coachRig.rig.updatePose(
         safeDt,
@@ -4268,21 +4430,92 @@ export class MatchEngine3D {
         this.coachRig.facing,
         _visBallPos
       );
+
+      // Highlight & illuminate Trainer Marniq + his nameplate during his cutaway cutscene
+      if (inCoachCutscene) {
+        const pulse = 0.5 + 0.5 * Math.sin(this.animTime * 4.8);
+        this.coachRig.nameplate.visible = true;
+        this.coachRig.nameplate.scale.set(2.38 + pulse * 0.12, 0.59 + pulse * 0.03, 1);
+        this.coachRig.nameplate.material.opacity = 1.0;
+
+        this.coachRig.nameGlow.visible = true;
+        this.coachRig.nameGlow.scale.set(3.55 + pulse * 0.45, 1.32 + pulse * 0.18, 1);
+        this.coachRig.nameGlow.material.opacity = 0.68 + pulse * 0.28;
+
+        this.coachRig.cutsceneLight.color.set(this.coachMood === 'sad' ? '#DCEEFF' : '#FFE394');
+        this.coachRig.cutsceneLight.intensity = THREE.MathUtils.damp(
+          this.coachRig.cutsceneLight.intensity,
+          34,
+          7.0,
+          safeDt
+        );
+      } else {
+        this.coachRig.nameplate.visible = !inCutscene;
+        this.coachRig.nameplate.scale.set(1.90, 0.47, 1);
+        this.coachRig.nameplate.material.opacity = 0.78;
+        this.coachRig.nameGlow.visible = false;
+        this.coachRig.cutsceneLight.intensity = THREE.MathUtils.damp(
+          this.coachRig.cutsceneLight.intensity,
+          0,
+          8.0,
+          safeDt
+        );
+      }
     }
 
-    if (this.controlledPlayer) {
+    // Player nameplates: crisp and super clear during gameplay, completely hidden during cutscenes
+    for (const p of this.players) {
+      if (inCutscene) {
+        p.nameplate.visible = false;
+        continue;
+      }
+      const isMyActive =
+        (this.multiplayerRole === 'guest' && p === this.awayControlledPlayer) ||
+        (this.multiplayerRole !== 'guest' && p === this.controlledPlayer);
+      const isOtherActive =
+        (this.multiplayerRole !== null && p === this.awayControlledPlayer) ||
+        p === this.controlledPlayer;
+      const isPassTarget = p === this.passCandidate;
+
+      p.nameplate.visible = true;
+      p.nameplate.position.y = isOtherActive ? 2.48 : 2.08;
+      if (isMyActive) {
+        p.nameplate.scale.set(2.42, 0.58, 1);
+        p.nameplate.material.opacity = 1.0;
+        p.nameplate.renderOrder = 16;
+      } else if (isPassTarget) {
+        p.nameplate.scale.set(2.24, 0.53, 1);
+        p.nameplate.material.opacity = 0.98;
+        p.nameplate.renderOrder = 15;
+      } else if (p.team === 'home' || this.awayLineup !== null) {
+        p.nameplate.scale.set(2.08, 0.49, 1);
+        p.nameplate.material.opacity = 0.95;
+        p.nameplate.renderOrder = 13;
+      } else {
+        p.nameplate.scale.set(1.74, 0.41, 1);
+        p.nameplate.material.opacity = 0.82;
+        p.nameplate.renderOrder = 11;
+      }
+    }
+
+    if (this.controlledPlayer && !inCutscene) {
+      this.selectionRing.visible = true;
+      this.selectionChevron.visible = true;
       const cx = THREE.MathUtils.lerp(this.controlledPlayer.prevX, this.controlledPlayer.x, alpha);
       const cz = THREE.MathUtils.lerp(this.controlledPlayer.prevZ, this.controlledPlayer.z, alpha);
       this.selectionRing.position.set(cx, 0.025, cz);
       this.selectionChevron.position.set(
         cx,
-        2.12 + Math.sin(this.animTime * 6.5) * 0.08,
+        2.06 + Math.sin(this.animTime * 6.5) * 0.07,
         cz
       );
       this.selectionChevron.rotation.y = this.animTime * 2.4;
+    } else {
+      this.selectionRing.visible = false;
+      this.selectionChevron.visible = false;
     }
 
-    if (this.multiplayerRole !== null && this.awayControlledPlayer) {
+    if (this.multiplayerRole !== null && this.awayControlledPlayer && !inCutscene) {
       const ax = THREE.MathUtils.lerp(this.awayControlledPlayer.prevX, this.awayControlledPlayer.x, alpha);
       const az = THREE.MathUtils.lerp(this.awayControlledPlayer.prevZ, this.awayControlledPlayer.z, alpha);
       this.awaySelectionRing.visible = true;
@@ -4290,7 +4523,7 @@ export class MatchEngine3D {
       this.awaySelectionRing.position.set(ax, 0.025, az);
       this.awaySelectionChevron.position.set(
         ax,
-        2.12 + Math.sin(this.animTime * 6.5 + 1.2) * 0.08,
+        2.06 + Math.sin(this.animTime * 6.5 + 1.2) * 0.07,
         az
       );
       this.awaySelectionChevron.rotation.y = -this.animTime * 2.4;
@@ -4299,7 +4532,9 @@ export class MatchEngine3D {
       this.awaySelectionChevron.visible = false;
     }
 
-    if (this.setPiece.type === 'corner') {
+    if (inCutscene) {
+      this.passTargetRing.visible = false;
+    } else if (this.setPiece.type === 'corner') {
       const myTeam: 'home' | 'away' = this.multiplayerRole === 'guest' ? 'away' : 'home';
       if (this.setPiece.team === myTeam) {
         const stick =
@@ -4773,6 +5008,8 @@ export class MatchEngine3D {
 
     if (this.coachRig) {
       this.scene.remove(this.coachRig.rig.group);
+      this.scene.remove(this.coachRig.cutsceneLight);
+      this.coachRig.cutsceneLight.dispose();
       this.coachRig.rig.dispose();
     }
     if (this.referee) {
