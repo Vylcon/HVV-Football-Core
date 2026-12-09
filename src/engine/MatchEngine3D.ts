@@ -276,43 +276,45 @@ function createPlayerNameplateSprite(
   isCaptain = false
 ): THREE.Sprite {
   const canvas = document.createElement('canvas');
-  canvas.width = 320;
-  canvas.height = 76;
+  canvas.width = 440;
+  canvas.height = 108;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = isHome ? 'rgba(7, 17, 13, 0.90)' : 'rgba(11, 16, 26, 0.86)';
+  ctx.fillStyle = isHome ? 'rgba(6, 15, 11, 0.93)' : 'rgba(10, 15, 25, 0.90)';
   ctx.beginPath();
-  ctx.roundRect(8, 8, 304, 60, 14);
+  ctx.roundRect(8, 8, 424, 92, 18);
   ctx.fill();
 
-  ctx.strokeStyle = isHome ? (isCaptain ? '#F4C430' : '#00D26A') : accentColor;
-  ctx.lineWidth = isHome ? 4 : 3;
+  ctx.strokeStyle = isHome ? (isCaptain ? '#F4C430' : '#00E074') : accentColor;
+  ctx.lineWidth = isHome ? 5 : 4;
   ctx.stroke();
 
   const numText = `${number}`;
   const cleanName = label.toUpperCase().slice(0, 12);
 
-  // Number badge pill on left
+  // Bold jersey number badge on left
   ctx.fillStyle = isHome ? (isCaptain ? '#F4C430' : '#00A859') : accentColor;
   ctx.beginPath();
-  ctx.roundRect(16, 16, 54, 44, 10);
+  ctx.roundRect(18, 18, 74, 72, 14);
   ctx.fill();
 
   ctx.fillStyle = isHome && isCaptain ? '#0B1018' : '#FFFFFF';
-  ctx.font = '900 28px "Barlow Condensed", system-ui, sans-serif';
+  ctx.font = '900 44px "Barlow Condensed", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(numText, 43, 39);
+  ctx.fillText(numText, 55, 55);
 
-  // Player Name (crisp high-contrast white with drop shadow for 12yo readability)
+  // Extra-legible outlined player name for 12-year-olds
   ctx.save();
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
-  ctx.shadowBlur = 6;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 30px "Barlow Condensed", system-ui, sans-serif';
+  ctx.font = '900 46px "Barlow Condensed", system-ui, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(cleanName, 84, 39, 214);
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.96)';
+  ctx.lineWidth = 7;
+  ctx.strokeText(cleanName, 108, 55, 308);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillText(cleanName, 108, 55, 308);
   ctx.restore();
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -322,13 +324,15 @@ function createPlayerNameplateSprite(
     map: tex,
     transparent: true,
     depthWrite: false,
+    depthTest: false,
     toneMapped: false,
-    opacity: isHome ? 0.98 : 0.86,
+    opacity: 0,
   });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(isHome ? 2.15 : 1.85, isHome ? 0.51 : 0.44, 1);
-  sprite.position.set(0, 2.08, 0);
-  sprite.renderOrder = isHome ? 14 : 11;
+  sprite.scale.set(3.2, 0.785, 1);
+  sprite.position.set(0, 2.22, 0);
+  sprite.renderOrder = isHome ? 15 : 12;
+  sprite.visible = false;
   return sprite;
 }
 
@@ -4463,38 +4467,88 @@ export class MatchEngine3D {
       }
     }
 
-    // Player nameplates: crisp and super clear during gameplay, completely hidden during cutscenes
+    // Smart proximity-based player nameplates:
+    // - Ball carrier / active player: largest & crispest
+    // - Nearby players & pass target: clearly readable
+    // - Far irrelevant players: fade out completely
+    // - All player names hidden during cutscenes
+    let ballCarrier: SimPlayer | null = this.gkHolder || this.setPiece.taker || null;
+    if (!ballCarrier && !inCutscene) {
+      let bestBallDist = 2.25;
+      for (const p of this.players) {
+        const d = Math.hypot(p.x - _visBallPos.x, p.z - _visBallPos.z);
+        if (d < bestBallDist) {
+          bestBallDist = d;
+          ballCarrier = p;
+        }
+      }
+    }
+
+    const myActive =
+      this.multiplayerRole === 'guest' ? this.awayControlledPlayer : this.controlledPlayer;
+    const otherActive =
+      this.multiplayerRole !== null
+        ? this.multiplayerRole === 'guest'
+          ? this.controlledPlayer
+          : this.awayControlledPlayer
+        : null;
+
     for (const p of this.players) {
       if (inCutscene) {
         p.nameplate.visible = false;
+        p.nameplate.material.opacity = 0;
         continue;
       }
-      const isMyActive =
-        (this.multiplayerRole === 'guest' && p === this.awayControlledPlayer) ||
-        (this.multiplayerRole !== 'guest' && p === this.controlledPlayer);
-      const isOtherActive =
-        (this.multiplayerRole !== null && p === this.awayControlledPlayer) ||
-        p === this.controlledPlayer;
-      const isPassTarget = p === this.passCandidate;
 
-      p.nameplate.visible = true;
-      p.nameplate.position.y = isOtherActive ? 2.48 : 2.08;
-      if (isMyActive) {
-        p.nameplate.scale.set(2.42, 0.58, 1);
-        p.nameplate.material.opacity = 1.0;
-        p.nameplate.renderOrder = 16;
+      const isBallCarrier = p === ballCarrier;
+      const isMyActive = p === myActive;
+      const isOtherActive = p === otherActive;
+      const hasChevron =
+        p === this.controlledPlayer ||
+        (this.multiplayerRole !== null && p === this.awayControlledPlayer);
+      const isPassTarget = p === this.passCandidate;
+      const distBall = Math.hypot(p.x - _visBallPos.x, p.z - _visBallPos.z);
+
+      let targetScaleW = 0;
+      let targetOpacity = 0;
+      let order = p.team === 'home' ? 14 : 12;
+
+      if (isBallCarrier || isMyActive || isOtherActive) {
+        targetScaleW = isBallCarrier ? 4.45 : 4.05;
+        targetOpacity = 1.0;
+        order = isBallCarrier || isMyActive ? 19 : 17;
       } else if (isPassTarget) {
-        p.nameplate.scale.set(2.24, 0.53, 1);
-        p.nameplate.material.opacity = 0.98;
-        p.nameplate.renderOrder = 15;
-      } else if (p.team === 'home' || this.awayLineup !== null) {
-        p.nameplate.scale.set(2.08, 0.49, 1);
-        p.nameplate.material.opacity = 0.95;
-        p.nameplate.renderOrder = 13;
+        targetScaleW = 3.55;
+        targetOpacity = 0.98;
+        order = 16;
+      } else if (distBall < 6.8) {
+        const t = THREE.MathUtils.clamp(distBall / 6.8, 0, 1);
+        targetScaleW = THREE.MathUtils.lerp(3.55, 2.95, t);
+        targetOpacity = THREE.MathUtils.lerp(0.95, 0.78, t);
+        order = p.team === 'home' ? 15 : 13;
+      } else if (distBall < 11.4) {
+        const t = THREE.MathUtils.clamp((distBall - 6.8) / 4.6, 0, 1);
+        targetScaleW = THREE.MathUtils.lerp(2.95, 2.40, t);
+        targetOpacity = THREE.MathUtils.lerp(0.78, 0.0, t);
+        order = p.team === 'home' ? 13 : 11;
+      }
+
+      const nextOp = THREE.MathUtils.damp(p.nameplate.material.opacity, targetOpacity, 11, safeDt);
+      p.nameplate.material.opacity = nextOp;
+
+      if (nextOp < 0.04) {
+        p.nameplate.visible = false;
       } else {
-        p.nameplate.scale.set(1.74, 0.41, 1);
-        p.nameplate.material.opacity = 0.82;
-        p.nameplate.renderOrder = 11;
+        p.nameplate.visible = true;
+        p.nameplate.renderOrder = order;
+        p.nameplate.position.y = hasChevron ? 2.66 : 2.24;
+        const nextW = THREE.MathUtils.damp(
+          p.nameplate.scale.x || targetScaleW || 3.0,
+          targetScaleW > 0 ? targetScaleW : 2.40,
+          11,
+          safeDt
+        );
+        p.nameplate.scale.set(nextW, nextW * (108 / 440), 1);
       }
     }
 

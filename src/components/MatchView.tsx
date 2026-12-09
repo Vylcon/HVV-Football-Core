@@ -895,153 +895,150 @@ export const MatchView: React.FC<MatchViewProps> = ({
         </div>
       )}
 
-      {/* Built-In TV Broadcast Scorebug (Top-Left) & Controls (Top-Right) */}
-      <div className="absolute top-0 left-0 right-0 z-20 safe-pt safe-px pointer-events-none">
-        <div className="flex items-start justify-between gap-2 pt-1.5 sm:pt-2">
-          <div className="pointer-events-auto flex flex-col items-start gap-1">
-            <div className="flex items-stretch rounded-lg bg-[#0B1018]/92 border border-white/15 shadow-xl overflow-hidden">
-              <div className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 bg-[#00A859]/25 border-r border-white/10">
-                <ClubCrest size={20} />
-                <span className="font-display text-sm sm:text-base font-extrabold tracking-wide text-white">
-                  {HOUTHALEN_CLUB.shortName}
-                </span>
-                <span className="font-mono-num text-lg sm:text-xl font-bold text-white ml-0.5">
-                  {scoreboard.homeScore}
-                </span>
+      {/* Built-In TV Broadcast Scorebug (Top-Left) & Controls (Top-Right) - hidden during cutscenes */}
+      {!scoreboard.goalBanner && !scoreboard.isReplay && (
+        <div className="absolute top-0 left-0 right-0 z-20 safe-pt safe-px pointer-events-none">
+          <div className="flex items-start justify-between gap-2 pt-1.5 sm:pt-2">
+            <div className="pointer-events-auto flex flex-col items-start gap-1">
+              <div className="flex items-stretch rounded-lg bg-[#0B1018]/92 border border-white/15 shadow-xl overflow-hidden">
+                <div className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 bg-[#00A859]/25 border-r border-white/10">
+                  <ClubCrest size={20} />
+                  <span className="font-display text-sm sm:text-base font-extrabold tracking-wide text-white">
+                    {HOUTHALEN_CLUB.shortName}
+                  </span>
+                  <span className="font-mono-num text-lg sm:text-xl font-bold text-white ml-0.5">
+                    {scoreboard.homeScore}
+                  </span>
+                </div>
+
+                <div className="px-2.5 sm:px-3 py-1.5 flex flex-col items-center justify-center bg-black/55 border-r border-white/10 min-w-[60px]">
+                  <span className="font-mono-num text-xs sm:text-sm font-bold text-[#F4C430] leading-none">
+                    {formatClock(scoreboard.matchSeconds)}
+                  </span>
+                  <span className="text-[10px] text-slate-300 leading-tight mt-0.5 whitespace-nowrap">
+                    {scoreboard.half}e
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 bg-slate-900/75 border-r border-white/10">
+                  <span className="font-mono-num text-lg sm:text-xl font-bold text-white mr-0.5">
+                    {scoreboard.awayScore}
+                  </span>
+                  <span className="font-display text-sm sm:text-base font-extrabold tracking-wide text-white">
+                    {scoreboard.opponentShort}
+                  </span>
+                  <ClubCrest
+                    isHouthalen={false}
+                    primaryColor={opponent.primaryColor}
+                    secondaryColor={opponent.secondaryColor}
+                    label={opponent.shortName}
+                    size={20}
+                  />
+                </div>
+
+                <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 bg-[#F4C430]/12">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#F4C430] shrink-0" />
+                  <span className="text-[11px] font-semibold text-[#F4C430] whitespace-nowrap">
+                    {multiplayerRole
+                      ? `1v1 ${roomCode || ''} · ${multiplayerRole === 'guest' ? 'Jij: UIT (Blauw)' : 'Jij: THUIS'}`
+                      : `C · ${scoreboard.activeCaptainName}`}
+                  </span>
+                </div>
               </div>
 
-              <div className="px-2.5 sm:px-3 py-1.5 flex flex-col items-center justify-center bg-black/55 border-r border-white/10 min-w-[60px]">
-                <span className="font-mono-num text-xs sm:text-sm font-bold text-[#F4C430] leading-none">
-                  {formatClock(scoreboard.matchSeconds)}
-                </span>
-                <span className="text-[10px] text-slate-300 leading-tight mt-0.5 whitespace-nowrap">
-                  {scoreboard.half}e
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 bg-slate-900/75 border-r border-white/10">
-                <span className="font-mono-num text-lg sm:text-xl font-bold text-white mr-0.5">
-                  {scoreboard.awayScore}
-                </span>
-                <span className="font-display text-sm sm:text-base font-extrabold tracking-wide text-white">
-                  {scoreboard.opponentShort}
-                </span>
-                <ClubCrest
-                  isHouthalen={false}
-                  primaryColor={opponent.primaryColor}
-                  secondaryColor={opponent.secondaryColor}
-                  label={opponent.shortName}
-                  size={20}
-                />
-              </div>
-
-              <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 bg-[#F4C430]/12">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#F4C430] shrink-0" />
-                <span className="text-[11px] font-semibold text-[#F4C430] whitespace-nowrap">
-                  {multiplayerRole
-                    ? `1v1 ${roomCode || ''} · ${multiplayerRole === 'guest' ? 'Jij: UIT (Blauw)' : 'Jij: THUIS'}`
-                    : `C · ${scoreboard.activeCaptainName}`}
-                </span>
+              <div className="flex items-center gap-1.5">
+                {scoreboard.coachMood !== 'neutral' && (
+                  <div
+                    className={`px-2.5 py-0.5 rounded text-[10px] font-extrabold tracking-wide uppercase ${
+                      scoreboard.coachMood === 'happy'
+                        ? 'bg-[#00A859] text-white'
+                        : 'bg-slate-800 border border-red-400/60 text-red-200'
+                    }`}
+                  >
+                    {scoreboard.coachMood === 'happy'
+                      ? 'Trainer Marniq juicht!'
+                      : 'Trainer Marniq baalt...'}
+                  </div>
+                )}
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              {scoreboard.isReplay && (
-                <div className="px-2.5 py-0.5 rounded bg-[#D92B2B] text-white text-[10px] font-extrabold tracking-wider uppercase animate-pulse">
-                  HERHALING
-                </div>
-              )}
-              {scoreboard.coachMood !== 'neutral' && (
-                <div
-                  className={`px-2.5 py-0.5 rounded text-[10px] font-extrabold tracking-wide uppercase ${
-                    scoreboard.coachMood === 'happy'
-                      ? 'bg-[#00A859] text-white'
-                      : 'bg-slate-800 border border-red-400/60 text-red-200'
-                  }`}
-                >
-                  {scoreboard.coachMood === 'happy'
-                    ? 'Trainer Marniq juicht!'
-                    : 'Trainer Marniq baalt...'}
-                </div>
-              )}
+            <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.cycleCameraMode()}
+                title="Wissel camerahoek"
+                className="min-h-[38px] px-2.5 rounded-lg bg-[#0B1018]/90 border border-white/15 text-[11px] font-semibold text-slate-200 hover:text-white inline-flex items-center gap-1.5"
+              >
+                <Camera className="w-3.5 h-3.5 text-[#00A859]" />
+                <span className="hidden sm:inline">
+                  {scoreboard.cameraMode === 'tele'
+                    ? 'Tele'
+                    : scoreboard.cameraMode === 'pro'
+                      ? 'Pro Zoom'
+                      : 'Hoog'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowTouchControls((v) => !v)}
+                className="min-h-[38px] px-2.5 rounded-lg bg-[#0B1018]/90 border border-white/15 text-[11px] font-medium text-slate-300 hover:text-white inline-flex items-center"
+              >
+                {showTouchControls ? 'Verberg Pad' : 'Touch Pad'}
+              </button>
+              <button
+                type="button"
+                aria-label={voiceOn ? 'Commentaarstem uit' : 'Commentaarstem aan'}
+                title={voiceOn ? 'Commentaarstem uit' : 'Commentaarstem aan'}
+                onClick={() => {
+                  matchAudio.unlock();
+                  const next = !voiceOn;
+                  matchAudio.setVoiceEnabled(next);
+                  setVoiceOn(next);
+                  if (next) {
+                    matchAudio.speakCommentary('Live commentaar staat aan!', true);
+                  }
+                }}
+                className="min-h-[38px] min-w-[38px] rounded-lg bg-[#0B1018]/90 border border-white/15 flex items-center justify-center text-slate-200 hover:text-white"
+              >
+                {voiceOn ? <Mic className="w-4 h-4 text-[#F4C430]" /> : <MicOff className="w-4 h-4 text-slate-500" />}
+              </button>
+              <button
+                type="button"
+                aria-label={muted ? 'Geluid aan' : 'Geluid uit'}
+                onClick={() => {
+                  const next = !muted;
+                  matchAudio.setMuted(next);
+                  setMuted(next);
+                }}
+                className="min-h-[38px] min-w-[38px] rounded-lg bg-[#0B1018]/90 border border-white/15 flex items-center justify-center text-slate-200 hover:text-white"
+              >
+                {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                aria-label="Pauze"
+                onClick={() => engineRef.current?.setPaused(scoreboard.status === 'playing')}
+                className="min-h-[38px] min-w-[38px] rounded-lg bg-[#0B1018]/90 border border-white/15 flex items-center justify-center text-white hover:bg-slate-800"
+              >
+                <Pause className="w-4 h-4" />
+              </button>
             </div>
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => engineRef.current?.cycleCameraMode()}
-              title="Wissel camerahoek"
-              className="min-h-[38px] px-2.5 rounded-lg bg-[#0B1018]/90 border border-white/15 text-[11px] font-semibold text-slate-200 hover:text-white inline-flex items-center gap-1.5"
-            >
-              <Camera className="w-3.5 h-3.5 text-[#00A859]" />
-              <span className="hidden sm:inline">
-                {scoreboard.cameraMode === 'tele'
-                  ? 'Tele'
-                  : scoreboard.cameraMode === 'pro'
-                    ? 'Pro Zoom'
-                    : 'Hoog'}
+          <div className="sm:hidden mt-1 flex items-center justify-start">
+            <div className="px-2.5 py-0.5 rounded bg-[#0B1018]/85 border border-white/10 text-[10px] font-semibold text-[#F4C430] flex items-center gap-1.5">
+              <span>
+                {multiplayerRole
+                  ? `1v1 ${roomCode || ''} · ${multiplayerRole === 'guest' ? 'Jij: UIT' : 'Jij: THUIS'}`
+                  : `C · ${scoreboard.activeCaptainName}`}
               </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowTouchControls((v) => !v)}
-              className="min-h-[38px] px-2.5 rounded-lg bg-[#0B1018]/90 border border-white/15 text-[11px] font-medium text-slate-300 hover:text-white inline-flex items-center"
-            >
-              {showTouchControls ? 'Verberg Pad' : 'Touch Pad'}
-            </button>
-            <button
-              type="button"
-              aria-label={voiceOn ? 'Commentaarstem uit' : 'Commentaarstem aan'}
-              title={voiceOn ? 'Commentaarstem uit' : 'Commentaarstem aan'}
-              onClick={() => {
-                matchAudio.unlock();
-                const next = !voiceOn;
-                matchAudio.setVoiceEnabled(next);
-                setVoiceOn(next);
-                if (next) {
-                  matchAudio.speakCommentary('Live commentaar staat aan!', true);
-                }
-              }}
-              className="min-h-[38px] min-w-[38px] rounded-lg bg-[#0B1018]/90 border border-white/15 flex items-center justify-center text-slate-200 hover:text-white"
-            >
-              {voiceOn ? <Mic className="w-4 h-4 text-[#F4C430]" /> : <MicOff className="w-4 h-4 text-slate-500" />}
-            </button>
-            <button
-              type="button"
-              aria-label={muted ? 'Geluid aan' : 'Geluid uit'}
-              onClick={() => {
-                const next = !muted;
-                matchAudio.setMuted(next);
-                setMuted(next);
-              }}
-              className="min-h-[38px] min-w-[38px] rounded-lg bg-[#0B1018]/90 border border-white/15 flex items-center justify-center text-slate-200 hover:text-white"
-            >
-              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-            </button>
-            <button
-              type="button"
-              aria-label="Pauze"
-              onClick={() => engineRef.current?.setPaused(scoreboard.status === 'playing')}
-              className="min-h-[38px] min-w-[38px] rounded-lg bg-[#0B1018]/90 border border-white/15 flex items-center justify-center text-white hover:bg-slate-800"
-            >
-              <Pause className="w-4 h-4" />
-            </button>
+              <span className="text-slate-500">·</span>
+              <span className="text-slate-200">{stageLabel}</span>
+            </div>
           </div>
         </div>
-
-        <div className="sm:hidden mt-1 flex items-center justify-start">
-          <div className="px-2.5 py-0.5 rounded bg-[#0B1018]/85 border border-white/10 text-[10px] font-semibold text-[#F4C430] flex items-center gap-1.5">
-            <span>
-              {multiplayerRole
-                ? `1v1 ${roomCode || ''} · ${multiplayerRole === 'guest' ? 'Jij: UIT' : 'Jij: THUIS'}`
-                : `C · ${scoreboard.activeCaptainName}`}
-            </span>
-            <span className="text-slate-500">·</span>
-            <span className="text-slate-200">{stageLabel}</span>
-          </div>
-        </div>
-      </div>
+      )}
 
       {/* Non-Blocking Broadcast Set-Piece Tag (Top Center) */}
       {scoreboard.status === 'playing' &&
