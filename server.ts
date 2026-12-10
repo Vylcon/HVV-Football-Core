@@ -184,7 +184,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const cacheKey = `v2:${hype}:${rawText}`;
+    const cacheKey = `v3:${hype}:${rawText}`;
     const cached = ttsAudioCache.get(cacheKey);
     if (cached) {
       res.setHeader('Content-Type', 'audio/wav');
@@ -195,15 +195,10 @@ async function startServer(): Promise<void> {
 
     const styleDirection =
       hype === 'peak'
-        ? 'Warm, fiery Belgian Flemish television football commentator (Sporza/VTM style) roaring with pure stadium euphoria, rich chest resonance, authentic Dutch/Flemish pronunciation, natural breathing and crisp broadcast timing'
+        ? 'Warm, fiery Belgian Flemish television football commentator (Sporza/VTM style) roaring with pure stadium euphoria, rich chest resonance, authentic Dutch/Flemish pronunciation, crisp broadcast timing'
         : hype === 'high'
           ? 'Warm, passionate Belgian Flemish live TV football commentator reacting energetically to a big shot, save, or corner with natural Flemish cadence and rising excitement'
           : 'Warm, articulate Belgian Flemish live TV football commentator calling match highlights at a natural, human broadcast pace';
-
-    const spokenScript =
-      hype === 'peak'
-        ? `<breath> ${rawText}`
-        : rawText;
 
     const extractWavBase64 = (response: Awaited<ReturnType<typeof ttsAi.models.generateContent>>): string | null => {
       const parts = response.candidates?.[0]?.content?.parts || [];
@@ -216,9 +211,9 @@ async function startServer(): Promise<void> {
     };
 
     const attemptModels: Array<{ model: string; voiceName: string; useMetadata: boolean }> = [
-      { model: 'gemini-3.8-flash-tts', voiceName: 'Charon', useMetadata: true },
-      { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Fenrir', useMetadata: true },
+      { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Charon', useMetadata: true },
       { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Kore', useMetadata: false },
+      { model: 'gemini-3.8-flash-tts', voiceName: 'Charon', useMetadata: true },
     ];
 
     let lastStatus = 502;
@@ -228,7 +223,7 @@ async function startServer(): Promise<void> {
       try {
         const promptPart = attempt.useMetadata
           ? {
-              text: spokenScript,
+              text: rawText,
               speechMetadata: {
                 style: styleDirection,
               },
@@ -237,23 +232,28 @@ async function startServer(): Promise<void> {
               text: `[Spreek als een warme, vurige Vlaamse tv-voetbalcommentator] ${rawText}`,
             };
 
-        const response = await ttsAi.models.generateContent({
-          model: attempt.model,
-          contents: [
-            {
-              role: 'user',
-              parts: [promptPart],
-            },
-          ],
-          config: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: attempt.voiceName },
+        const response = await Promise.race([
+          ttsAi.models.generateContent({
+            model: attempt.model,
+            contents: [
+              {
+                role: 'user',
+                parts: [promptPart],
+              },
+            ],
+            config: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName: attempt.voiceName },
+                },
               },
             },
-          },
-        });
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('TTS_TIMEOUT')), 8000)
+          ),
+        ]);
 
         const base64Audio = extractWavBase64(response);
         if (!base64Audio) {

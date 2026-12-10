@@ -5201,6 +5201,17 @@ export class MatchEngine3D {
       }
 
       // Momentum-aware plant-and-cut acceleration & deceleration (EA FC weight)
+      const isHumanControlled =
+        p === this.controlledPlayer || (isHostMp && p === this.awayControlledPlayer);
+      const pSmXCtrl = p === this.controlledPlayer ? this.smoothInputX : this.remoteSmoothInputX;
+      const pSmZCtrl = p === this.controlledPlayer ? this.smoothInputZ : this.remoteSmoothInputZ;
+      const ctrlInMag = isHumanControlled ? Math.hypot(pSmXCtrl, pSmZCtrl) : 0;
+      const isDribblingBall =
+        p === this.lastTouchPlayer &&
+        p.touchCooldown <= 0 &&
+        distBall < 1.45 &&
+        this.ballPos.y < 1.25;
+
       const curSpd = Math.hypot(p.vx, p.vz);
       const tgtSpd = Math.hypot(targetVx, targetVz);
       const agilityBonus = ((p.dribbleStat - 75) / 25) * 1.05;
@@ -5213,16 +5224,16 @@ export class MatchEngine3D {
         velRate = 3.8;
       } else if (tgtSpd < 0.2) {
         velRate = 4.4; // Natural coasting stop
-      } else if (curSpd > 0.55 && tgtSpd > 0.55) {
+      } else if (curSpd > 0.45 && tgtSpd > 0.45) {
         const dotVel = (p.vx * targetVx + p.vz * targetVz) / (curSpd * tgtSpd);
         if (dotVel < -0.15) {
-          velRate = 8.6 + agilityBonus; // Crisp plant-and-cut braking when reversing
-          if (curSpd > p.speedBase * 0.62) {
+          velRate = (isHumanControlled && isDribblingBall ? 10.6 : 8.6) + agilityBonus; // Crisp plant-and-cut braking when reversing
+          if (curSpd > p.speedBase * 0.68 && !isDribblingBall) {
             targetVx *= 0.68;
             targetVz *= 0.68;
           }
         } else if (dotVel < 0.55) {
-          velRate = 6.5 + agilityBonus;
+          velRate = (isHumanControlled && isDribblingBall ? 8.2 : 6.5) + agilityBonus;
         }
       }
       p.vx = THREE.MathUtils.damp(p.vx, targetVx, velRate, dt);
@@ -5249,10 +5260,20 @@ export class MatchEngine3D {
         p.facing += spinStep;
       } else if (p.stumbleTimer > 0.35) {
         // Maintain stumble body angle during heavy collision/fall
-      } else if (speedNow > 0.22 && p.tackleTimer <= 0) {
-        const desiredFacing = Math.atan2(p.vx, p.vz);
+      } else if ((speedNow > 0.22 || ctrlInMag > 0.14) && p.tackleTimer <= 0) {
+        let desiredFacing = speedNow > 0.22 ? Math.atan2(p.vx, p.vz) : p.facing;
         const spdRatio = THREE.MathUtils.clamp(speedNow / Math.max(1, p.speedBase), 0, 1.25);
-        const turnRate = THREE.MathUtils.lerp(10.6, 5.6, THREE.MathUtils.clamp(spdRatio, 0, 1));
+        let turnRate = THREE.MathUtils.lerp(10.6, 5.6, THREE.MathUtils.clamp(spdRatio, 0, 1));
+        if (ctrlInMag > 0.14) {
+          const inputFacing = Math.atan2(pSmXCtrl, pSmZCtrl);
+          if (isDribblingBall) {
+            desiredFacing = inputFacing;
+            turnRate = THREE.MathUtils.lerp(16.5, 11.2, THREE.MathUtils.clamp(spdRatio, 0, 1));
+          } else {
+            desiredFacing = desiredFacing + wrapPI(inputFacing - desiredFacing) * 0.45;
+            turnRate *= 1.15;
+          }
+        }
         p.facing += wrapPI(desiredFacing - p.facing) * Math.min(1, dt * turnRate);
       }
     }
@@ -5391,10 +5412,25 @@ export class MatchEngine3D {
       if (p.isGK || p.touchCooldown > 0 || p.kickAnim > 0.02 || p.stumbleTimer > 0.15) continue;
       const d = Math.hypot(p.x - this.ballPos.x, p.z - this.ballPos.z);
       const isPassTarget = this.passTargetTimer > 0 && p === this.passTargetPlayer;
-      const range = p.tackleTimer > 0 ? 1.65 : isPassTarget ? 1.44 : 0.96;
+      const isCurrentCarrier = p === this.lastTouchPlayer;
+      const range =
+        p.tackleTimer > 0
+          ? 1.65
+          : isPassTarget
+            ? 1.44
+            : isCurrentCarrier
+              ? 1.32
+              : 0.96;
       const maxY = isPassTarget ? 1.55 : 1.25;
       if (d < range && this.ballPos.y < maxY) {
-        const score = p.tackleTimer > 0 ? d * 0.72 : isPassTarget ? d * 0.78 : (p === this.lastTouchPlayer ? d * 0.88 : d);
+        const score =
+          p.tackleTimer > 0
+            ? d * 0.72
+            : isPassTarget
+              ? d * 0.78
+              : isCurrentCarrier
+                ? d * 0.90
+                : d;
         if (score < closestDribbleScore) {
           closestDribbleScore = score;
           closestDribbler = p;
@@ -5454,36 +5490,86 @@ export class MatchEngine3D {
       } else {
         const incomingSpeed = Math.hypot(this.ballVel.x, this.ballVel.z);
         const isFirstTouch = p !== this.lastTouchPlayer && (incomingSpeed > 6.2 || this.ballPos.y > 0.55);
-        const pushX = Math.sin(p.facing);
-        const pushZ = Math.cos(p.facing);
         const spdP = Math.hypot(p.vx, p.vz);
+        const isSpinTrick = this.trickBurstPlayer === p && this.trickBurstTimer > 0 && spdP > 0.3;
+        const pushX = isSpinTrick ? p.vx / spdP : Math.sin(p.facing);
+        const pushZ = isSpinTrick ? p.vz / spdP : Math.cos(p.facing);
 
         if (isFirstTouch) {
           const touchSkill = THREE.MathUtils.clamp((p.dribbleStat - 68) / 30, 0, 1);
-          const cushionKnock = THREE.MathUtils.lerp(1.18, 0.62, touchSkill);
+          const cushionKnock = THREE.MathUtils.lerp(1.05, 0.56, touchSkill);
+          let ftDirX = pushX;
+          let ftDirZ = pushZ;
+          const isCtrlSeat = p === this.controlledPlayer || (isHostMp && p === this.awayControlledPlayer);
+          if (isCtrlSeat) {
+            const cSmX = p === this.controlledPlayer ? this.smoothInputX : this.remoteSmoothInputX;
+            const cSmZ = p === this.controlledPlayer ? this.smoothInputZ : this.remoteSmoothInputZ;
+            const cMag = Math.hypot(cSmX, cSmZ);
+            if (cMag > 0.14) {
+              ftDirX = cSmX / cMag;
+              ftDirZ = cSmZ / cMag;
+            }
+          }
           p.rig.playAction('first_touch');
-          this.ballVel.x = p.vx * 1.05 + pushX * cushionKnock * 2.2;
-          this.ballVel.z = p.vz * 1.05 + pushZ * cushionKnock * 2.2;
-          this.ballVel.y = Math.min(this.ballVel.y, 0.45);
+          this.ballVel.x = p.vx * 0.96 + ftDirX * cushionKnock * 1.35;
+          this.ballVel.z = p.vz * 0.96 + ftDirZ * cushionKnock * 1.35;
+          this.ballVel.y = Math.min(this.ballVel.y, 0.42);
           this.ballSpin.multiplyScalar(0.25);
         } else {
-          // Stride-synced dribble touches with real momentum (no magnet-glued ball!)
+          // Close-control stride-synced dribble that wraps cleanly around the foot when turning
+          let dirX = pushX;
+          let dirZ = pushZ;
+          const isCtrlSeat = p === this.controlledPlayer || (isHostMp && p === this.awayControlledPlayer);
+          if (isCtrlSeat) {
+            const cSmX = p === this.controlledPlayer ? this.smoothInputX : this.remoteSmoothInputX;
+            const cSmZ = p === this.controlledPlayer ? this.smoothInputZ : this.remoteSmoothInputZ;
+            const cMag = Math.hypot(cSmX, cSmZ);
+            if (cMag > 0.14) {
+              const inX = cSmX / cMag;
+              const inZ = cSmZ / cMag;
+              const bx = pushX * 0.22 + inX * 0.78;
+              const bz = pushZ * 0.22 + inZ * 0.78;
+              const bm = Math.hypot(bx, bz) || 1;
+              dirX = bx / bm;
+              dirZ = bz / bm;
+            }
+          }
+
+          const ballOffX = this.ballPos.x - p.x;
+          const ballOffZ = this.ballPos.z - p.z;
+          const ballOffDist = Math.hypot(ballOffX, ballOffZ) || 1;
+          const dirDotOffset = (ballOffX / ballOffDist) * dirX + (ballOffZ / ballOffDist) * dirZ;
+          const ballSpd = Math.hypot(this.ballVel.x, this.ballVel.z);
+          const dirDotVel =
+            ballSpd > 0.4
+              ? (this.ballVel.x / ballSpd) * dirX + (this.ballVel.z / ballSpd) * dirZ
+              : 1;
+          const isTurning = dirDotOffset < 0.78 || dirDotVel < 0.75;
+
           p.touchPhase = (p.touchPhase + dt * (2.2 + spdP * 0.56)) % (Math.PI * 2);
-          const strideRatio = spdP / Math.max(1, p.speedBase);
+          const strideRatio = THREE.MathUtils.clamp(spdP / Math.max(1, p.speedBase), 0, 1.25);
+          const baseStride =
+            0.44 +
+            Math.min(1.0, strideRatio) * 0.22 +
+            Math.max(0, strideRatio - 1.0) * 0.36;
           const strideTouch =
-            0.52 +
-            strideRatio * 0.44 +
-            0.12 * Math.abs(Math.sin(p.touchPhase));
-          const desiredBX = p.x + pushX * strideTouch;
-          const desiredBZ = p.z + pushZ * strideTouch;
+            baseStride * (isTurning ? 0.78 : 1.0) +
+            (isTurning ? 0.03 : 0.07) * Math.abs(Math.sin(p.touchPhase));
+
+          const desiredBX = p.x + dirX * strideTouch;
+          const desiredBZ = p.z + dirZ * strideTouch;
           const errX = desiredBX - this.ballPos.x;
           const errZ = desiredBZ - this.ballPos.z;
-          const posPull = 1 - Math.exp(-6.0 * dt);
+          const posPull = 1 - Math.exp(-(isTurning ? 20.0 : 14.0) * dt);
           this.ballPos.x = THREE.MathUtils.lerp(this.ballPos.x, desiredBX, posPull);
           this.ballPos.z = THREE.MathUtils.lerp(this.ballPos.z, desiredBZ, posPull);
-          this.ballVel.x = THREE.MathUtils.damp(this.ballVel.x, p.vx * 1.05 + errX * 7.5, 9.0, dt);
-          this.ballVel.z = THREE.MathUtils.damp(this.ballVel.z, p.vz * 1.05 + errZ * 7.5, 9.0, dt);
-          this.ballSpin.multiplyScalar(Math.pow(0.25, dt));
+
+          const targetBallVx = p.vx + errX * (isTurning ? 12.0 : 9.5);
+          const targetBallVz = p.vz + errZ * (isTurning ? 12.0 : 9.5);
+          const velDamp = isTurning ? 28.0 : 18.0;
+          this.ballVel.x = THREE.MathUtils.damp(this.ballVel.x, targetBallVx, velDamp, dt);
+          this.ballVel.z = THREE.MathUtils.damp(this.ballVel.z, targetBallVz, velDamp, dt);
+          this.ballSpin.multiplyScalar(Math.pow(0.15, dt));
         }
 
         if (this.lastTouchTeam !== p.team) {
