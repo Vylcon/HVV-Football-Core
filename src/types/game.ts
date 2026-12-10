@@ -115,8 +115,9 @@ export interface LiveScoreboardState {
   combosCompleted: number;
   tricksCompleted: number;
   highlightEvent: MatchHighlightToast | null;
+  advantageTeam: 'home' | 'away' | null;
   setPiece: {
-    type: 'none' | 'corner' | 'throwin' | 'goalkick' | 'gk_hold';
+    type: 'none' | 'corner' | 'throwin' | 'goalkick' | 'gk_hold' | 'freekick';
     team: 'home' | 'away';
     awaitingPlayer: boolean;
   };
@@ -190,8 +191,9 @@ export interface MultiplayerSnapshot {
   ac: number; // away controlled idx
   pc: number; // away pass candidate idx (-1 if none)
   gk: number; // gkHolder idx (-1 if none)
-  spT: 'none' | 'corner' | 'throwin' | 'goalkick';
+  spT: 'none' | 'corner' | 'throwin' | 'goalkick' | 'freekick';
   spTeam: 'home' | 'away';
+  advTeam?: 'home' | 'away' | null;
   ltTeam: 'home' | 'away';
   grt: number; // goalResetTimer
   rc: boolean; // remote guest charge active

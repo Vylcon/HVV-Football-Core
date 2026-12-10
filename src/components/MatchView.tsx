@@ -199,6 +199,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
     isCutscene: false,
     coachMood: 'neutral',
     setPiece: { type: 'none', team: 'home', awaitingPlayer: false },
+    advantageTeam: null,
     commentary: 'Aftrap in het Mijnstadion · Houthalen VV U12 aan de bal!',
     radarEntities: [],
     homePossessionPct: 50,
@@ -992,6 +993,11 @@ export const MatchView: React.FC<MatchViewProps> = ({
                       : 'Trainer Marniq baalt...'}
                   </div>
                 )}
+                {scoreboard.advantageTeam !== null && scoreboard.status === 'playing' && !isCutsceneActive && (
+                  <div className="px-2.5 py-0.5 rounded bg-sky-500/92 border border-white/40 text-[10px] font-extrabold tracking-wider uppercase text-white shadow">
+                    VOORDEEL · {scoreboard.advantageTeam === 'home' ? 'HOU' : scoreboard.opponentShort}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1085,7 +1091,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
                     ? 'Ingooi'
                     : scoreboard.setPiece.type === 'goalkick'
                       ? 'Doelschop'
-                      : 'Keeper heeft de bal'}
+                      : scoreboard.setPiece.type === 'freekick'
+                        ? 'Vrije Schop'
+                        : 'Keeper heeft de bal'}
               </span>
               {scoreboard.setPiece.awaitingPlayer && (
                 <>
@@ -1095,7 +1103,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
                       ? 'Richt · PASS = gooien · SCHOT/LOB = uitstampen'
                       : scoreboard.setPiece.type === 'corner'
                         ? 'Richt in de zestien · Houd LOB/SCHOT/PASS in'
-                        : 'Richt met stick/WASD · Tik of houd PASS in'}
+                        : scoreboard.setPiece.type === 'freekick'
+                          ? 'Richt · Stuur tijdens laden voor curve · SCHOT of PASS'
+                          : 'Richt met stick/WASD · Tik of houd PASS in'}
                   </span>
                 </>
               )}
