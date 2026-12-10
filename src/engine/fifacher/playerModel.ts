@@ -2010,6 +2010,10 @@ export function createFifacherAthlete(
   let tIdle = rng() * 20;
   const idleRate = 0.85 + rng() * 0.3;
   let action: { def: ActionDef; t: number; dur: number } | null = null;
+  let actionBlendTimer = 0;
+  const ACTION_CROSSFADE_DUR = 0.14;
+  let lastActionWeight = 0;
+  let prevActionWeightSnap = 0;
   let lookYaw = 0;
   let lookPitch = 0;
   let gaitSpeed = 0;
@@ -2022,9 +2026,11 @@ export function createFifacherAthlete(
   const _cp = new THREE.Vector3();
 
   const pose: Record<string, number> = {};
+  const prevActionPose: Record<string, number> = {};
   const resetPose = () => {
     for (let i = 0; i < POSE_CHANNELS.length; i++) pose[POSE_CHANNELS[i]] = 0;
   };
+  for (let i = 0; i < POSE_CHANNELS.length; i++) prevActionPose[POSE_CHANNELS[i]] = 0;
   resetPose();
 
   const writePose = () => {
@@ -2054,29 +2060,51 @@ export function createFifacherAthlete(
     playAction(name: FifacherActionName) {
       const def = ACTIONS[name];
       if (!def) return;
+      if (action || actionBlendTimer > 0) {
+        for (let i = 0; i < POSE_CHANNELS.length; i++) {
+          const ch = POSE_CHANNELS[i];
+          prevActionPose[ch] = pose[ch];
+        }
+        prevActionWeightSnap = Math.max(lastActionWeight, 0.35);
+        actionBlendTimer = ACTION_CROSSFADE_DUR;
+      } else {
+        actionBlendTimer = 0;
+        prevActionWeightSnap = 0;
+      }
       action = { def, t: 0, dur: def.dur };
     },
     updatePose(dt, worldX, worldZ, vx, vz, facingSim, ballPos) {
       if (dt <= 0) return;
       const safeDt = clamp(dt, 0.001, 0.05);
+      if (actionBlendTimer > 0) {
+        actionBlendTimer = Math.max(0, actionBlendTimer - safeDt);
+      }
       if (action) {
         action.t += safeDt;
-        if (action.t >= action.dur) action = null;
+        if (action.t >= action.dur) {
+          for (let i = 0; i < POSE_CHANNELS.length; i++) {
+            const ch = POSE_CHANNELS[i];
+            prevActionPose[ch] = pose[ch];
+          }
+          prevActionWeightSnap = lastActionWeight;
+          actionBlendTimer = ACTION_CROSSFADE_DUR * 0.75;
+          action = null;
+        }
       }
 
       group.position.set(worldX, 0, worldZ);
       group.rotation.y = facingSim;
 
       const speed = Math.hypot(vx, vz);
-      gaitSpeed = damp(gaitSpeed, speed, 15, safeDt);
+      gaitSpeed = damp(gaitSpeed, speed, 10.5, safeDt);
       const tr = clamp(wrapPI(facingSim - prevFacing) / safeDt, -10, 10);
-      turnSm = damp(turnSm, tr, 6, safeDt);
+      turnSm = damp(turnSm, tr, 5.2, safeDt);
       prevFacing = facingSim;
 
       const rawAx = clamp((vx - velPrev.x) / safeDt, -22, 22);
       const rawAz = clamp((vz - velPrev.z) / safeDt, -22, 22);
-      accSm.x = damp(accSm.x, rawAx, 4.5, safeDt);
-      accSm.z = damp(accSm.z, rawAz, 4.5, safeDt);
+      accSm.x = damp(accSm.x, rawAx, 4.0, safeDt);
+      accSm.z = damp(accSm.z, rawAz, 4.0, safeDt);
       velPrev.set(vx, 0, vz);
 
       // Project velocity & acceleration onto local forward (+facingSim) and right (-cos, +sin) axes
@@ -2087,8 +2115,8 @@ export function createFifacherAthlete(
       const af = accSm.x * sinF + accSm.z * cosF;
       const al = -accSm.x * cosF + accSm.z * sinF;
 
-      const runK = clamp(gaitSpeed / 6.2, 0, 1);
-      const moveW = smooth01(gaitSpeed / 0.48);
+      const runK = clamp(gaitSpeed / 4.4, 0, 1);
+      const moveW = smooth01(gaitSpeed / 0.42);
       const absFwd = Math.abs(vFwd);
       const absLat = Math.abs(vLat);
       const latRatio = clamp(absLat / Math.max(0.25, absFwd + absLat), 0, 1);
@@ -2098,7 +2126,7 @@ export function createFifacherAthlete(
       const backW = vFwd < -0.28 ? smooth01((-vFwd - 0.25) / 0.85) * sagW : 0;
       const fwdW = Math.max(0, sagW - backW);
 
-      const stepLen = clamp((0.50 + 0.21 * gaitSpeed) * lerp(1, 0.72, latW), 0.48, 1.92) * s;
+      const stepLen = clamp((0.46 + 0.22 * gaitSpeed) * lerp(1, 0.72, latW), 0.44, 1.75) * s;
       if (moveW > 0.001) {
         const phaseDir = latW < 0.5 && backSign < 0 ? -1 : 1;
         phase += phaseDir * TAU * (gaitSpeed / (2 * stepLen)) * safeDt;
@@ -2174,12 +2202,12 @@ export function createFifacherAthlete(
         pose.thighR_z += thighAmp * cR;
 
         // Outside-foot hip abduction during sharp cuts & deceleration plant
-        const cutLat = clamp(turnSm * 0.034 + al * 0.006, -0.18, 0.18) * sagW;
+        const cutLat = clamp(turnSm * 0.042 + al * 0.007, -0.22, 0.22) * sagW;
         pose.thighL_x += cutLat * 0.58;
         pose.thighR_x += cutLat * 0.58;
 
         const kneeSwing = (0.58 + 1.06 * runK) * sagW * lerp(1.0, 0.72, backScale);
-        const stanceFlex = (0.14 + 0.28 * runK) * sagW + clamp(-af * 0.022, 0, 0.18) * sagW;
+        const stanceFlex = (0.14 + 0.28 * runK) * sagW + clamp(-af * 0.026, 0, 0.22) * sagW;
         const swL = Math.pow(Math.max(0, -sL * backSign), 1.20);
         const swR = Math.pow(Math.max(0, -sR * backSign), 1.20);
         pose.shinL_z += -(kneeSwing * swL + stanceFlex * Math.max(0, sL * backSign));
@@ -2194,11 +2222,11 @@ export function createFifacherAthlete(
         pose.footR_z += lerp(swingFootR, -(pose.thighR_z + pose.shinR_z) * 0.84, stR) - pushOffR;
 
         // Braking plant lowers center of gravity realistically
-        const brakeCrouch = clamp(-af * 0.008, 0, 0.055) * sagW;
+        const brakeCrouch = clamp(-af * 0.011, 0, 0.070) * sagW;
         const crouch = legLen * (1 - Math.cos(thighAmp)) * 0.74 + brakeCrouch;
         const bobAmp = (0.011 + 0.024 * runK) * sagW * strideMult;
         pose.hips_py += -crouch + bobAmp * Math.sin(2 * phase + 1.1);
-        pose.hips_pz += sagW * ((1 - runK) * 0.016 * sL + clamp(turnSm * speed * 0.005, -0.035, 0.035));
+        pose.hips_pz += sagW * ((1 - runK) * 0.016 * sL + clamp(turnSm * speed * 0.006, -0.042, 0.042));
 
         // Pelvis & upper torso counter-rotation
         pose.hips_ry += -0.105 * (0.5 + 0.55 * runK) * sagW * cL;
@@ -2206,14 +2234,14 @@ export function createFifacherAthlete(
         pose.chest_y += 0.145 * (0.5 + 0.65 * runK) * sagW * cL;
 
         // Forward drive lean vs backpedal upright/forward chest counterbalance + corner banking
-        const baseLean = (0.06 + 0.24 * runK) * fwdW + 0.08 * backW;
-        const brakeOrAccelLean = clamp(af * 0.044, -0.20, 0.28) * (fwdW / Math.max(0.001, sagW));
-        const bankAngle = clamp(turnSm * speed * 0.046, -0.34, 0.34) * sagW;
-        pose.spine_z += -baseLean * 0.45;
-        pose.chest_z += -baseLean * 0.42;
-        pose.tilt_z += -(baseLean * 0.38 + brakeOrAccelLean);
+        const baseLean = (0.07 + 0.26 * runK) * fwdW + 0.08 * backW;
+        const brakeOrAccelLean = clamp(af * 0.052, -0.24, 0.32) * (fwdW / Math.max(0.001, sagW));
+        const bankAngle = clamp(turnSm * speed * 0.062, -0.40, 0.40) * sagW;
+        pose.spine_z += -baseLean * 0.46;
+        pose.chest_z += -baseLean * 0.44;
+        pose.tilt_z += -(baseLean * 0.40 + brakeOrAccelLean);
         pose.tilt_x += bankAngle;
-        pose.hips_rx += bankAngle * 0.22;
+        pose.hips_rx += bankAngle * 0.28;
 
         // Counter-balanced athletic arm pump (GK keeps gloved hands slightly higher when sweeping/backpedaling)
         const armMult = spec.isGK ? lerp(1.0, 0.38, backScale) : 1.0;
@@ -2254,11 +2282,11 @@ export function createFifacherAthlete(
         pose.thighR_x += -0.12 * latW - shuffleAmp * (0.55 - 0.45 * sLat);
 
         // Lean slightly into the direction of lateral push-off while keeping chest facing ball
-        const latLean = clamp(vLat * 0.042, -0.22, 0.22) * latW;
+        const latLean = clamp(vLat * 0.048, -0.26, 0.26) * latW;
         pose.tilt_x += latLean;
         pose.spine_z += -0.10 * latW;
         pose.chest_z += -0.06 * latW;
-        pose.hips_rx += latLean * 0.25;
+        pose.hips_rx += latLean * 0.28;
 
         // Balance arms (GK keeps gloves forward & ready; outfield jockey spreads arms subtly for balance)
         if (spec.isGK) {
@@ -2274,14 +2302,30 @@ export function createFifacherAthlete(
         }
       }
 
-      // Action overlay
+      // Smooth crossfade from outgoing/interrupted action pose + incoming action overlay
+      if (actionBlendTimer > 0 && prevActionWeightSnap > 0.001) {
+        const outW = smooth01(actionBlendTimer / ACTION_CROSSFADE_DUR) * prevActionWeightSnap;
+        for (let i = 0; i < POSE_CHANNELS.length; i++) {
+          const ch = POSE_CHANNELS[i];
+          pose[ch] = lerp(pose[ch], prevActionPose[ch], outW);
+        }
+      }
+
       let actionWeight = 0;
       if (action) {
         const u = action.t / action.dur;
-        actionWeight = smooth01(u / 0.10) * (1 - smooth01((u - 0.88) / 0.12));
+        const fadeIn = smooth01(u / 0.14);
+        const fadeOut = 1 - smooth01((u - 0.82) / 0.18);
+        actionWeight =
+          actionBlendTimer > 0
+            ? lerp(fadeIn, 1.0, 0.35) * fadeOut
+            : fadeIn * fadeOut;
+        lastActionWeight = actionWeight;
         for (const ch in action.def.tracks) {
           pose[ch] = lerp(pose[ch], sampleTrack(action.def.tracks[ch], u), actionWeight);
         }
+      } else {
+        lastActionWeight = 0;
       }
 
       // Head look toward the ball
@@ -2298,8 +2342,8 @@ export function createFifacherAthlete(
         }
       }
       const hw = action ? lerp(1, action.def.head, actionWeight) : 1;
-      lookYaw = damp(lookYaw, ty * hw, 5.5, safeDt);
-      lookPitch = damp(lookPitch, tp * hw, 5.5, safeDt);
+      lookYaw = damp(lookYaw, ty * hw, 4.2, safeDt);
+      lookPitch = damp(lookPitch, tp * hw, 4.2, safeDt);
       pose.neck_y += lookYaw * 0.35;
       pose.head_y += lookYaw * 0.65;
       pose.neck_z += lookPitch * 0.35;
