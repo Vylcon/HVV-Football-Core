@@ -25,6 +25,7 @@ import {
   FormationId,
   LiveScoreboardState,
   MultiplayerMatchEvent,
+  MultiplayerMode,
   MultiplayerRole,
   MultiplayerSnapshot,
   OpponentTeam,
@@ -43,6 +44,8 @@ interface MatchViewProps {
   mode: 'friendly' | 'tournament';
   stageLabel: string;
   multiplayerRole?: MultiplayerRole | null;
+  multiplayerMode?: MultiplayerMode | null;
+  coopPartnerId?: string | null;
   awayLineup?: AwayMultiplayerLineup | null;
   roomCode?: string | null;
   onUpdateLineup: (starterIds: string[], captainId: string) => void;
@@ -67,6 +70,8 @@ export const MatchView: React.FC<MatchViewProps> = ({
   mode,
   stageLabel,
   multiplayerRole = null,
+  multiplayerMode = null,
+  coopPartnerId = null,
   awayLineup = null,
   roomCode = null,
   onUpdateLineup,
@@ -172,6 +177,13 @@ export const MatchView: React.FC<MatchViewProps> = ({
     }
   };
 
+  const triggerSkillTrickAction = () => {
+    engineRef.current?.triggerSkillTrick();
+    if (multiplayerRole === 'guest' && multiplayerMode === 'coop') {
+      multiplayerSession.sendAction({ kind: 'skill_trick' });
+    }
+  };
+
   const captainProfile = squad.find((p) => p.id === captainId) || squad[0];
 
   const [scoreboard, setScoreboard] = useState<LiveScoreboardState>({
@@ -259,6 +271,8 @@ export const MatchView: React.FC<MatchViewProps> = ({
       difficulty,
       startPaused: multiplayerRole === 'guest' ? false : initialPortrait,
       multiplayerRole,
+      multiplayerMode,
+      coopPartnerId,
       awayLineup,
       onScoreboardUpdate: (next) => setScoreboard(next),
       onSendSnapshot: (snap) => multiplayerSession.sendSnapshot(snap),
@@ -332,7 +346,11 @@ export const MatchView: React.FC<MatchViewProps> = ({
             setLoadingReady(true);
           } else {
             setLoadingProgress(96);
-            setLoadingLabel('Live 1v1 wedstrijd synchroniseren met host...');
+            setLoadingLabel(
+              multiplayerMode === 'coop'
+                ? 'Live Co-Op wedstrijd synchroniseren met host...'
+                : 'Live 1v1 wedstrijd synchroniseren met host...'
+            );
             guestSyncInterval = window.setInterval(() => {
               if (cancelled) return;
               if (engine.hasGuestSync()) {
@@ -553,7 +571,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
       } else if (e.code === 'KeyE' || e.code === 'KeyT') {
         triggerTackleAction();
       } else if (e.code === 'KeyR' || e.code === 'KeyF') {
-        engineRef.current?.triggerSkillTrick();
+        triggerSkillTrickAction();
       } else if (e.code === 'Space') {
         e.preventDefault();
         triggerStartCharge('shot', isLobKeyHeld());
@@ -588,6 +606,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
     awaitingKickoff,
     isPortraitView,
     multiplayerRole,
+    multiplayerMode,
   ]);
 
   // Standard Gamepad API support (Xbox / PlayStation / Nintendo) like FIFAcher
@@ -774,7 +793,11 @@ export const MatchView: React.FC<MatchViewProps> = ({
           <div className="w-full max-w-md rounded-2xl bg-[#121A26]/90 border border-white/15 shadow-2xl p-6 sm:p-8 space-y-6">
             <div className="space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#F4C430]">
-                {mode === 'tournament' ? stageLabel : multiplayerRole ? `1v1 Kamer ${roomCode || ''}` : 'Mijnstadion Matchday'}
+                {mode === 'tournament'
+                  ? stageLabel
+                  : multiplayerRole
+                    ? `${multiplayerMode === 'coop' ? 'Co-Op' : '1v1'} Kamer ${roomCode || ''}`
+                    : 'Mijnstadion Matchday'}
               </p>
               <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
                 Wedstrijd wordt geladen
@@ -963,14 +986,16 @@ export const MatchView: React.FC<MatchViewProps> = ({
                   <ShieldCheck className="w-3.5 h-3.5 text-[#F4C430] shrink-0" />
                   <span className="text-[11px] font-semibold text-[#F4C430] whitespace-nowrap">
                     {multiplayerRole
-                      ? `1v1 ${roomCode || ''} · ${multiplayerRole === 'guest' ? 'Jij: UIT (Blauw)' : 'Jij: THUIS'}`
+                      ? multiplayerMode === 'coop'
+                        ? `Co-Op ${roomCode || ''} · ${multiplayerRole === 'guest' ? 'Speler 2 (Blauw)' : 'Speler 1 (Geel)'}${scoreboard.awayControlledName ? ` · Partner: ${scoreboard.awayControlledName}` : ''}`
+                        : `1v1 ${roomCode || ''} · ${multiplayerRole === 'guest' ? 'Jij: UIT (Blauw)' : 'Jij: THUIS'}`
                       : `C · ${scoreboard.activeCaptainName}`}
                   </span>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                {!multiplayerRole && (
+                {(!multiplayerRole || multiplayerMode === 'coop') && (
                   <div className="px-2 py-0.5 rounded bg-[#0B1018]/88 border border-white/15 text-[10px] font-bold text-slate-200 inline-flex items-center gap-1">
                     <span>{AI_DIFFICULTY_CONFIGS[scoreboard.difficulty].label}</span>
                     <span className="text-slate-500">·</span>
@@ -1068,7 +1093,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
             <div className="px-2.5 py-0.5 rounded bg-[#0B1018]/85 border border-white/10 text-[10px] font-semibold text-[#F4C430] flex items-center gap-1.5">
               <span>
                 {multiplayerRole
-                  ? `1v1 ${roomCode || ''} · ${multiplayerRole === 'guest' ? 'Jij: UIT' : 'Jij: THUIS'}`
+                  ? multiplayerMode === 'coop'
+                    ? `Co-Op ${roomCode || ''} · ${multiplayerRole === 'guest' ? 'Speler 2' : 'Speler 1'}${scoreboard.awayControlledName ? ` (${scoreboard.awayControlledName})` : ''}`
+                    : `1v1 ${roomCode || ''} · ${multiplayerRole === 'guest' ? 'Jij: UIT' : 'Jij: THUIS'}`
                   : `C · ${scoreboard.activeCaptainName}`}
               </span>
               <span className="text-slate-500">·</span>
@@ -1251,7 +1278,11 @@ export const MatchView: React.FC<MatchViewProps> = ({
                         backgroundColor: ent.team === 'home' ? '#00A859' : opponent.primaryColor,
                       }}
                       className={`absolute -translate-x-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full ${
-                        ent.isControlled ? 'ring-2 ring-[#F4C430] scale-125 z-10' : 'border border-black/50'
+                        ent.isControlled
+                          ? 'ring-2 ring-[#F4C430] scale-125 z-10'
+                          : ent.isPartner
+                            ? 'ring-2 ring-sky-400 scale-125 z-10'
+                            : 'border border-black/50'
                       }`}
                     />
                   );
@@ -1372,7 +1403,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
                   onPointerDown={(e) => {
                     e.preventDefault();
                     matchAudio.unlock();
-                    engineRef.current?.triggerSkillTrick();
+                    triggerSkillTrickAction();
                   }}
                   className="px-3 h-11 sm:h-12 rounded-xl bg-gradient-to-r from-[#F4C430] to-amber-400 border-2 border-white text-slate-950 text-[11px] font-extrabold tracking-wide inline-flex items-center gap-1 shadow-xl shadow-[#F4C430]/40 animate-pulse active:scale-95"
                 >
@@ -1514,7 +1545,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
             <div className="flex items-center justify-between border-b border-slate-800 pb-4">
               <div>
                 <p className="text-xs font-semibold text-[#F4C430]">
-                  {mode === 'tournament' ? stageLabel : 'Vriendschappelijke 8v8'} · Kapitein: {scoreboard.activeCaptainName}
+                  {mode === 'tournament' ? stageLabel : stageLabel || 'Vriendschappelijke 8v8'} · Kapitein: {scoreboard.activeCaptainName}
                 </p>
                 <h2 className="font-display text-3xl font-extrabold text-white mt-0.5">
                   {scoreboard.status === 'halftime'

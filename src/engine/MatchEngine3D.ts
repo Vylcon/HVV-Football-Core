@@ -15,6 +15,7 @@ import {
   MultiplayerActionPayload,
   MultiplayerInputPayload,
   MultiplayerMatchEvent,
+  MultiplayerMode,
   MultiplayerRole,
   MultiplayerSnapshot,
   OpponentTeam,
@@ -56,6 +57,8 @@ export interface MatchEngineOptions {
   difficulty?: AiDifficulty;
   startPaused?: boolean;
   multiplayerRole?: MultiplayerRole | null;
+  multiplayerMode?: MultiplayerMode | null;
+  coopPartnerId?: string | null;
   awayLineup?: AwayMultiplayerLineup | null;
   onScoreboardUpdate: (state: LiveScoreboardState) => void;
   onSendSnapshot?: (snapshot: MultiplayerSnapshot) => void;
@@ -421,6 +424,8 @@ export class MatchEngine3D {
   private difficulty: AiDifficulty = 'normal';
   private onScoreboardUpdate: (state: LiveScoreboardState) => void;
   private multiplayerRole: MultiplayerRole | null = null;
+  private multiplayerMode: MultiplayerMode | null = null;
+  private coopPartnerId: string | null = null;
   private awayLineup: AwayMultiplayerLineup | null = null;
   private onSendSnapshot?: (snapshot: MultiplayerSnapshot) => void;
   private onSendEvent?: (event: MultiplayerMatchEvent) => void;
@@ -565,6 +570,8 @@ export class MatchEngine3D {
     this.difficulty = options.difficulty || 'normal';
     this.onScoreboardUpdate = options.onScoreboardUpdate;
     this.multiplayerRole = options.multiplayerRole || null;
+    this.multiplayerMode = options.multiplayerMode || (options.multiplayerRole ? '1v1' : null);
+    this.coopPartnerId = options.coopPartnerId || null;
     this.awayLineup = options.awayLineup || null;
     this.onSendSnapshot = options.onSendSnapshot;
     this.onSendEvent = options.onSendEvent;
@@ -1309,11 +1316,22 @@ export class MatchEngine3D {
       this.players.find((p) => p.team === 'home' && p.slotIndex === 6) ||
       this.players[1];
 
-    const awayCapId = this.awayLineup ? `away-${this.awayLineup.captainId}` : '';
-    this.awayControlledPlayer =
-      this.players.find((p) => p.team === 'away' && p.id === awayCapId && !p.isGK) ||
-      this.players.find((p) => p.team === 'away' && p.slotIndex === 6) ||
-      this.players.find((p) => p.team === 'away' && !p.isGK)!;
+    if (this.isCoop()) {
+      const homeOutfield = this.players.filter((p) => p.team === 'home' && !p.isGK);
+      this.awayControlledPlayer =
+        (this.coopPartnerId
+          ? homeOutfield.find((p) => p.id === this.coopPartnerId && p !== this.controlledPlayer)
+          : undefined) ||
+        homeOutfield.find((p) => p.slotIndex === 7 && p !== this.controlledPlayer) ||
+        homeOutfield.find((p) => p !== this.controlledPlayer) ||
+        this.controlledPlayer;
+    } else {
+      const awayCapId = this.awayLineup ? `away-${this.awayLineup.captainId}` : '';
+      this.awayControlledPlayer =
+        this.players.find((p) => p.team === 'away' && p.id === awayCapId && !p.isGK) ||
+        this.players.find((p) => p.team === 'away' && p.slotIndex === 6) ||
+        this.players.find((p) => p.team === 'away' && !p.isGK)!;
+    }
   }
 
   public updateLineupAndCaptain(
@@ -1411,10 +1429,22 @@ export class MatchEngine3D {
 
     const homeOutfield = this.players.filter((p) => p.team === 'home' && !p.isGK);
     this.controlledPlayer =
-      homeOutfield.find((p) => p.slotIndex === 6) || homeOutfield[0];
-    const awayOutfield = this.players.filter((p) => p.team === 'away' && !p.isGK);
-    this.awayControlledPlayer =
-      awayOutfield.find((p) => p.slotIndex === 6) || awayOutfield[0];
+      homeOutfield.find((p) => p.id === this.captainId) ||
+      homeOutfield.find((p) => p.slotIndex === 6) ||
+      homeOutfield[0];
+    if (this.isCoop()) {
+      this.awayControlledPlayer =
+        (this.coopPartnerId
+          ? homeOutfield.find((p) => p.id === this.coopPartnerId && p !== this.controlledPlayer)
+          : undefined) ||
+        homeOutfield.find((p) => p.slotIndex === 7 && p !== this.controlledPlayer) ||
+        homeOutfield.find((p) => p !== this.controlledPlayer) ||
+        this.controlledPlayer;
+    } else {
+      const awayOutfield = this.players.filter((p) => p.team === 'away' && !p.isGK);
+      this.awayControlledPlayer =
+        awayOutfield.find((p) => p.slotIndex === 6) || awayOutfield[0];
+    }
     this.homePassStreak = 0;
     this.awaitingComboPassReceipt = false;
     this.comboPasserId = null;
@@ -1472,6 +1502,51 @@ export class MatchEngine3D {
     );
   }
 
+  private isCoop(): boolean {
+    return this.multiplayerRole !== null && this.multiplayerMode === 'coop';
+  }
+
+  private is1v1Host(): boolean {
+    return this.multiplayerRole === 'host' && this.multiplayerMode !== 'coop';
+  }
+
+  private getPlayerSeat(actor?: SimPlayer | null): 'local' | 'remote' | null {
+    if (!actor) return null;
+    if (actor === this.controlledPlayer) return 'local';
+    if (this.multiplayerRole !== null && actor === this.awayControlledPlayer) return 'remote';
+    return null;
+  }
+
+  private getInputForActor(actor?: SimPlayer | null): { x: number; z: number } {
+    return this.getPlayerSeat(actor) === 'remote' ? this.remoteMoveInput : this.moveInput;
+  }
+
+  private getSmoothZForActor(actor?: SimPlayer | null): number {
+    return this.getPlayerSeat(actor) === 'remote' ? this.remoteSmoothInputZ : this.smoothInputZ;
+  }
+
+  private assignControlOnPass(passer: SimPlayer, receiver: SimPlayer): void {
+    if (receiver.isGK) return;
+    if (this.isCoop() && passer.team === 'home') {
+      const receiverSeat = this.getPlayerSeat(receiver);
+      if (receiverSeat !== null) {
+        // Receiver is already controlled by Host or Guest; keep both seats distinct
+        return;
+      }
+      if (this.getPlayerSeat(passer) === 'remote') {
+        this.awayControlledPlayer = receiver;
+      } else {
+        this.controlledPlayer = receiver;
+      }
+      return;
+    }
+    if (passer.team === 'home') {
+      this.controlledPlayer = receiver;
+    } else if (this.is1v1Host()) {
+      this.awayControlledPlayer = receiver;
+    }
+  }
+
   public setRemoteInput(input: MultiplayerInputPayload): void {
     if (!this.initialized || this.disposed) return;
     const mag = Math.hypot(input.mx, input.mz);
@@ -1486,14 +1561,20 @@ export class MatchEngine3D {
       if (this.status === 'playing') this.remoteTackleQueued = true;
       return;
     }
+    if (payload.kind === 'skill_trick') {
+      if (this.isCoop()) {
+        this.executeSkillTrickForSeat('remote');
+      }
+      return;
+    }
     if (payload.kind === 'start_charge' && payload.action) {
-      this.startTeamActionCharge('away', payload.action, Boolean(payload.lob));
+      this.startSeatActionCharge('remote', payload.action, Boolean(payload.lob));
     } else if (payload.kind === 'set_lob') {
       if (this.remoteChargeType !== 'none') {
         this.remoteChargeLob = this.remoteChargeType === 'lob' ? true : Boolean(payload.lob);
       }
     } else if (payload.kind === 'release_charge') {
-      this.releaseTeamActionCharge('away', payload.action);
+      this.releaseSeatActionCharge('remote', payload.action);
     }
   }
 
@@ -1544,6 +1625,9 @@ export class MatchEngine3D {
       cm: this.coachMood,
       com: this.commentary,
       hp: Math.round((this.homePossessionTicks / Math.max(1, totalTicks)) * 100),
+      hps: this.homePassStreak,
+      cc: this.comboCharged,
+      mc: this.matchCoinsEarned,
       bx: Number(this.ballPos.x.toFixed(3)),
       by: Number(this.ballPos.y.toFixed(3)),
       bz: Number(this.ballPos.z.toFixed(3)),
@@ -1586,6 +1670,9 @@ export class MatchEngine3D {
     this.commentary = snap.com;
     this.homePossessionTicks = snap.hp;
     this.awayPossessionTicks = Math.max(1, 100 - snap.hp);
+    if (typeof snap.hps === 'number') this.homePassStreak = snap.hps;
+    if (typeof snap.cc === 'boolean') this.comboCharged = snap.cc;
+    if (typeof snap.mc === 'number') this.matchCoinsEarned = snap.mc;
 
     if (snap.grt <= 0) {
       this.goalBanner = null;
@@ -1680,8 +1767,9 @@ export class MatchEngine3D {
       this.cameraShake = 0.24;
       matchAudio.playNetSwish();
       matchAudio.playGoalCelebration();
+      const isMyGoal = this.isCoop() ? evt.team === 'home' : evt.team === 'away';
       matchAudio.speakCommentary(
-        evt.team === 'away'
+        isMyGoal
           ? `GOOOAAAL!! Wat een fenomenale treffer van ${evt.scorerName || 'de spits'}!`
           : `Doelpunt voor ${evt.scorerName || 'Houthalen'}!`,
         true
@@ -1714,6 +1802,16 @@ export class MatchEngine3D {
       };
       this.goalBanner = gEvt;
       this.goalEvents = [...this.goalEvents, gEvt];
+      this.emitHud(true);
+    } else if (evt.type === 'highlight' && evt.label) {
+      this.showHighlightToast(evt.label, evt.sub, evt.tone || 'emerald');
+      if (evt.label.includes('3x PASS COMBO')) {
+        matchAudio.playComboUnlocked();
+      } else if (evt.label.includes('MAGISCHE TRUUK')) {
+        matchAudio.playSkillTrick();
+      } else if (evt.label.includes('SUPERKNAL') || evt.label.includes('SUPERKOPBAL')) {
+        matchAudio.playPowerShotBoom();
+      }
       this.emitHud(true);
     } else if (evt.type === 'pause' && typeof evt.paused === 'boolean') {
       if (this.status !== 'fulltime' && this.status !== 'halftime') {
@@ -1776,15 +1874,18 @@ export class MatchEngine3D {
     if (!this.initialized || this.disposed) return;
     if (this.multiplayerRole === 'guest') {
       if (this.status !== 'playing' || this.goalResetTimer > 0) return;
+      const myTeam: 'home' | 'away' = this.isCoop() ? 'home' : 'away';
       const actor = this.awayControlledPlayer;
       const isInteractiveSetPiece =
-        (this.setPiece.type !== 'none' && this.setPiece.team === 'away') ||
-        this.gkHolder?.team === 'away';
+        (this.setPiece.type !== 'none' &&
+          this.setPiece.team === myTeam &&
+          (!this.isCoop() || this.gkHolder === null)) ||
+        (this.gkHolder?.team === myTeam && (!this.isCoop() || this.gkHolder === actor));
       if (!isInteractiveSetPiece && type === 'pass' && actor) {
         const distBall = Math.hypot(actor.x - this.ballPos.x, actor.z - this.ballPos.z);
         const canReach = distBall < 3.25 && this.ballPos.y < 2.55;
         const canHeadSoon = this.isHeaderApproachable(distBall, actor);
-        const isIncoming = distBall < 5.0 && (this.lastTouchTeam === 'away' || this.ballVel.lengthSq() < 4.5);
+        const isIncoming = distBall < 5.0 && (this.lastTouchTeam === myTeam || this.ballVel.lengthSq() < 4.5);
         if (!canReach && !canHeadSoon && !isIncoming) return;
       }
       this.activeChargeType = type;
@@ -1793,21 +1894,29 @@ export class MatchEngine3D {
       this.emitHud(true);
       return;
     }
-    this.startTeamActionCharge('home', type, isLob);
+    this.startSeatActionCharge('local', type, isLob);
   }
 
-  private startTeamActionCharge(
-    team: 'home' | 'away',
+  private startSeatActionCharge(
+    seat: 'local' | 'remote',
     type: 'shot' | 'pass' | 'through' | 'lob',
     isLob = false
   ): void {
     if (this.status !== 'playing' || this.goalResetTimer > 0) return;
-    if (team === 'home') this.idleInputTimer = 0;
+    if (seat === 'local') this.idleInputTimer = 0;
 
-    const actor = team === 'home' ? this.controlledPlayer : this.awayControlledPlayer;
+    const team: 'home' | 'away' = seat === 'local' || this.isCoop() ? 'home' : 'away';
+    const actor = seat === 'local' ? this.controlledPlayer : this.awayControlledPlayer;
+    const otherHuman = this.isCoop()
+      ? seat === 'local'
+        ? this.awayControlledPlayer
+        : this.controlledPlayer
+      : undefined;
     const isInteractiveSetPiece =
-      (this.setPiece.type !== 'none' && this.setPiece.team === team) ||
-      this.gkHolder?.team === team;
+      (this.setPiece.type !== 'none' &&
+        this.setPiece.team === team &&
+        (!this.isCoop() || !this.setPiece.taker || this.setPiece.taker === actor)) ||
+      (this.gkHolder?.team === team && (!this.isCoop() || this.gkHolder === actor));
 
     if (!isInteractiveSetPiece) {
       const distBall = Math.hypot(actor.x - this.ballPos.x, actor.z - this.ballPos.z);
@@ -1818,12 +1927,12 @@ export class MatchEngine3D {
         (this.lastTouchTeam === team || this.ballVel.lengthSq() < 4.5);
 
       if (type === 'pass' && !canReach && !canHeadSoon && !isTeamIncoming) {
-        const closest = this.findClosestPlayerToBall(team, false, actor);
+        const closest = this.findClosestPlayerToBall(team, false, actor, otherHuman);
         if (closest) {
-          if (team === 'home') this.controlledPlayer = closest;
+          if (seat === 'local') this.controlledPlayer = closest;
           else this.awayControlledPlayer = closest;
         }
-        if (team === 'home') {
+        if (seat === 'local') {
           this.activeChargeType = 'none';
           this.activeChargeLob = false;
           this.chargeLevel = 0;
@@ -1837,7 +1946,7 @@ export class MatchEngine3D {
       }
     }
 
-    if (team === 'home') {
+    if (seat === 'local') {
       this.activeChargeType = type;
       this.activeChargeLob = isLob || type === 'lob';
       this.chargeLevel = 0.08;
@@ -1870,22 +1979,23 @@ export class MatchEngine3D {
       this.emitHud(true);
       return;
     }
-    this.releaseTeamActionCharge('home', expectedType);
+    this.releaseSeatActionCharge('local', expectedType);
   }
 
-  private releaseTeamActionCharge(
-    team: 'home' | 'away',
+  private releaseSeatActionCharge(
+    seat: 'local' | 'remote',
     expectedType?: 'shot' | 'pass' | 'through' | 'lob'
   ): void {
-    const cType = team === 'home' ? this.activeChargeType : this.remoteChargeType;
+    const cType = seat === 'local' ? this.activeChargeType : this.remoteChargeType;
     if (cType === 'none') return;
     if (expectedType && cType !== expectedType) return;
 
+    const team: 'home' | 'away' = seat === 'local' || this.isCoop() ? 'home' : 'away';
     const action = cType;
-    const power = team === 'home' ? this.chargeLevel : this.remoteChargeLevel;
-    const isLob = (team === 'home' ? this.activeChargeLob : this.remoteChargeLob) || action === 'lob';
+    const power = seat === 'local' ? this.chargeLevel : this.remoteChargeLevel;
+    const isLob = (seat === 'local' ? this.activeChargeLob : this.remoteChargeLob) || action === 'lob';
 
-    if (team === 'home') {
+    if (seat === 'local') {
       this.activeChargeType = 'none';
       this.activeChargeLob = false;
       this.chargeLevel = 0;
@@ -1900,8 +2010,13 @@ export class MatchEngine3D {
       return;
     }
 
+    const p = seat === 'local' ? this.controlledPlayer : this.awayControlledPlayer;
+
     if (this.setPiece.type !== 'none') {
-      if (this.setPiece.team === team) {
+      if (
+        this.setPiece.team === team &&
+        (!this.isCoop() || !this.setPiece.taker || this.setPiece.taker === p)
+      ) {
         this.executeSetPieceKick(action, power, isLob);
       }
       this.emitHud(true);
@@ -1909,7 +2024,10 @@ export class MatchEngine3D {
     }
 
     if (this.gkHolder) {
-      if (this.gkHolder.team === team) {
+      if (
+        this.gkHolder.team === team &&
+        (!this.isCoop() || this.gkHolder === p)
+      ) {
         const mode = action === 'pass' && !isLob ? 'throw' : 'punt';
         this.releaseGkDistribution(this.gkHolder, mode, power, isLob);
       }
@@ -1917,10 +2035,9 @@ export class MatchEngine3D {
       return;
     }
 
-    const p = team === 'home' ? this.controlledPlayer : this.awayControlledPlayer;
     const distBall = Math.hypot(p.x - this.ballPos.x, p.z - this.ballPos.z);
     if (this.isBallInHeaderRange(distBall, p)) {
-      if (team === 'home') this.pendingHeader = null;
+      if (seat === 'local') this.pendingHeader = null;
       else this.remotePendingHeader = null;
       if (action === 'pass' || action === 'through') {
         this.executeHeaderPass(p, power, action === 'through');
@@ -1937,7 +2054,7 @@ export class MatchEngine3D {
         power,
         timer: 0.58,
       };
-      if (team === 'home') this.pendingHeader = queued;
+      if (seat === 'local') this.pendingHeader = queued;
       else this.remotePendingHeader = queued;
       this.emitHud(true);
       return;
@@ -1949,7 +2066,7 @@ export class MatchEngine3D {
       const isThrough = action === 'through';
       if (distBall > 3.05 && distBall < 4.75 && this.ballPos.y < 2.0) {
         const queuedPass = { isThrough, isLob, power, timer: 0.44 };
-        if (team === 'home') this.pendingPass = queuedPass;
+        if (seat === 'local') this.pendingPass = queuedPass;
         else this.remotePendingPass = queuedPass;
       } else {
         this.executePlayerPass(power, isThrough, isLob, p);
@@ -1960,7 +2077,7 @@ export class MatchEngine3D {
         this.executeShotOrTackle(power, true, p);
       } else if (distBall > 3.05 && distBall < 4.75 && this.ballPos.y < 2.0) {
         const queuedPass = { isThrough: true, isLob: true, power, timer: 0.44 };
-        if (team === 'home') this.pendingPass = queuedPass;
+        if (seat === 'local') this.pendingPass = queuedPass;
         else this.remotePendingPass = queuedPass;
       } else {
         this.executePlayerPass(power, true, true, p);
@@ -2007,6 +2124,9 @@ export class MatchEngine3D {
       tone,
     };
     this.highlightTimer = 2.6;
+    if (this.isCoop() && this.multiplayerRole === 'host') {
+      this.onSendEvent?.({ type: 'highlight', label, sub, tone });
+    }
   }
 
   private resetHomePassStreak(): void {
@@ -2048,26 +2168,36 @@ export class MatchEngine3D {
 
   public triggerSkillTrick(): void {
     if (!this.initialized || this.disposed) return;
+    if (this.multiplayerRole === 'guest') return;
+    this.executeSkillTrickForSeat('local');
+  }
+
+  private executeSkillTrickForSeat(seat: 'local' | 'remote'): void {
+    if (!this.initialized || this.disposed) return;
     if (this.status !== 'playing' || this.goalResetTimer > 0) return;
     if (this.setPiece.type !== 'none' || this.gkHolder) return;
 
-    const p = this.controlledPlayer;
-    if (!p || p.isGK) return;
+    const p = seat === 'local' ? this.controlledPlayer : this.awayControlledPlayer;
+    if (!p || p.isGK || p.team !== 'home') return;
 
     if (!this.comboCharged) {
-      this.showHighlightToast(
-        `PASS COMBO ${this.homePassStreak}/3`,
-        'Geef 3 passes op rij voor de Magische Truuk!',
-        'sky'
-      );
-      this.emitHud(true);
+      if (seat === 'local') {
+        this.showHighlightToast(
+          `PASS COMBO ${this.homePassStreak}/3`,
+          'Geef 3 passes op rij voor de Magische Truuk!',
+          'sky'
+        );
+        this.emitHud(true);
+      }
       return;
     }
 
     const distBall = Math.hypot(p.x - this.ballPos.x, p.z - this.ballPos.z);
     if (distBall > 2.65 || this.ballPos.y > 1.75) {
-      this.showHighlightToast('TRUUK KLAAR!', 'Loop naar de bal om je Magische Truuk in te zetten!', 'gold');
-      this.emitHud(true);
+      if (seat === 'local') {
+        this.showHighlightToast('TRUUK KLAAR!', 'Loop naar de bal om je Magische Truuk in te zetten!', 'gold');
+        this.emitHud(true);
+      }
       return;
     }
 
@@ -2078,9 +2208,10 @@ export class MatchEngine3D {
     this.tricksCompleted++;
     this.matchCoinsEarned += 15;
 
-    const inMag = Math.hypot(this.moveInput.x, this.moveInput.z);
-    const dirX = inMag > 0.16 ? this.moveInput.x / inMag : Math.sin(p.facing);
-    const dirZ = inMag > 0.16 ? this.moveInput.z / inMag : Math.cos(p.facing);
+    const rawIn = seat === 'local' ? this.moveInput : this.remoteMoveInput;
+    const inMag = Math.hypot(rawIn.x, rawIn.z);
+    const dirX = inMag > 0.16 ? rawIn.x / inMag : Math.sin(p.facing);
+    const dirZ = inMag > 0.16 ? rawIn.z / inMag : Math.cos(p.facing);
 
     p.facing = Math.atan2(dirX, dirZ);
     p.vx = dirX * p.speedBase * 1.74;
@@ -2188,8 +2319,13 @@ export class MatchEngine3D {
     }
   }
 
-  private findClosestPlayerToBall(team: 'home' | 'away', includeGk = false, exclude?: SimPlayer): SimPlayer {
-    return this.findClosestPlayerToPoint(team, this.ballPos.x, this.ballPos.z, includeGk, exclude);
+  private findClosestPlayerToBall(
+    team: 'home' | 'away',
+    includeGk = false,
+    exclude?: SimPlayer,
+    exclude2?: SimPlayer
+  ): SimPlayer {
+    return this.findClosestPlayerToPoint(team, this.ballPos.x, this.ballPos.z, includeGk, exclude, exclude2);
   }
 
   private findClosestPlayerToPoint(
@@ -2198,15 +2334,16 @@ export class MatchEngine3D {
     pz: number,
     includeGk = false,
     exclude?: SimPlayer,
-    exclude2?: SimPlayer
+    exclude2?: SimPlayer,
+    exclude3?: SimPlayer
   ): SimPlayer {
     let best =
-      this.players.find((p) => p.team === team && p !== exclude && p !== exclude2 && (includeGk || !p.isGK)) ||
-      this.players.find((p) => p.team === team && p !== exclude && p !== exclude2) ||
+      this.players.find((p) => p.team === team && p !== exclude && p !== exclude2 && p !== exclude3 && (includeGk || !p.isGK)) ||
+      this.players.find((p) => p.team === team && p !== exclude && p !== exclude2 && p !== exclude3) ||
       this.players.find((p) => p.team === team)!;
     let bestScore = Infinity;
     for (const p of this.players) {
-      if (p.team !== team || p === exclude || p === exclude2) continue;
+      if (p.team !== team || p === exclude || p === exclude2 || p === exclude3) continue;
       if (!includeGk && p.isGK) continue;
       const dx = px - p.x;
       const dz = pz - p.z;
@@ -2261,7 +2398,7 @@ export class MatchEngine3D {
   }
 
   private findBestPassTarget(from: SimPlayer, avoidMarked = false, powerHint = 0.35): SimPlayer | null {
-    const rawIn = from.team === 'home' ? this.moveInput : this.remoteMoveInput;
+    const rawIn = this.getInputForActor(from);
     const inMag = !avoidMarked ? Math.hypot(rawIn.x, rawIn.z) : 0;
     const dirX = inMag > 0.16 ? rawIn.x / inMag : Math.sin(from.facing);
     const dirZ = inMag > 0.16 ? rawIn.z / inMag : Math.cos(from.facing);
@@ -2441,8 +2578,8 @@ export class MatchEngine3D {
       );
       this.passTargetPlayer = target;
       this.passTargetTimer = 1.5;
+      this.assignControlOnPass(actor, target);
       if (actor.team === 'home' && !target.isGK) {
-        this.controlledPlayer = target;
         this.commentary = isThrough
           ? `${actor.name} met een steekpass op ${target.name}!`
           : `Strakke pass van ${actor.name} naar ${target.name}.`;
@@ -2472,7 +2609,7 @@ export class MatchEngine3D {
     if (team === 'home') {
       this.registerHomePassReceipt(p);
     }
-    const rawIn = team === 'home' ? this.moveInput : this.remoteMoveInput;
+    const rawIn = this.getInputForActor(p);
     const target = this.findBestPassTarget(p, false);
     const inputMag = Math.hypot(rawIn.x, rawIn.z);
     let dirX = inputMag > 0.2 ? rawIn.x / inputMag : Math.sin(p.facing);
@@ -2489,8 +2626,7 @@ export class MatchEngine3D {
       if (!target.isGK) {
         this.passTargetPlayer = target;
         this.passTargetTimer = 1.4;
-        if (team === 'home') this.controlledPlayer = target;
-        else this.awayControlledPlayer = target;
+        this.assignControlOnPass(p, target);
       }
     }
 
@@ -2523,8 +2659,8 @@ export class MatchEngine3D {
       this.registerHomePassReceipt(p);
     }
     const attackDir = team === 'home' ? 1 : -1;
-    const rawIn = team === 'home' ? this.moveInput : this.remoteMoveInput;
-    const smoothZ = team === 'home' ? this.smoothInputZ : this.remoteSmoothInputZ;
+    const rawIn = this.getInputForActor(p);
+    const smoothZ = this.getSmoothZForActor(p);
     const isDefensiveHalf = p.x * attackDir < -3.0;
     const isSuper = team === 'home' && !isDefensiveHalf && this.comboCharged;
     const overcharged = !isSuper && power > 0.86;
@@ -2606,7 +2742,7 @@ export class MatchEngine3D {
     const p = actor;
     const team = p.team;
     const attackDir = team === 'home' ? 1 : -1;
-    const rawIn = team === 'home' ? this.moveInput : this.remoteMoveInput;
+    const rawIn = this.getInputForActor(p);
     const distBall = Math.hypot(p.x - this.ballPos.x, p.z - this.ballPos.z);
     if (this.isBallInHeaderRange(distBall, p)) {
       this.executeHeaderPass(p, power, isThrough);
@@ -2616,9 +2752,16 @@ export class MatchEngine3D {
       if (isThrough) {
         this.performSlidingTackle(p);
       } else {
-        const closest = this.findClosestPlayerToBall(team, false, p);
+        const seat = this.getPlayerSeat(p);
+        const otherHuman = this.isCoop()
+          ? seat === 'remote'
+            ? this.controlledPlayer
+            : this.awayControlledPlayer
+          : undefined;
+        const closest = this.findClosestPlayerToBall(team, false, p, otherHuman);
         if (closest) {
-          if (team === 'home') this.controlledPlayer = closest;
+          if (seat === 'remote') this.awayControlledPlayer = closest;
+          else if (team === 'home') this.controlledPlayer = closest;
           else this.awayControlledPlayer = closest;
         }
       }
@@ -2688,8 +2831,7 @@ export class MatchEngine3D {
     if (target && !target.isGK) {
       this.passTargetPlayer = target;
       this.passTargetTimer = isLob ? 2.2 : 1.75;
-      if (team === 'home') this.controlledPlayer = target;
-      else this.awayControlledPlayer = target;
+      this.assignControlOnPass(p, target);
     } else {
       this.passTargetPlayer = null;
       this.passTargetTimer = 0;
@@ -2724,8 +2866,8 @@ export class MatchEngine3D {
       this.registerHomePassReceipt(p);
     }
     const attackDir = team === 'home' ? 1 : -1;
-    const rawIn = team === 'home' ? this.moveInput : this.remoteMoveInput;
-    const smoothZ = team === 'home' ? this.smoothInputZ : this.remoteSmoothInputZ;
+    const rawIn = this.getInputForActor(p);
+    const smoothZ = this.getSmoothZForActor(p);
     const distBall = Math.hypot(p.x - this.ballPos.x, p.z - this.ballPos.z);
 
     if (this.isBallInHeaderRange(distBall, p)) {
@@ -2871,7 +3013,14 @@ export class MatchEngine3D {
         speed = THREE.MathUtils.clamp(d * 0.72 + 4.4, 8.2, 13.4);
         this.passTargetPlayer = target;
         this.passTargetTimer = 1.5;
-        if (gk.team === 'home') this.controlledPlayer = target;
+        if (gk.team === 'home') {
+          if (this.isCoop() && target === this.awayControlledPlayer) {
+            const alt = this.findClosestPlayerToPoint('home', target.x, target.z, false, gk, this.awayControlledPlayer);
+            if (alt) this.controlledPlayer = alt;
+          } else {
+            this.controlledPlayer = target;
+          }
+        }
       }
       this.ballPos.set(gk.x + dirX * 0.65, 1.15, gk.z + dirZ * 0.65);
       this.kickBall(gk, dirX * speed, isLob ? 5.2 : 1.05, dirZ * speed, 0.55, 'pass');
@@ -2890,12 +3039,13 @@ export class MatchEngine3D {
         }
       }
 
-      const aimMag = gk.team === 'home' ? Math.hypot(this.moveInput.x, this.moveInput.z) : 0;
+      const rawIn = this.getInputForActor(gk);
+      const aimMag = gk.team === 'home' || this.is1v1Host() ? Math.hypot(rawIn.x, rawIn.z) : 0;
       let dirX = attackDir;
       let dirZ = target ? THREE.MathUtils.clamp((target.z - gk.z) / 22, -0.45, 0.45) : 0;
       if (aimMag > 0.2) {
-        dirX = attackDir * Math.max(0.55, Math.abs(this.moveInput.x));
-        dirZ = this.moveInput.z * 0.65;
+        dirX = attackDir * Math.max(0.55, Math.abs(rawIn.x));
+        dirZ = rawIn.z * 0.65;
       } else if (target) {
         const dx = target.x + attackDir * 2.5 - gk.x;
         const dz = target.z - gk.z;
@@ -2922,7 +3072,12 @@ export class MatchEngine3D {
         if (receiver) {
           this.passTargetPlayer = receiver;
           this.passTargetTimer = 1.9;
-          this.controlledPlayer = receiver;
+          if (this.isCoop() && receiver === this.awayControlledPlayer) {
+            const alt = this.findClosestPlayerToPoint('home', receiver.x, receiver.z, false, gk, this.awayControlledPlayer);
+            if (alt) this.controlledPlayer = alt;
+          } else {
+            this.controlledPlayer = receiver;
+          }
         }
       }
       this.commentary = `Machtige uittrap van ${gk.name}!`;
@@ -2936,7 +3091,7 @@ export class MatchEngine3D {
     const lineZ = signZ * PITCH_HALF_Z;
 
     const taker = this.findClosestPlayerToPoint(team, clampedX, lineZ, false);
-    const isHumanTeam = team === 'home' || this.multiplayerRole === 'host';
+    const isHumanTeam = team === 'home' || this.is1v1Host();
     this.setPiece = {
       type: 'throwin',
       team,
@@ -2991,10 +3146,12 @@ export class MatchEngine3D {
     this.prevBallPos.copy(this.ballPos);
 
     if (team === 'home') {
-      this.controlledPlayer = taker;
+      if (!(this.isCoop() && taker === this.awayControlledPlayer)) {
+        this.controlledPlayer = taker;
+      }
       this.commentary = `Ingooi voor Houthalen! ${taker.name} staat klaar langs de lijn.`;
     } else {
-      if (this.multiplayerRole === 'host') this.awayControlledPlayer = taker;
+      if (this.is1v1Host()) this.awayControlledPlayer = taker;
       this.commentary = `Ingooi voor ${this.opponent.shortName}.`;
     }
     matchAudio.playWhistle(false);
@@ -3012,7 +3169,7 @@ export class MatchEngine3D {
     const taker =
       outfield.find((p) => p.slotIndex === 4 || p.slotIndex === 5) || outfield[0];
 
-    const isHumanTeam = team === 'home' || this.multiplayerRole === 'host';
+    const isHumanTeam = team === 'home' || this.is1v1Host();
     this.setPiece = {
       type: 'corner',
       team,
@@ -3090,11 +3247,13 @@ export class MatchEngine3D {
     this.prevBallPos.copy(this.ballPos);
 
     if (team === 'home') {
-      this.controlledPlayer = taker;
+      if (!(this.isCoop() && taker === this.awayControlledPlayer)) {
+        this.controlledPlayer = taker;
+      }
       this.commentary = `HOEKSCHOP voor Houthalen! ${taker.name} slingert de bal voor het doel!`;
       matchAudio.speakCommentary(`Hoekschop voor Houthalen! ${taker.name} achter de bal!`);
     } else {
-      if (this.multiplayerRole === 'host') this.awayControlledPlayer = taker;
+      if (this.is1v1Host()) this.awayControlledPlayer = taker;
       this.commentary = `Hoekschop voor ${this.opponent.shortName}. Goed opletten in de zestien!`;
     }
     matchAudio.playWhistle(false);
@@ -3108,7 +3267,7 @@ export class MatchEngine3D {
     const spotZ = this.ballPos.z >= 0 ? 2.2 : -2.2;
     const gk = this.players.find((p) => p.team === team && p.isGK) || this.players.find((p) => p.team === team)!;
 
-    const isHumanTeam = team === 'home' || this.multiplayerRole === 'host';
+    const isHumanTeam = team === 'home' || this.is1v1Host();
     this.setPiece = {
       type: 'goalkick',
       team,
@@ -3157,7 +3316,7 @@ export class MatchEngine3D {
       this.controlledPlayer = gk;
       this.commentary = `Doelschop voor ${gk.name}. Trap de bal ver het veld in!`;
     } else {
-      if (this.multiplayerRole === 'host') this.awayControlledPlayer = gk;
+      if (this.is1v1Host()) this.awayControlledPlayer = gk;
       this.commentary = `Doelschop voor ${this.opponent.shortName}.`;
     }
     this.emitHud(true);
@@ -3194,7 +3353,7 @@ export class MatchEngine3D {
       outfield.reduce((best, cur) => (cur.shootStat > best.shootStat ? cur : best), outfield[0]) ||
       this.players.find((pl) => pl.team === team)!;
 
-    const isHumanTeam = team === 'home' || this.multiplayerRole === 'host';
+    const isHumanTeam = team === 'home' || this.is1v1Host();
     this.setPiece = {
       type: 'freekick',
       team,
@@ -3314,7 +3473,9 @@ export class MatchEngine3D {
     }
 
     if (team === 'home') {
-      this.controlledPlayer = taker;
+      if (!(this.isCoop() && taker === this.awayControlledPlayer)) {
+        this.controlledPlayer = taker;
+      }
       this.commentary = needWall
         ? `Gevaarlijke vrije schop voor Houthalen! ${taker.name} kan over het muurtje krullen!`
         : `Vrije schop voor Houthalen · ${taker.name} zet het spel voort.`;
@@ -3322,7 +3483,7 @@ export class MatchEngine3D {
         matchAudio.speakCommentary(`Gevaarlijke vrije schop voor Houthalen! ${taker.name} achter de bal!`);
       }
     } else {
-      if (this.multiplayerRole === 'host') this.awayControlledPlayer = taker;
+      if (this.is1v1Host()) this.awayControlledPlayer = taker;
       this.commentary = `Overtreding! Vrije schop voor ${this.opponent.shortName}.`;
     }
 
@@ -3346,8 +3507,8 @@ export class MatchEngine3D {
     this.outOfBoundsCooldown = 0.50;
     const attackDir = team === 'home' ? 1 : -1;
     const norm = THREE.MathUtils.clamp(power, 0.28, 1.0);
-    const stickIn = team === 'home' ? this.moveInput : this.remoteMoveInput;
-    const hasStickAim = (team === 'home' || this.multiplayerRole === 'host') && Math.hypot(stickIn.x, stickIn.z) > 0.18;
+    const stickIn = this.getInputForActor(taker);
+    const hasStickAim = (team === 'home' || this.is1v1Host()) && Math.hypot(stickIn.x, stickIn.z) > 0.18;
 
     if (type === 'throwin') {
       const signZ = sp.spotZ >= 0 ? 1 : -1;
@@ -3379,13 +3540,9 @@ export class MatchEngine3D {
       this.kickBall(taker, dirX * spd, 2.5 + norm * 1.6, dirZ * spd, 0.48, 'throw_in');
       taker.touchCooldown = 0.45;
       if (target) {
-        if (team === 'home') {
-          this.passTargetPlayer = target;
-          this.passTargetTimer = 1.5;
-          this.controlledPlayer = target;
-        } else if (this.multiplayerRole === 'host') {
-          this.awayControlledPlayer = target;
-        }
+        this.passTargetPlayer = target;
+        this.passTargetTimer = 1.5;
+        this.assignControlOnPass(taker, target);
       }
       this.commentary = `Ingooi van ${taker.name}!`;
     } else if (type === 'corner') {
@@ -3418,10 +3575,10 @@ export class MatchEngine3D {
         if (headerTarget) {
           this.passTargetPlayer = headerTarget;
           this.passTargetTimer = 2.4;
-          this.controlledPlayer = headerTarget;
+          this.assignControlOnPass(taker, headerTarget);
         }
         this.commentary = `Gevaarlijke hoekschop van ${taker.name} richting het kopgebied!`;
-      } else if (this.multiplayerRole === 'host' && headerTarget) {
+      } else if (this.is1v1Host() && headerTarget) {
         this.awayControlledPlayer = headerTarget;
       }
     } else if (type === 'freekick') {
@@ -3492,13 +3649,9 @@ export class MatchEngine3D {
         this.kickBall(taker, dirX * passSpd, 0.65, dirZ * passSpd, 0.68, 'pass', { topSpin: 1.5 });
         taker.touchCooldown = 0.45;
         if (target && !target.isGK) {
-          if (team === 'home') {
-            this.passTargetPlayer = target;
-            this.passTargetTimer = 1.6;
-            this.controlledPlayer = target;
-          } else if (this.multiplayerRole === 'host') {
-            this.awayControlledPlayer = target;
-          }
+          this.passTargetPlayer = target;
+          this.passTargetTimer = 1.6;
+          this.assignControlOnPass(taker, target);
         }
         this.commentary = `Korte vrije schop van ${taker.name}!`;
       }
@@ -3520,8 +3673,13 @@ export class MatchEngine3D {
       if (team === 'home' && rec) {
         this.passTargetPlayer = rec;
         this.passTargetTimer = 1.8;
-        this.controlledPlayer = rec;
-      } else if (this.multiplayerRole === 'host' && rec) {
+        if (this.isCoop() && rec === this.awayControlledPlayer) {
+          const alt = this.findClosestPlayerToPoint('home', rec.x, rec.z, false, taker, this.awayControlledPlayer);
+          if (alt) this.controlledPlayer = alt;
+        } else {
+          this.controlledPlayer = rec;
+        }
+      } else if (this.is1v1Host() && rec) {
         this.awayControlledPlayer = rec;
       }
       this.commentary = `Doelschop van ${taker.name} ver het middenveld in!`;
@@ -3959,12 +4117,23 @@ export class MatchEngine3D {
       this.ballSpin.set(0, 0, 0);
       const taker = this.setPiece.taker;
       if (taker) {
-        const isTeamHuman = this.setPiece.team === 'home' || isHostMp;
-        const teamInput = this.setPiece.team === 'home' ? this.moveInput : this.remoteMoveInput;
+        const isTeamHuman = this.setPiece.team === 'home' || this.is1v1Host();
+        const takerSeat = this.getPlayerSeat(taker);
+        const teamInput =
+          this.setPiece.team === 'home'
+            ? takerSeat === 'remote'
+              ? this.remoteMoveInput
+              : this.moveInput
+            : this.remoteMoveInput;
         if (isTeamHuman) {
           if (this.setPiece.team === 'home') {
-            this.controlledPlayer = taker;
-            this.passCandidate = this.findBestPassTarget(taker, true);
+            if (takerSeat === 'remote') {
+              this.awayControlledPlayer = taker;
+              this.awayPassCandidate = this.findBestPassTarget(taker, true);
+            } else {
+              this.controlledPlayer = taker;
+              this.passCandidate = this.findBestPassTarget(taker, true);
+            }
           } else {
             this.awayControlledPlayer = taker;
             this.awayPassCandidate = this.findBestPassTarget(taker, true);
@@ -4065,7 +4234,7 @@ export class MatchEngine3D {
       if (gk.team === 'home') {
         this.controlledPlayer = gk;
         this.passCandidate = this.findBestPassTarget(gk, true);
-      } else if (isHostMp) {
+      } else if (this.is1v1Host()) {
         this.awayControlledPlayer = gk;
         this.awayPassCandidate = this.findBestPassTarget(gk, true);
       }
@@ -4144,6 +4313,7 @@ export class MatchEngine3D {
           : null;
 
       if (
+        !this.isCoop() &&
         activeOwner &&
         activeOwner.team === 'away' &&
         !activeOwner.isGK &&
@@ -4153,11 +4323,29 @@ export class MatchEngine3D {
         this.awayControlledPlayer.tackleTimer <= 0
       ) {
         this.awayControlledPlayer = activeOwner;
+      } else if (
+        this.isCoop() &&
+        activeOwner &&
+        activeOwner.team === 'home' &&
+        !activeOwner.isGK &&
+        activeOwner.touchCooldown <= 0 &&
+        activeOwner.kickAnim <= 0.02 &&
+        activeOwner !== this.controlledPlayer &&
+        activeOwner !== this.awayControlledPlayer
+      ) {
+        const dLocal = Math.hypot(this.controlledPlayer.x - activeOwner.x, this.controlledPlayer.z - activeOwner.z);
+        const dRemote = Math.hypot(this.awayControlledPlayer.x - activeOwner.x, this.awayControlledPlayer.z - activeOwner.z);
+        if (dRemote < dLocal && this.awayControlledPlayer.tackleTimer <= 0) {
+          this.awayControlledPlayer = activeOwner;
+        } else if (this.controlledPlayer.tackleTimer <= 0) {
+          this.controlledPlayer = activeOwner;
+        }
       }
     }
 
     if (!homeHasBall && this.controlledPlayer.tackleTimer <= 0) {
-      const closest = this.findClosestPlayerToBall('home', false);
+      const coopPartner = this.isCoop() && isHostMp ? this.awayControlledPlayer : undefined;
+      const closest = this.findClosestPlayerToBall('home', false, coopPartner);
       if (
         closest &&
         Math.hypot(closest.x - this.ballPos.x, closest.z - this.ballPos.z) < 1.85 &&
@@ -4170,7 +4358,7 @@ export class MatchEngine3D {
     this.aiDecisionTimer -= dt;
     const allowAiAction = this.aiDecisionTimer <= 0;
     if (allowAiAction) {
-      this.aiDecisionTimer = this.multiplayerRole
+      this.aiDecisionTimer = this.awayLineup
         ? 0.92
         : this.difficulty === 'easy'
           ? 1.22
@@ -4206,17 +4394,19 @@ export class MatchEngine3D {
       ? activeOwner.team === 'home'
       : this.lastTouchTeam === 'home';
 
-    const awayAnchor = isHostMp ? this.awayControlledPlayer : undefined;
+    const awayAnchor = this.is1v1Host() ? this.awayControlledPlayer : undefined;
+    const coopAnchor = this.isCoop() && isHostMp ? this.awayControlledPlayer : undefined;
     const closestAway = this.findClosestPlayerToPoint('away', ballPredX, ballPredZ, false, awayAnchor);
     const secondAway = this.findClosestPlayerToPoint('away', ballPredX, ballPredZ, false, awayAnchor, closestAway);
-    const closestHomeAi = this.findClosestPlayerToPoint('home', ballPredX, ballPredZ, false, this.controlledPlayer);
+    const closestHomeAi = this.findClosestPlayerToPoint('home', ballPredX, ballPredZ, false, this.controlledPlayer, coopAnchor);
     const secondHomeAi = this.findClosestPlayerToPoint(
       'home',
       ballPredX,
       ballPredZ,
       false,
       this.controlledPlayer,
-      closestHomeAi
+      closestHomeAi,
+      coopAnchor
     );
     const closestAnyHome = this.findClosestPlayerToPoint('home', ballPredX, ballPredZ, false);
 
@@ -4381,9 +4571,11 @@ export class MatchEngine3D {
         } else {
           const inputMag = Math.hypot(pSmX, pSmZ);
           const ballSpeedSq = this.ballVel.x * this.ballVel.x + this.ballVel.z * this.ballVel.z;
-          const teamSide = isLocalHome ? 'home' : 'away';
+          const teamSide = isLocalHome || this.isCoop() ? 'home' : 'away';
+          const myTeamHasBallNow =
+            teamSide === 'home' ? homeHasBall : Boolean(activeOwner && activeOwner.team === 'away');
           const isIncomingPass =
-            ((isLocalHome && !homeHasBall) || (!isLocalHome && (!activeOwner || activeOwner.team !== 'away'))) &&
+            !myTeamHasBallNow &&
             this.lastTouchTeam === teamSide &&
             ballSpeedSq > 1.0 &&
             ((this.passTargetTimer > 0 && p === this.passTargetPlayer) ||
@@ -4658,13 +4850,15 @@ export class MatchEngine3D {
             matchAudio.playGkCatch();
             matchAudio.triggerHaptic(16);
             if (p.team === 'home') {
-              this.controlledPlayer = p;
+              if (!this.isCoop() || p !== this.awayControlledPlayer) {
+                this.controlledPlayer = p;
+              }
               this.matchCoinsEarned += 8;
               this.showHighlightToast('KLEMVAST!', `${p.name} vangt de bal! +8 Munten`, 'emerald');
               this.commentary = `WAT EEN REDDING van ${p.name}! Klemvast! Kies richting en trap uit!`;
               matchAudio.playCrowdCheer();
               matchAudio.speakCommentary(`Wat een wereldredding van ${p.name}!`, true);
-            } else if (isHostMp) {
+            } else if (this.is1v1Host()) {
               this.awayControlledPlayer = p;
               this.commentary = `${p.name} vangt de bal klemvast!`;
             } else {
@@ -4786,10 +4980,17 @@ export class MatchEngine3D {
           const isClosestTeamInterceptor =
             (p.team === 'away' && p === closestAway) ||
             (p.team === 'home' && p === closestAnyHome);
+          const distRemoteToBall =
+            this.isCoop() && isHostMp
+              ? Math.hypot(this.awayControlledPlayer.x - this.ballPos.x, this.awayControlledPlayer.z - this.ballPos.z)
+              : Infinity;
           const isHomeAiPresser =
             p.team === 'home' &&
             p === closestHomeAi &&
-            (!homeInPossession && (distControlledToBall > 2.4 || distBall < distControlledToBall + 0.9));
+            p !== coopAnchor &&
+            !homeInPossession &&
+            ((distControlledToBall > 2.4 && distRemoteToBall > 2.4) ||
+              (distBall < distControlledToBall + 0.9 && distBall < distRemoteToBall + 0.9));
           const isAwayPresser = p.team === 'away' && !myTeamHasBall && p === closestAway;
           const isPassReceiver = isLooseBall && this.passTargetTimer > 0 && p === this.passTargetPlayer;
           const isLooseNearMe =
@@ -4824,7 +5025,7 @@ export class MatchEngine3D {
               destX = THREE.MathUtils.clamp(destX - attackDir * 0.36, -PITCH_HALF_X + 0.8, PITCH_HALF_X - 0.8);
             }
             maxSpdMult =
-              p.team === 'away' && !isHostMp
+              p.team === 'away' && !this.awayLineup
                 ? this.difficulty === 'easy'
                   ? 0.76
                   : this.difficulty === 'hard'
@@ -4836,7 +5037,7 @@ export class MatchEngine3D {
             }
 
             const aiTackleChance =
-              p.team === 'away' && !isHostMp
+              p.team === 'away' && !this.awayLineup
                 ? this.difficulty === 'easy'
                   ? 0.12
                   : this.difficulty === 'hard'
@@ -5210,9 +5411,21 @@ export class MatchEngine3D {
       } else {
         this.resetHomePassStreak();
       }
-      if (p.team === 'home' && p !== this.controlledPlayer && this.controlledPlayer.tackleTimer <= 0) {
-        this.controlledPlayer = p;
-      } else if (isHostMp && p.team === 'away' && p !== this.awayControlledPlayer && this.awayControlledPlayer.tackleTimer <= 0) {
+      if (p.team === 'home') {
+        if (this.isCoop() && isHostMp) {
+          if (p !== this.controlledPlayer && p !== this.awayControlledPlayer) {
+            const dLocal = Math.hypot(this.controlledPlayer.x - p.x, this.controlledPlayer.z - p.z);
+            const dRemote = Math.hypot(this.awayControlledPlayer.x - p.x, this.awayControlledPlayer.z - p.z);
+            if (dRemote < dLocal && this.awayControlledPlayer.tackleTimer <= 0) {
+              this.awayControlledPlayer = p;
+            } else if (this.controlledPlayer.tackleTimer <= 0) {
+              this.controlledPlayer = p;
+            }
+          }
+        } else if (p !== this.controlledPlayer && this.controlledPlayer.tackleTimer <= 0) {
+          this.controlledPlayer = p;
+        }
+      } else if (this.is1v1Host() && p.team === 'away' && p !== this.awayControlledPlayer && this.awayControlledPlayer.tackleTimer <= 0) {
         this.awayControlledPlayer = p;
       }
       if (p.tackleTimer > 0) {
@@ -5561,8 +5774,15 @@ export class MatchEngine3D {
       this.selectionChevron.rotation.y = this.animTime * 2.4;
 
       if (this.comboCharged) {
+        const auraActor =
+          this.isCoop() &&
+          (this.multiplayerRole === 'guest' || this.lastTouchPlayer === this.awayControlledPlayer)
+            ? this.awayControlledPlayer
+            : this.controlledPlayer;
+        const acx = THREE.MathUtils.lerp(auraActor.prevX, auraActor.x, alpha);
+        const acz = THREE.MathUtils.lerp(auraActor.prevZ, auraActor.z, alpha);
         this.comboAuraRing.visible = true;
-        this.comboAuraRing.position.set(cx, 0.032, cz);
+        this.comboAuraRing.position.set(acx, 0.032, acz);
         const auraPulse = 1 + 0.14 * Math.sin(this.animTime * 7.5);
         this.comboAuraRing.scale.set(auraPulse, auraPulse, 1);
       } else {
@@ -5594,10 +5814,16 @@ export class MatchEngine3D {
     if (inCutscene) {
       this.passTargetRing.visible = false;
     } else if (this.setPiece.type === 'corner') {
-      const myTeam: 'home' | 'away' = this.multiplayerRole === 'guest' ? 'away' : 'home';
-      if (this.setPiece.team === myTeam) {
+      const myTeam: 'home' | 'away' =
+        this.multiplayerRole === 'guest' && !this.isCoop() ? 'away' : 'home';
+      const myActor =
+        this.multiplayerRole === 'guest' ? this.awayControlledPlayer : this.controlledPlayer;
+      if (
+        this.setPiece.team === myTeam &&
+        (!this.isCoop() || !this.setPiece.taker || this.setPiece.taker === myActor)
+      ) {
         const stick =
-          this.multiplayerRole === 'host' && this.setPiece.team === 'away'
+          this.multiplayerRole === 'host' && this.setPiece.taker === this.awayControlledPlayer
             ? this.remoteMoveInput
             : this.moveInput;
         const { aimX, aimZ } = this.computeCornerAimTarget(this.setPiece.spotX, stick);
@@ -5898,8 +6124,15 @@ export class MatchEngine3D {
     this.lastHudEmit = now;
 
     const isGuest = this.multiplayerRole === 'guest';
-    const myTeam: 'home' | 'away' = isGuest ? 'away' : 'home';
+    const isCoop = this.isCoop();
+    const myTeam: 'home' | 'away' = isGuest && !isCoop ? 'away' : 'home';
     const myPlayer = isGuest ? this.awayControlledPlayer : this.controlledPlayer;
+    const partnerPlayer =
+      this.multiplayerRole !== null
+        ? isGuest
+          ? this.controlledPlayer
+          : this.awayControlledPlayer
+        : null;
 
     const totalTicks = this.homePossessionTicks + this.awayPossessionTicks;
     const homePossessionPct = Math.round((this.homePossessionTicks / Math.max(1, totalTicks)) * 100);
@@ -5909,8 +6142,10 @@ export class MatchEngine3D {
     );
     const homeHasBall =
       (distBall < 1.9 && this.ballPos.y < 1.45) ||
-      this.gkHolder?.team === myTeam ||
-      (this.setPiece.type !== 'none' && this.setPiece.team === myTeam);
+      (this.gkHolder?.team === myTeam && (!isCoop || this.gkHolder === myPlayer)) ||
+      (this.setPiece.type !== 'none' &&
+        this.setPiece.team === myTeam &&
+        (!isCoop || !this.setPiece.taker || this.setPiece.taker === myPlayer));
     const canHeader =
       this.setPiece.type === 'none' &&
       !this.gkHolder &&
@@ -5924,13 +6159,17 @@ export class MatchEngine3D {
         ? {
             type: this.setPiece.type,
             team: this.setPiece.team,
-            awaitingPlayer: this.setPiece.team === myTeam,
+            awaitingPlayer:
+              this.setPiece.team === myTeam &&
+              (!isCoop || !this.setPiece.taker || this.setPiece.taker === myPlayer),
           }
         : this.gkHolder
           ? {
               type: 'gk_hold' as const,
               team: this.gkHolder.team,
-              awaitingPlayer: this.gkHolder.team === myTeam,
+              awaitingPlayer:
+                this.gkHolder.team === myTeam &&
+                (!isCoop || this.gkHolder === myPlayer),
             }
           : {
               type: 'none' as const,
@@ -5943,6 +6182,7 @@ export class MatchEngine3D {
       z: THREE.MathUtils.clamp(p.z / PITCH_HALF_Z, -1, 1),
       team: p.team,
       isControlled: p === myPlayer,
+      isPartner: isCoop && p === partnerPlayer,
     }));
     radarEntities.push({
       x: THREE.MathUtils.clamp(this.ballPos.x / PITCH_HALF_X, -1, 1),
@@ -5957,8 +6197,8 @@ export class MatchEngine3D {
       totalMatchSeconds: this.totalMatchSeconds,
       half: this.half,
       status: this.status,
-      activeCaptainId: isGuest && this.awayLineup ? this.awayLineup.captainId : this.captainId,
-      activeCaptainName: isGuest && this.awayLineup ? this.awayLineup.captainName : this.getCaptainName(),
+      activeCaptainId: isGuest && !isCoop && this.awayLineup ? this.awayLineup.captainId : this.captainId,
+      activeCaptainName: isGuest && !isCoop && this.awayLineup ? this.awayLineup.captainName : this.getCaptainName(),
       opponentName: this.opponent.name,
       opponentShort: this.opponent.shortName,
       opponentColor: this.opponent.primaryColor,
@@ -5998,7 +6238,8 @@ export class MatchEngine3D {
       tricksCompleted: this.tricksCompleted,
       highlightEvent: this.highlightEvent,
       multiplayerRole: this.multiplayerRole,
-      awayControlledName: this.awayControlledPlayer?.name,
+      multiplayerMode: this.multiplayerMode,
+      awayControlledName: partnerPlayer?.name,
       awayCaptainName: this.awayLineup?.captainName,
     });
   }

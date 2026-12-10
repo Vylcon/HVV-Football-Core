@@ -19,6 +19,9 @@ interface PlayerConfig {
 interface RoomRecord {
   code: string;
   status: 'waiting' | 'ready' | 'playing' | 'finished';
+  mode: '1v1' | 'coop';
+  difficulty: 'easy' | 'normal' | 'hard';
+  opponentId: string;
   durationSeconds: number;
   host: PlayerConfig;
   guest: PlayerConfig | null;
@@ -81,6 +84,9 @@ function serializeRoom(room: RoomRecord) {
   return {
     roomCode: room.code,
     status: room.status,
+    mode: room.mode,
+    difficulty: room.difficulty,
+    opponentId: room.opponentId,
     durationSeconds: room.durationSeconds,
     host: {
       captainId: room.host.captainId,
@@ -111,6 +117,21 @@ function broadcastRoomState(room: RoomRecord): void {
 
 function sanitizeFormation(val: unknown): string {
   return val === '1-2-3-2' || val === '1-3-2-2' || val === '1-2-2-3' ? val : '1-2-3-2';
+}
+
+function sanitizeMode(val: unknown): '1v1' | 'coop' {
+  return val === 'coop' ? 'coop' : '1v1';
+}
+
+function sanitizeDifficulty(val: unknown): 'easy' | 'normal' | 'hard' {
+  return val === 'easy' || val === 'hard' ? val : 'normal';
+}
+
+function sanitizeOpponentId(val: unknown): string {
+  if (typeof val === 'string' && /^[a-z0-9-]{2,32}$/.test(val)) {
+    return val;
+  }
+  return 'krc-genk';
 }
 
 function sanitizeStarters(val: unknown): string[] {
@@ -313,6 +334,9 @@ async function startServer(): Promise<void> {
         const room: RoomRecord = {
           code,
           status: 'waiting',
+          mode: sanitizeMode(msg.mode),
+          difficulty: sanitizeDifficulty(msg.difficulty),
+          opponentId: sanitizeOpponentId(msg.opponentId),
           durationSeconds: Number.isFinite(duration) && duration >= 120 && duration <= 600 ? duration : 300,
           host: {
             token,
@@ -360,7 +384,7 @@ async function startServer(): Promise<void> {
 
         // Reconnect as existing guest or occupy empty guest seat
         if (room.guest && room.guest.token !== token && room.guest.connected) {
-          safeSend(ws, { type: 'error', code: 'ROOM_FULL', message: 'Deze kamer zit al vol (1 tegen 1).' });
+          safeSend(ws, { type: 'error', code: 'ROOM_FULL', message: 'Deze kamer zit al vol (maximaal 2 spelers).' });
           return;
         }
 
@@ -402,8 +426,15 @@ async function startServer(): Promise<void> {
         if (typeof msg.captainName === 'string') target.captainName = msg.captainName.slice(0, 32);
         if (typeof msg.formation === 'string') target.formation = sanitizeFormation(msg.formation);
         if (Array.isArray(msg.starterIds)) target.starterIds = sanitizeStarters(msg.starterIds);
-        if (meta.role === 'host' && typeof msg.durationSeconds === 'number') {
-          room.durationSeconds = Math.max(120, Math.min(600, Math.round(msg.durationSeconds)));
+        if (meta.role === 'host') {
+          if (typeof msg.durationSeconds === 'number') {
+            room.durationSeconds = Math.max(120, Math.min(600, Math.round(msg.durationSeconds)));
+          }
+          if (room.status !== 'playing' && room.status !== 'finished') {
+            if (msg.mode !== undefined) room.mode = sanitizeMode(msg.mode);
+            if (msg.difficulty !== undefined) room.difficulty = sanitizeDifficulty(msg.difficulty);
+            if (msg.opponentId !== undefined) room.opponentId = sanitizeOpponentId(msg.opponentId);
+          }
         }
         target.lastSeen = Date.now();
         broadcastRoomState(room);

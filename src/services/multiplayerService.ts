@@ -9,14 +9,22 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import {
+  AiDifficulty,
   FormationId,
   MultiplayerActionPayload,
   MultiplayerInputPayload,
   MultiplayerMatchEvent,
+  MultiplayerMode,
   MultiplayerRole,
   MultiplayerRoomState,
   MultiplayerSnapshot,
 } from '../types/game';
+
+export interface RoomSettings {
+  mode?: MultiplayerMode;
+  difficulty?: AiDifficulty;
+  opponentId?: string;
+}
 
 interface PlayerSummary {
   captainId: string;
@@ -199,11 +207,11 @@ class MultiplayerSession {
         if (msg.role === 'host' || msg.role === 'guest') {
           this.role = msg.role;
         }
-        this.room = { ...rawRoom, transport: 'ws' };
+        this.room = { ...rawRoom, mode: rawRoom.mode === 'coop' ? 'coop' : '1v1', transport: 'ws' };
         this.callbacks.onRoomState?.(this.room);
       } else if (type === 'match_started') {
         const rawRoom = msg.room as Omit<MultiplayerRoomState, 'transport'>;
-        this.room = { ...rawRoom, transport: 'ws' };
+        this.room = { ...rawRoom, mode: rawRoom.mode === 'coop' ? 'coop' : '1v1', transport: 'ws' };
         this.callbacks.onRoomState?.(this.room);
         this.callbacks.onMatchStarted?.(this.room);
       } else if (type === 'remote_input') {
@@ -266,11 +274,15 @@ class MultiplayerSession {
 
   public async createRoom(
     config: PlayerSummary,
-    durationSeconds: number
+    durationSeconds: number,
+    roomSettings: RoomSettings = {}
   ): Promise<MultiplayerRoomState> {
     this.cleanup();
     this.intentionalClose = false;
     this.lastConfig = config;
+    const mode: MultiplayerMode = roomSettings.mode === 'coop' ? 'coop' : '1v1';
+    const difficulty: AiDifficulty = roomSettings.difficulty || 'normal';
+    const opponentId = roomSettings.opponentId || 'krc-genk';
 
     try {
       const ws = await this.connectWebSocket();
@@ -301,12 +313,15 @@ class MultiplayerSession {
             type: 'create_room',
             token: this.token,
             durationSeconds,
+            mode,
+            difficulty,
+            opponentId,
             ...config,
           })
         );
       });
     } catch {
-      return await this.createWebRtcRoom(config, durationSeconds);
+      return await this.createWebRtcRoom(config, durationSeconds, { mode, difficulty, opponentId });
     }
   }
 
@@ -386,7 +401,16 @@ class MultiplayerSession {
       } else if (type === 'request_sync') {
         this.callbacks.onSyncRequested?.();
       } else if (type === 'match_started' && this.room) {
-        this.room = { ...this.room, status: 'playing' };
+        const mode: MultiplayerMode = msg.mode === 'coop' ? 'coop' : this.room.mode;
+        const difficulty: AiDifficulty =
+          msg.difficulty === 'easy' || msg.difficulty === 'hard' || msg.difficulty === 'normal'
+            ? msg.difficulty
+            : this.room.difficulty || 'normal';
+        const opponentId =
+          typeof msg.opponentId === 'string' && msg.opponentId
+            ? msg.opponentId
+            : this.room.opponentId || 'krc-genk';
+        this.room = { ...this.room, status: 'playing', mode, difficulty, opponentId };
         this.callbacks.onRoomState?.(this.room);
         this.callbacks.onMatchStarted?.(this.room);
       }
@@ -395,7 +419,8 @@ class MultiplayerSession {
 
   private async createWebRtcRoom(
     config: PlayerSummary,
-    durationSeconds: number
+    durationSeconds: number,
+    roomSettings: Required<RoomSettings>
   ): Promise<MultiplayerRoomState> {
     this.transport = 'webrtc';
     this.role = 'host';
@@ -414,6 +439,9 @@ class MultiplayerSession {
     await setDoc(ref, {
       roomCode,
       status: 'waiting',
+      mode: roomSettings.mode,
+      difficulty: roomSettings.difficulty,
+      opponentId: roomSettings.opponentId,
       durationSeconds,
       hostToken: this.token,
       hostCaptainId: config.captainId,
@@ -428,6 +456,9 @@ class MultiplayerSession {
     const initialState: MultiplayerRoomState = {
       roomCode,
       status: 'waiting',
+      mode: roomSettings.mode,
+      difficulty: roomSettings.difficulty,
+      opponentId: roomSettings.opponentId,
       durationSeconds,
       transport: 'webrtc',
       host: { ...config, ready: true, connected: true },
@@ -450,6 +481,9 @@ class MultiplayerSession {
       const nextRoom: MultiplayerRoomState = {
         roomCode,
         status: d.status || 'waiting',
+        mode: d.mode === 'coop' ? 'coop' : '1v1',
+        difficulty: d.difficulty === 'easy' || d.difficulty === 'hard' ? d.difficulty : 'normal',
+        opponentId: typeof d.opponentId === 'string' ? d.opponentId : 'krc-genk',
         durationSeconds: Number(d.durationSeconds || durationSeconds),
         transport: 'webrtc',
         host: {
@@ -519,6 +553,9 @@ class MultiplayerSession {
     const initialState: MultiplayerRoomState = {
       roomCode,
       status: 'ready',
+      mode: d.mode === 'coop' ? 'coop' : '1v1',
+      difficulty: d.difficulty === 'easy' || d.difficulty === 'hard' ? d.difficulty : 'normal',
+      opponentId: typeof d.opponentId === 'string' ? d.opponentId : 'krc-genk',
       durationSeconds: Number(d.durationSeconds || 300),
       transport: 'webrtc',
       host: {
@@ -540,6 +577,9 @@ class MultiplayerSession {
       const nextRoom: MultiplayerRoomState = {
         roomCode,
         status: data.status || 'ready',
+        mode: data.mode === 'coop' ? 'coop' : '1v1',
+        difficulty: data.difficulty === 'easy' || data.difficulty === 'hard' ? data.difficulty : 'normal',
+        opponentId: typeof data.opponentId === 'string' ? data.opponentId : 'krc-genk',
         durationSeconds: Number(data.durationSeconds || 300),
         transport: 'webrtc',
         host: {
@@ -569,10 +609,16 @@ class MultiplayerSession {
     return initialState;
   }
 
-  public async updateConfig(config: PlayerSummary): Promise<void> {
+  public async updateConfig(config: PlayerSummary, roomSettings?: RoomSettings): Promise<void> {
     this.lastConfig = config;
     if (this.transport === 'ws' && this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ type: 'update_config', ...config }));
+      this.ws.send(
+        JSON.stringify({
+          type: 'update_config',
+          ...config,
+          ...(this.role === 'host' && roomSettings ? roomSettings : {}),
+        })
+      );
     } else if (this.transport === 'webrtc' && this.room && this.role) {
       const ref = doc(db, 'multiplayerRooms', this.room.roomCode);
       const patch =
@@ -582,6 +628,9 @@ class MultiplayerSession {
               hostCaptainName: config.captainName,
               hostFormation: config.formation,
               hostStarterIds: config.starterIds.slice(0, 8),
+              ...(roomSettings?.mode ? { mode: roomSettings.mode } : {}),
+              ...(roomSettings?.difficulty ? { difficulty: roomSettings.difficulty } : {}),
+              ...(roomSettings?.opponentId ? { opponentId: roomSettings.opponentId } : {}),
               updatedAt: serverTimestamp(),
             }
           : {
@@ -602,7 +651,12 @@ class MultiplayerSession {
     } else if (this.transport === 'webrtc') {
       const ref = doc(db, 'multiplayerRooms', this.room.roomCode);
       await updateDoc(ref, { status: 'playing', updatedAt: serverTimestamp() }).catch(() => {});
-      this.sendDataChannel({ type: 'match_started' });
+      this.sendDataChannel({
+        type: 'match_started',
+        mode: this.room.mode,
+        difficulty: this.room.difficulty,
+        opponentId: this.room.opponentId,
+      });
       const next = { ...this.room, status: 'playing' as const };
       this.room = next;
       this.callbacks.onMatchStarted?.(next);

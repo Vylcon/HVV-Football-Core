@@ -278,13 +278,17 @@ service cloud.firestore {
         'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'roomCode', 'status', 'durationSeconds', 'hostToken',
+        'roomCode', 'status', 'mode', 'difficulty', 'opponentId',
+        'durationSeconds', 'hostToken',
         'hostCaptainId', 'hostCaptainName', 'hostFormation', 'hostStarterIds',
         'guestToken', 'guestCaptainId', 'guestCaptainName', 'guestFormation', 'guestStarterIds',
         'offerSdp', 'answerSdp', 'createdAt', 'updatedAt'
       ]) &&
       isValidRoomCode(data.roomCode) &&
       data.status in ['waiting', 'ready', 'playing', 'finished'] &&
+      (!('mode' in data) || data.mode in ['1v1', 'coop']) &&
+      (!('difficulty' in data) || data.difficulty in ['easy', 'normal', 'hard']) &&
+      (!('opponentId' in data) || (data.opponentId is string && data.opponentId.size() >= 2 && data.opponentId.size() <= 32 && data.opponentId.matches('^[a-z0-9\\-]+$'))) &&
       data.durationSeconds is int && data.durationSeconds >= 120 && data.durationSeconds <= 600 &&
       isValidId(data.hostToken) &&
       isOfficialU12Player(data.hostCaptainId) &&

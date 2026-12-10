@@ -74,6 +74,7 @@ export interface RadarEntity {
   z: number; // normalized -1..1
   team: 'home' | 'away' | 'ball';
   isControlled?: boolean;
+  isPartner?: boolean;
 }
 
 export interface MatchHighlightToast {
@@ -135,11 +136,14 @@ export interface LiveScoreboardState {
   goalEvents: GoalEvent[];
   playerStats: PlayerMatchStat[];
   multiplayerRole?: MultiplayerRole | null;
+  multiplayerMode?: MultiplayerMode | null;
   awayControlledName?: string;
   awayCaptainName?: string;
 }
 
 export type MultiplayerRole = 'host' | 'guest';
+
+export type MultiplayerMode = '1v1' | 'coop';
 
 export interface MultiplayerParticipant {
   captainId: string;
@@ -153,6 +157,9 @@ export interface MultiplayerParticipant {
 export interface MultiplayerRoomState {
   roomCode: string;
   status: 'waiting' | 'ready' | 'playing' | 'finished';
+  mode: MultiplayerMode;
+  difficulty?: AiDifficulty;
+  opponentId?: string;
   durationSeconds: number;
   transport: 'ws' | 'webrtc';
   host: MultiplayerParticipant;
@@ -166,7 +173,7 @@ export interface MultiplayerInputPayload {
 }
 
 export interface MultiplayerActionPayload {
-  kind: 'start_charge' | 'set_lob' | 'release_charge' | 'tackle';
+  kind: 'start_charge' | 'set_lob' | 'release_charge' | 'tackle' | 'skill_trick';
   action?: 'shot' | 'pass' | 'through' | 'lob';
   lob?: boolean;
 }
@@ -188,8 +195,8 @@ export interface MultiplayerSnapshot {
   hs: number;
   as: number;
   hc: number; // home controlled idx
-  ac: number; // away controlled idx
-  pc: number; // away pass candidate idx (-1 if none)
+  ac: number; // away (1v1) or guest coop partner (coop) controlled idx
+  pc: number; // guest pass candidate idx (-1 if none)
   gk: number; // gkHolder idx (-1 if none)
   spT: 'none' | 'corner' | 'throwin' | 'goalkick' | 'freekick';
   spTeam: 'home' | 'away';
@@ -199,6 +206,9 @@ export interface MultiplayerSnapshot {
   rc: boolean; // remote guest charge active
   rcl: boolean; // remote guest charge lob
   rcp: number; // remote guest charge level
+  hps?: number; // shared homePassStreak (0..3)
+  cc?: boolean; // shared comboCharged
+  mc?: number; // shared matchCoinsEarned
   cm: 'neutral' | 'happy' | 'sad';
   com: string;
   hp: number; // home poss pct
@@ -216,7 +226,17 @@ export interface MultiplayerSnapshot {
 }
 
 export interface MultiplayerMatchEvent {
-  type: 'goal' | 'kick' | 'post' | 'catch' | 'whistle' | 'action' | 'pause' | 'resume_half' | 'skip_cutscene';
+  type:
+    | 'goal'
+    | 'kick'
+    | 'post'
+    | 'catch'
+    | 'whistle'
+    | 'action'
+    | 'pause'
+    | 'resume_half'
+    | 'skip_cutscene'
+    | 'highlight';
   team?: 'home' | 'away';
   scorerId?: string;
   scorerName?: string;
@@ -228,6 +248,9 @@ export interface MultiplayerMatchEvent {
   playerIdx?: number;
   anim?: string;
   paused?: boolean;
+  label?: string;
+  sub?: string;
+  tone?: 'gold' | 'emerald' | 'sky' | 'red';
 }
 
 export interface TournamentMatch {

@@ -282,6 +282,20 @@
           "type": "string",
           "enum": ["waiting", "ready", "playing", "finished"]
         },
+        "mode": {
+          "type": "string",
+          "enum": ["1v1", "coop"]
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "normal", "hard"]
+        },
+        "opponentId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
         "durationSeconds": {
           "type": "integer"
         },

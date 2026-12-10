@@ -52,6 +52,7 @@ import {
   FormationId,
   LeaderboardEntry,
   LiveScoreboardState,
+  MultiplayerMode,
   MultiplayerRole,
   MultiplayerRoomState,
   OpponentTeam,
@@ -72,6 +73,8 @@ interface ActiveMatchConfig {
   homeFormation?: FormationId;
   durationSeconds?: number;
   multiplayerRole?: MultiplayerRole | null;
+  multiplayerMode?: MultiplayerMode | null;
+  coopPartnerId?: string | null;
   awayLineup?: AwayMultiplayerLineup | null;
   roomCode?: string | null;
 }
@@ -406,7 +409,7 @@ export default function App() {
     }
 
     const statsForBoard: LiveScoreboardState =
-      matchInfo.multiplayerRole === 'guest'
+      matchInfo.multiplayerRole === 'guest' && matchInfo.multiplayerMode !== 'coop'
         ? {
             ...finalState,
             homeScore: finalState.awayScore,
@@ -452,6 +455,7 @@ export default function App() {
   const handleMultiplayerMatchStarted = useCallback((room: MultiplayerRoomState) => {
     matchAudio.unlock();
     const role: MultiplayerRole = multiplayerSession.getRole() || 'host';
+    const mpMode: MultiplayerMode = room.mode || '1v1';
     const resolveStarters = (ids: string[], capId: string): PlayerProfile[] => {
       const safe = sanitizeStarterIds(ids, capId);
       return safe
@@ -460,6 +464,37 @@ export default function App() {
     };
 
     const hostStarters = sanitizeStarterIds(room.host.starterIds, room.host.captainId);
+
+    setMultiplayerOpen(false);
+    setDeepLinkRoomCode(null);
+    if (typeof window !== 'undefined' && window.location.search.includes('room=')) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+
+    if (mpMode === 'coop') {
+      const coopOpponent =
+        LIMBURG_OPPONENTS.find((o) => o.id === room.opponentId) || LIMBURG_OPPONENTS[0];
+      const coopDifficulty: AiDifficulty = room.difficulty || 'normal';
+      const coopPartnerId = room.guest?.captainId || null;
+
+      setActiveMatch({
+        mode: 'friendly',
+        opponent: coopOpponent,
+        stageLabel: `Co-Op Kamer ${room.roomCode}`,
+        difficulty: coopDifficulty,
+        homeStarterIds: hostStarters,
+        homeCaptainId: room.host.captainId,
+        homeFormation: room.host.formation,
+        durationSeconds: room.durationSeconds,
+        multiplayerRole: role,
+        multiplayerMode: 'coop',
+        coopPartnerId,
+        awayLineup: null,
+        roomCode: room.roomCode,
+      });
+      return;
+    }
+
     const awayGuest = room.guest || room.host;
     const awayLineup: AwayMultiplayerLineup = {
       starters: resolveStarters(awayGuest.starterIds, awayGuest.captainId),
@@ -479,12 +514,6 @@ export default function App() {
       style: '1v1 Live Tegenstander',
     };
 
-    setMultiplayerOpen(false);
-    setDeepLinkRoomCode(null);
-    if (typeof window !== 'undefined' && window.location.search.includes('room=')) {
-      window.history.replaceState({}, '', window.location.pathname);
-    }
-
     setActiveMatch({
       mode: 'friendly',
       opponent: awayOpponent,
@@ -495,6 +524,7 @@ export default function App() {
       homeFormation: room.host.formation,
       durationSeconds: room.durationSeconds,
       multiplayerRole: role,
+      multiplayerMode: '1v1',
       awayLineup,
       roomCode: room.roomCode,
     });
@@ -529,6 +559,8 @@ export default function App() {
             mode={activeMatch.mode}
             stageLabel={activeMatch.stageLabel}
             multiplayerRole={activeMatch.multiplayerRole || null}
+            multiplayerMode={activeMatch.multiplayerMode || null}
+            coopPartnerId={activeMatch.coopPartnerId || null}
             awayLineup={activeMatch.awayLineup || null}
             roomCode={activeMatch.roomCode || null}
             onUpdateLineup={(nextStarters, nextCap) => {
@@ -638,6 +670,8 @@ export default function App() {
           formation={formation}
           starterIds={starterIds}
           durationSeconds={matchDurationSeconds}
+          difficulty={difficulty}
+          selectedOpponentId={selectedOpponentId}
           onClose={() => {
             setMultiplayerOpen(false);
             setDeepLinkRoomCode(null);
