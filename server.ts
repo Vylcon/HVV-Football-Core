@@ -151,19 +151,19 @@ async function startServer(): Promise<void> {
 
   app.post('/api/commentary-tts', async (req, res) => {
     if (!ttsAi) {
-      res.status(503).json({ error: 'TTS_UNAVAILABLE' });
+      res.status(503).json({ error: 'TTS_UNAVAILABLE', detail: 'GEMINI_API_KEY not configured' });
       return;
     }
 
     const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     const hype =
       req.body?.hype === 'peak' || req.body?.hype === 'high' ? req.body.hype : 'normal';
-    if (!rawText || rawText.length > 240) {
+    if (!rawText || rawText.length > 260) {
       res.status(400).json({ error: 'INVALID_TEXT' });
       return;
     }
 
-    const cacheKey = `${hype}:${rawText}`;
+    const cacheKey = `v2:${hype}:${rawText}`;
     const cached = ttsAudioCache.get(cacheKey);
     if (cached) {
       res.setHeader('Content-Type', 'audio/wav');
@@ -174,57 +174,94 @@ async function startServer(): Promise<void> {
 
     const styleDirection =
       hype === 'peak'
-        ? 'Passionate, ecstatic Flemish/Dutch live television football commentator shouting an unforgettable goal or big chance with genuine stadium emotion, natural breathing, warm resonance, and crisp broadcast pacing — never sped up or robotic'
+        ? 'Warm, fiery Belgian Flemish television football commentator (Sporza/VTM style) roaring with pure stadium euphoria, rich chest resonance, authentic Dutch/Flemish pronunciation, natural breathing and crisp broadcast timing'
         : hype === 'high'
-          ? 'Animated, enthusiastic Flemish/Dutch live television football commentator calling a shot, save, or corner with natural stadium energy and clear broadcast pacing'
-          : 'Warm, articulate Flemish/Dutch live television football commentator describing match action at a relaxed, natural broadcast cadence';
+          ? 'Warm, passionate Belgian Flemish live TV football commentator reacting energetically to a big shot, save, or corner with natural Flemish cadence and rising excitement'
+          : 'Warm, articulate Belgian Flemish live TV football commentator calling match highlights at a natural, human broadcast pace';
 
-    try {
-      const response = await ttsAi.models.generateContent({
-        model: 'gemini-3.8-flash-lite-tts',
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: rawText,
-                speechMetadata: {
-                  style: styleDirection,
-                },
+    const spokenScript =
+      hype === 'peak'
+        ? `<breath> ${rawText}`
+        : rawText;
+
+    const extractWavBase64 = (response: Awaited<ReturnType<typeof ttsAi.models.generateContent>>): string | null => {
+      const parts = response.candidates?.[0]?.content?.parts || [];
+      for (const part of parts) {
+        if (part?.inlineData?.data) {
+          return part.inlineData.data;
+        }
+      }
+      return null;
+    };
+
+    const attemptModels: Array<{ model: string; voiceName: string; useMetadata: boolean }> = [
+      { model: 'gemini-3.8-flash-tts', voiceName: 'Charon', useMetadata: true },
+      { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Fenrir', useMetadata: true },
+      { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Kore', useMetadata: false },
+    ];
+
+    let lastStatus = 502;
+    let lastDetail = 'TTS_FAILED';
+
+    for (const attempt of attemptModels) {
+      try {
+        const promptPart = attempt.useMetadata
+          ? {
+              text: spokenScript,
+              speechMetadata: {
+                style: styleDirection,
               },
-            ],
-          },
-        ],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: 'Fenrir' },
+            }
+          : {
+              text: `[Spreek als een warme, vurige Vlaamse tv-voetbalcommentator] ${rawText}`,
+            };
+
+        const response = await ttsAi.models.generateContent({
+          model: attempt.model,
+          contents: [
+            {
+              role: 'user',
+              parts: [promptPart],
+            },
+          ],
+          config: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: attempt.voiceName },
+              },
             },
           },
-        },
-      });
+        });
 
-      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-      if (!base64Audio) {
-        res.status(502).json({ error: 'EMPTY_AUDIO' });
+        const base64Audio = extractWavBase64(response);
+        if (!base64Audio) {
+          lastDetail = `EMPTY_AUDIO (${attempt.model})`;
+          continue;
+        }
+
+        const wavBuffer = Buffer.from(base64Audio, 'base64');
+        if (ttsAudioCache.size >= TTS_CACHE_MAX) {
+          const oldestKey = ttsAudioCache.keys().next().value;
+          if (oldestKey) ttsAudioCache.delete(oldestKey);
+        }
+        ttsAudioCache.set(cacheKey, wavBuffer);
+
+        res.setHeader('Content-Type', 'audio/wav');
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.send(wavBuffer);
         return;
+      } catch (err: unknown) {
+        const errAny = err as { status?: number; code?: number; message?: string };
+        const msg = errAny?.message || String(err);
+        const code = Number(errAny?.status || errAny?.code || 502);
+        lastStatus = code >= 400 && code < 600 ? code : 502;
+        lastDetail = `${attempt.model}: ${msg}`;
+        console.warn('Gemini TTS commentary attempt failed:', lastDetail);
       }
-
-      const wavBuffer = Buffer.from(base64Audio, 'base64');
-      if (ttsAudioCache.size >= TTS_CACHE_MAX) {
-        const oldestKey = ttsAudioCache.keys().next().value;
-        if (oldestKey) ttsAudioCache.delete(oldestKey);
-      }
-      ttsAudioCache.set(cacheKey, wavBuffer);
-
-      res.setHeader('Content-Type', 'audio/wav');
-      res.setHeader('Cache-Control', 'public, max-age=3600');
-      res.send(wavBuffer);
-    } catch (err) {
-      console.warn('Gemini TTS commentary error:', err instanceof Error ? err.message : err);
-      res.status(502).json({ error: 'TTS_FAILED' });
     }
+
+    res.status(lastStatus).json({ error: 'TTS_FAILED', detail: lastDetail });
   });
 
   if (!IS_PROD) {

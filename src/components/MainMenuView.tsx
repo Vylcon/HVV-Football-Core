@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { ChevronRight, Info, Play, Shield, Trophy, Users } from 'lucide-react';
+import { ChevronRight, Coins, Flame, Info, Play, Shield, Sparkles, Trophy, Users } from 'lucide-react';
 import { assignStartersToFormation, HOUTHALEN_CLUB, LIMBURG_OPPONENTS } from '../data/houthalenSquad';
+import { AI_DIFFICULTY_CONFIGS } from '../services/coinsService';
 import {
+  AiDifficulty,
   FormationId,
   OpponentTeam,
   PlayerProfile,
@@ -18,12 +20,15 @@ interface MainMenuViewProps {
   formation: FormationId;
   selectedOpponentId: string;
   matchMinutes: number;
+  difficulty: AiDifficulty;
+  coinsBalance: number;
   seasonStats: PlayerSeasonStat[];
   onSelectCaptain: (id: string) => void;
   onSelectGoalkeeper: (id: string) => void;
   onSelectOpponent: (id: string) => void;
   onSelectFormation: (formation: FormationId) => void;
   onSelectDuration: (seconds: number) => void;
+  onSelectDifficulty: (difficulty: AiDifficulty) => void;
   onStartFriendly: () => void;
   onOpenTournament: () => void;
   onOpenCards: () => void;
@@ -37,12 +42,15 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
   formation,
   selectedOpponentId,
   matchMinutes,
+  difficulty,
+  coinsBalance,
   seasonStats,
   onSelectCaptain,
   onSelectGoalkeeper,
   onSelectOpponent,
   onSelectFormation,
   onSelectDuration,
+  onSelectDifficulty,
   onStartFriendly,
   onOpenTournament,
   onOpenCards,
@@ -183,6 +191,72 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
                   </button>
                 ))}
               </div>
+            </div>
+          </div>
+
+          {/* AI Difficulty Mode + 3-Pass Combo Power-Up Info Strip */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-stretch">
+            <div className="md:col-span-7 rounded-xl bg-[#0B1018]/90 border border-slate-800 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-300 inline-flex items-center gap-1.5">
+                  <Flame className="w-3.5 h-3.5 text-[#F4C430]" />
+                  AI Niveau &amp; Muntenbeloning
+                </span>
+                <span className="text-[11px] font-mono-num font-bold text-[#F4C430] inline-flex items-center gap-1">
+                  <Coins className="w-3.5 h-3.5" />
+                  {coinsBalance} munten
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="AI Niveau">
+                {(['easy', 'normal', 'hard'] as AiDifficulty[]).map((diffId) => {
+                  const cfg = AI_DIFFICULTY_CONFIGS[diffId];
+                  const selected = difficulty === diffId;
+                  const activeTone =
+                    diffId === 'easy'
+                      ? 'bg-[#00A859] border-emerald-300/60 text-white'
+                      : diffId === 'normal'
+                        ? 'bg-[#F4C430] border-amber-200 text-slate-950'
+                        : 'bg-[#D92B2B] border-red-300/60 text-white';
+                  return (
+                    <button
+                      key={diffId}
+                      type="button"
+                      data-testid={`difficulty-${diffId}`}
+                      onClick={() => onSelectDifficulty(diffId)}
+                      className={`min-h-[44px] px-2 py-1.5 rounded-lg border text-center transition-all flex flex-col items-center justify-center ${
+                        selected
+                          ? `${activeTone} font-bold shadow-md`
+                          : 'bg-[#121A26] border-slate-800 text-slate-300 hover:border-slate-600'
+                      }`}
+                    >
+                      <span className="text-xs leading-tight">{cfg.label}</span>
+                      <span
+                        className={`text-[10px] font-mono-num leading-tight mt-0.5 ${
+                          selected
+                            ? diffId === 'normal'
+                              ? 'text-slate-950 font-semibold'
+                              : 'text-white font-semibold'
+                            : 'text-[#F4C430]'
+                        }`}
+                      >
+                        {cfg.coinMultiplier.toString().replace('.', ',')}x munten
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="md:col-span-5 rounded-xl bg-gradient-to-br from-[#17241B] to-[#0E1621] border border-[#00A859]/35 p-3 flex flex-col justify-center gap-1">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#F4C430]">
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>3x Pass Combo Power-Up</span>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-snug">
+                Geef <strong className="text-white">3 passes op rij</strong> en ontgrendel een{' '}
+                <strong className="text-[#F4C430]">Superknal</strong> (Schot) of{' '}
+                <strong className="text-sky-300">Magische Truuk</strong> (toets R) voor extra munten!
+              </p>
             </div>
           </div>
 

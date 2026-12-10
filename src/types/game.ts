@@ -65,6 +65,8 @@ export interface PlayerMatchStat {
   isCaptain: boolean;
 }
 
+export type AiDifficulty = 'easy' | 'normal' | 'hard';
+
 export type CameraPreset = 'tele' | 'pro' | 'aerial';
 
 export interface RadarEntity {
@@ -74,6 +76,13 @@ export interface RadarEntity {
   isControlled?: boolean;
 }
 
+export interface MatchHighlightToast {
+  id: number;
+  label: string;
+  sub?: string;
+  tone: 'gold' | 'emerald' | 'sky' | 'red';
+}
+
 export interface LiveScoreboardState {
   homeScore: number;
   awayScore: number;
@@ -81,6 +90,7 @@ export interface LiveScoreboardState {
   totalMatchSeconds: number;
   half: 1 | 2;
   status: 'playing' | 'paused' | 'halftime' | 'fulltime';
+  difficulty: AiDifficulty;
   activeCaptainId: string;
   activeCaptainName: string;
   opponentName: string;
@@ -99,6 +109,12 @@ export interface LiveScoreboardState {
   isCutscene: boolean;
   coachMood: 'neutral' | 'happy' | 'sad';
   commentary: string;
+  homePassStreak: number;
+  comboCharged: boolean;
+  matchCoinsEarned: number;
+  combosCompleted: number;
+  tricksCompleted: number;
+  highlightEvent: MatchHighlightToast | null;
   setPiece: {
     type: 'none' | 'corner' | 'throwin' | 'goalkick' | 'gk_hold';
     team: 'home' | 'away';

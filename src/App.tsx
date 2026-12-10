@@ -33,12 +33,20 @@ import {
   syncPendingLocalEntries,
 } from './services/leaderboardService';
 import {
+  addCoinsToBalance,
+  calculateMatchCoins,
+  loadCoinsBalance,
+  loadSavedDifficulty,
+  saveDifficulty,
+} from './services/coinsService';
+import {
   applyMatchResultToTournament,
   createNewTournament,
   loadTournamentState,
   saveTournamentState,
 } from './services/tournamentService';
 import {
+  AiDifficulty,
   AppTab,
   CaptainLeaderboardStat,
   FormationId,
@@ -57,6 +65,7 @@ interface ActiveMatchConfig {
   mode: 'friendly' | 'tournament';
   opponent: OpponentTeam;
   stageLabel: string;
+  difficulty: AiDifficulty;
   tournamentMatchId?: string;
   homeStarterIds?: string[];
   homeCaptainId?: string;
@@ -139,6 +148,8 @@ export default function App() {
   const [starterIds, setStarterIds] = useState<string[]>(initialConfig.starterIds);
   const [selectedOpponentId, setSelectedOpponentId] = useState<string>(LIMBURG_OPPONENTS[0].id);
   const [matchDurationSeconds, setMatchDurationSeconds] = useState<number>(300);
+  const [difficulty, setDifficulty] = useState<AiDifficulty>(() => loadSavedDifficulty());
+  const [coinsBalance, setCoinsBalance] = useState<number>(() => loadCoinsBalance());
 
   const [tournament, setTournament] = useState<TournamentState>(() => loadTournamentState());
   const [activeMatch, setActiveMatch] = useState<ActiveMatchConfig | null>(null);
@@ -347,6 +358,12 @@ export default function App() {
     showToast(`${gkName} gekozen als doelman (DM).`);
   };
 
+  const handleSelectDifficulty = (nextDiff: AiDifficulty) => {
+    matchAudio.playUiSelect();
+    setDifficulty(nextDiff);
+    saveDifficulty(nextDiff);
+  };
+
   const handleStartFriendly = () => {
     matchAudio.unlock();
     const opponent =
@@ -355,6 +372,7 @@ export default function App() {
       mode: 'friendly',
       opponent,
       stageLabel: 'Vriendschappelijke 8v8',
+      difficulty,
     });
   };
 
@@ -368,6 +386,7 @@ export default function App() {
       mode: 'tournament',
       opponent,
       stageLabel,
+      difficulty,
       tournamentMatchId: match.id,
     });
   };
@@ -396,6 +415,14 @@ export default function App() {
           }
         : finalState;
 
+    const coinsBreakdown = calculateMatchCoins(
+      statsForBoard,
+      matchInfo.mode,
+      matchInfo.stageLabel
+    );
+    const updatedCoins = addCoinsToBalance(coinsBreakdown.totalCoins);
+    setCoinsBalance(updatedCoins);
+
     let syncedToCloud = false;
     try {
       const res = await recordMatchResult({
@@ -417,8 +444,8 @@ export default function App() {
     setActiveTab(matchInfo.mode === 'tournament' ? 'tournament' : 'leaderboard');
     showToast(
       syncedToCloud
-        ? `Punten opgeslagen voor Kapitein ${finalState.activeCaptainName} in het Leaderboard!`
-        : 'Geen verbinding — wedstrijd lokaal bewaard en zichtbaar in het overzicht.'
+        ? `+${coinsBreakdown.totalCoins} munten verdiend! Punten opgeslagen voor Kapitein ${finalState.activeCaptainName}.`
+        : `+${coinsBreakdown.totalCoins} munten verdiend! Wedstrijd lokaal bewaard.`
     );
   };
 
@@ -462,6 +489,7 @@ export default function App() {
       mode: 'friendly',
       opponent: awayOpponent,
       stageLabel: `1v1 Kamer ${room.roomCode}`,
+      difficulty: 'normal',
       homeStarterIds: hostStarters,
       homeCaptainId: room.host.captainId,
       homeFormation: room.host.formation,
@@ -497,6 +525,7 @@ export default function App() {
             captainId={activeMatch.homeCaptainId || captainId}
             opponent={activeMatch.opponent}
             matchDurationSeconds={activeMatch.durationSeconds || matchDurationSeconds}
+            difficulty={activeMatch.difficulty}
             mode={activeMatch.mode}
             stageLabel={activeMatch.stageLabel}
             multiplayerRole={activeMatch.multiplayerRole || null}
@@ -520,6 +549,7 @@ export default function App() {
           <>
             <HeaderNav
               activeTab={activeTab}
+              coinsBalance={coinsBalance}
               onSelectTab={(tab) => {
                 setActiveTab(tab);
                 if (tab === 'leaderboard') {
@@ -538,12 +568,15 @@ export default function App() {
                   formation={formation}
                   selectedOpponentId={selectedOpponentId}
                   matchMinutes={matchDurationSeconds}
+                  difficulty={difficulty}
+                  coinsBalance={coinsBalance}
                   seasonStats={playerSeasonStats}
                   onSelectCaptain={handleSelectCaptain}
                   onSelectGoalkeeper={handleSelectGoalkeeper}
                   onSelectOpponent={setSelectedOpponentId}
                   onSelectFormation={handleSelectFormation}
                   onSelectDuration={setMatchDurationSeconds}
+                  onSelectDifficulty={handleSelectDifficulty}
                   onStartFriendly={handleStartFriendly}
                   onOpenTournament={() => setActiveTab('tournament')}
                   onOpenCards={() => setActiveTab('cards')}
@@ -569,6 +602,8 @@ export default function App() {
                 <TournamentView
                   tournament={tournament}
                   captainName={captainName}
+                  difficulty={difficulty}
+                  onSelectDifficulty={handleSelectDifficulty}
                   onPlayTournamentMatch={handlePlayTournamentMatch}
                   onResetTournament={() => {
                     const fresh = createNewTournament();

@@ -6,10 +6,12 @@ import {
   HOUTHALEN_CLUB,
 } from '../data/houthalenSquad';
 import {
+  AiDifficulty,
   CameraPreset,
   FormationId,
   GoalEvent,
   LiveScoreboardState,
+  MatchHighlightToast,
   MultiplayerActionPayload,
   MultiplayerInputPayload,
   MultiplayerMatchEvent,
@@ -20,6 +22,7 @@ import {
   PlayerProfile,
   RadarEntity,
 } from '../types/game';
+import { AI_DIFFICULTY_CONFIGS } from '../services/coinsService';
 import { GOAL_DIMS, PITCH_DIMS, wrapPI } from './fifacher/fifacherUtils';
 import { createFifacherLighting, LightingController } from './fifacher/lightingRig';
 import {
@@ -50,6 +53,7 @@ export interface MatchEngineOptions {
   captainId: string;
   opponent: OpponentTeam;
   totalMatchSeconds: number;
+  difficulty?: AiDifficulty;
   startPaused?: boolean;
   multiplayerRole?: MultiplayerRole | null;
   awayLineup?: AwayMultiplayerLineup | null;
@@ -374,6 +378,7 @@ export class MatchEngine3D {
   private prevHomeTouchPlayer: SimPlayer | null = null;
 
   private selectionRing!: THREE.Mesh;
+  private comboAuraRing!: THREE.Mesh;
   private selectionChevron!: THREE.Mesh;
   private passTargetRing!: THREE.Mesh;
   private awaySelectionRing!: THREE.Mesh;
@@ -400,6 +405,7 @@ export class MatchEngine3D {
   private captainId: string;
   private opponent: OpponentTeam;
   private totalMatchSeconds: number;
+  private difficulty: AiDifficulty = 'normal';
   private onScoreboardUpdate: (state: LiveScoreboardState) => void;
   private multiplayerRole: MultiplayerRole | null = null;
   private awayLineup: AwayMultiplayerLineup | null = null;
@@ -420,6 +426,22 @@ export class MatchEngine3D {
   private goalEvents: GoalEvent[] = [];
   private cameraMode: CameraPreset = 'tele';
   private commentary = 'Aftrap in het Mijnstadion · Houthalen VV U12 aan de bal!';
+  private initialKickoffSpoken = false;
+
+  // 3-Pass Combo Power-Up & Gamification State
+  private homePassStreak = 0;
+  private comboCharged = false;
+  private awaitingComboPassReceipt = false;
+  private comboPasserId: string | null = null;
+  private combosCompleted = 0;
+  private tricksCompleted = 0;
+  private matchCoinsEarned = 0;
+  private highlightEvent: MatchHighlightToast | null = null;
+  private highlightTimer = 0;
+  private highlightSeq = 0;
+  private trickBurstTimer = 0;
+  private trickBurstPlayer: SimPlayer | null = null;
+  private trickSpinRemaining = 0;
 
   // Goal Instant Replay Ring Buffer (120Hz sampled every 2 ticks = 60fps replay)
   private replayRing: ReplayFrame[] = [];
@@ -516,6 +538,7 @@ export class MatchEngine3D {
     this.captainId = options.captainId;
     this.opponent = options.opponent;
     this.totalMatchSeconds = options.totalMatchSeconds;
+    this.difficulty = options.difficulty || 'normal';
     this.onScoreboardUpdate = options.onScoreboardUpdate;
     this.multiplayerRole = options.multiplayerRole || null;
     this.awayLineup = options.awayLineup || null;
@@ -633,6 +656,7 @@ export class MatchEngine3D {
     if (!this.initialStartPaused && this.multiplayerRole !== 'guest') {
       matchAudio.playWhistle(false);
     }
+    matchAudio.prewarmCommentary();
     this.startLoop();
     onProgress?.(100, 'Klaar voor de aftrap!');
     return true;
@@ -720,6 +744,21 @@ export class MatchEngine3D {
     this.selectionRing.rotation.x = -Math.PI / 2;
     this.selectionRing.position.y = 0.025;
     this.scene.add(this.selectionRing);
+
+    const auraGeo = new THREE.RingGeometry(0.74, 0.96, 36);
+    const auraMat = new THREE.MeshBasicMaterial({
+      color: '#F4C430',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    this.comboAuraRing = new THREE.Mesh(auraGeo, auraMat);
+    this.comboAuraRing.rotation.x = -Math.PI / 2;
+    this.comboAuraRing.position.y = 0.032;
+    this.comboAuraRing.visible = false;
+    this.scene.add(this.comboAuraRing);
+    this.disposables.push(auraGeo, auraMat);
 
     const chevGeo = new THREE.ConeGeometry(0.18, 0.28, 4);
     const chevMat = new THREE.MeshStandardMaterial({
@@ -1184,6 +1223,8 @@ export class MatchEngine3D {
         this.scene.add(rig.group);
 
         const scaleRating = this.opponent.rating / 80;
+        const diffCfg = AI_DIFFICULTY_CONFIGS[this.difficulty];
+        const gkMoveFactor = THREE.MathUtils.lerp(1, diffCfg.aiSpeedScale, 0.72);
         const sim: SimPlayer = {
           id: `opp-${idx}`,
           profile: null,
@@ -1203,11 +1244,11 @@ export class MatchEngine3D {
           facing: -Math.PI / 2,
           prevFacing: -Math.PI / 2,
           stamina: 100,
-          speedBase: 3.30 + scaleRating * 1.05,
-          shootStat: 74 * scaleRating,
-          passStat: 75 * scaleRating,
-          defStat: 74 * scaleRating,
-          dribbleStat: 74 * scaleRating,
+          speedBase: (3.30 + scaleRating * 1.05) * (isGK ? gkMoveFactor : diffCfg.aiSpeedScale),
+          shootStat: 74 * scaleRating * diffCfg.aiShotScale,
+          passStat: 75 * scaleRating * diffCfg.aiPressScale,
+          defStat: 74 * scaleRating * diffCfg.aiPressScale,
+          dribbleStat: 74 * scaleRating * diffCfg.aiSpeedScale,
           kickAnim: 0,
           tackleTimer: 0,
           tackleCooldown: 0,
@@ -1323,11 +1364,22 @@ export class MatchEngine3D {
     const awayOutfield = this.players.filter((p) => p.team === 'away' && !p.isGK);
     this.awayControlledPlayer =
       awayOutfield.find((p) => p.slotIndex === 6) || awayOutfield[0];
+    this.homePassStreak = 0;
+    this.awaitingComboPassReceipt = false;
+    this.comboPasserId = null;
+    this.trickBurstTimer = 0;
+    this.trickBurstPlayer = null;
+    this.trickSpinRemaining = 0;
     this.commentary =
       kickoffTeam === 'home'
         ? `Aftrap Houthalen VV U12 · ${this.controlledPlayer.name} brengt de bal in het spel.`
         : `Aftrap voor ${this.opponent.name}!`;
-    matchAudio.speakCommentary(this.commentary);
+    if (!this.initialKickoffSpoken) {
+      this.initialKickoffSpoken = true;
+      if (!this.initialStartPaused) {
+        matchAudio.speakCommentary(`Welkom in het Mijnstadion! ${this.commentary}`);
+      }
+    }
   }
 
   public setMoveInput(x: number, z: number): void {
@@ -1878,6 +1930,140 @@ export class MatchEngine3D {
     this.tackleQueued = true;
   }
 
+  private showHighlightToast(
+    label: string,
+    sub: string | undefined,
+    tone: MatchHighlightToast['tone']
+  ): void {
+    this.highlightSeq++;
+    this.highlightEvent = {
+      id: this.highlightSeq,
+      label,
+      sub,
+      tone,
+    };
+    this.highlightTimer = 2.6;
+  }
+
+  private resetHomePassStreak(): void {
+    this.homePassStreak = 0;
+    this.awaitingComboPassReceipt = false;
+    this.comboPasserId = null;
+  }
+
+  private registerHomePassReceipt(receiver: SimPlayer): void {
+    if (receiver.team !== 'home' || !this.awaitingComboPassReceipt) return;
+    if (receiver.id === this.comboPasserId) return;
+    this.awaitingComboPassReceipt = false;
+    this.comboPasserId = null;
+    if (this.comboCharged) return;
+
+    this.homePassStreak = Math.min(3, this.homePassStreak + 1);
+    if (this.homePassStreak >= 3) {
+      this.comboCharged = true;
+      this.combosCompleted++;
+      this.matchCoinsEarned += 10;
+      matchAudio.playComboUnlocked();
+      matchAudio.triggerHaptic([18, 30, 22]);
+      this.spawnDust(receiver.x, 0.25, receiver.z, 16, 4.0);
+      this.showHighlightToast(
+        '3x PASS COMBO!',
+        'Kies SUPERKNAL (Schot) of MAGISCHE TRUUK (R)! +10 Munten',
+        'gold'
+      );
+      this.commentary = `3x PASS COMBO! ${receiver.name} heeft een SUPERKNAL of MAGISCHE TRUUK klaar!`;
+    } else {
+      this.showHighlightToast(
+        `PASS COMBO ${this.homePassStreak}/3`,
+        this.homePassStreak === 2 ? 'Nog 1 pass voor Power-Up!' : 'Mooie combinatie!',
+        'emerald'
+      );
+    }
+    this.emitHud(true);
+  }
+
+  public triggerSkillTrick(): void {
+    if (!this.initialized || this.disposed) return;
+    if (this.status !== 'playing' || this.goalResetTimer > 0) return;
+    if (this.setPiece.type !== 'none' || this.gkHolder) return;
+
+    const p = this.controlledPlayer;
+    if (!p || p.isGK) return;
+
+    if (!this.comboCharged) {
+      this.showHighlightToast(
+        `PASS COMBO ${this.homePassStreak}/3`,
+        'Geef 3 passes op rij voor de Magische Truuk!',
+        'sky'
+      );
+      this.emitHud(true);
+      return;
+    }
+
+    const distBall = Math.hypot(p.x - this.ballPos.x, p.z - this.ballPos.z);
+    if (distBall > 2.65 || this.ballPos.y > 1.75) {
+      this.showHighlightToast('TRUUK KLAAR!', 'Loop naar de bal om je Magische Truuk in te zetten!', 'gold');
+      this.emitHud(true);
+      return;
+    }
+
+    this.comboCharged = false;
+    this.homePassStreak = 0;
+    this.awaitingComboPassReceipt = false;
+    this.comboPasserId = null;
+    this.tricksCompleted++;
+    this.matchCoinsEarned += 15;
+
+    const inMag = Math.hypot(this.moveInput.x, this.moveInput.z);
+    const dirX = inMag > 0.16 ? this.moveInput.x / inMag : Math.sin(p.facing);
+    const dirZ = inMag > 0.16 ? this.moveInput.z / inMag : Math.cos(p.facing);
+
+    p.facing = Math.atan2(dirX, dirZ);
+    p.vx = dirX * p.speedBase * 1.74;
+    p.vz = dirZ * p.speedBase * 1.74;
+    p.touchCooldown = 0.04;
+    this.trickBurstPlayer = p;
+    this.trickBurstTimer = 0.56;
+    this.trickSpinRemaining = Math.PI * 2;
+
+    this.ballPos.x = p.x + dirX * 0.72;
+    this.ballPos.z = p.z + dirZ * 0.72;
+    this.ballPos.y = Math.max(BALL_RADIUS, this.ballPos.y);
+    this.ballVel.set(dirX * (p.speedBase * 1.72), 0.35, dirZ * (p.speedBase * 1.72));
+
+    let defendersBeaten = 0;
+    for (const opp of this.players) {
+      if (opp.team === 'home' || opp.isGK) continue;
+      const odx = opp.x - p.x;
+      const odz = opp.z - p.z;
+      const od = Math.hypot(odx, odz);
+      if (od < 4.4) {
+        defendersBeaten++;
+        opp.touchCooldown = 0.92;
+        const pushX = od > 0.1 ? odx / od : -dirZ;
+        const pushZ = od > 0.1 ? odz / od : dirX;
+        opp.vx = pushX * 3.8;
+        opp.vz = pushZ * 3.8;
+      }
+    }
+
+    this.addPlayerRating(p.id, 0.35);
+    this.cameraShake = 0.16;
+    this.spawnDust(p.x, 0.1, p.z, 20, 4.8);
+    matchAudio.playSkillTrick();
+    matchAudio.triggerHaptic([20, 35, 25]);
+    this.showHighlightToast(
+      'MAGISCHE TRUUK!',
+      defendersBeaten > 0
+        ? `${p.name} danst voorbij ${defendersBeaten} verdediger${defendersBeaten > 1 ? 's' : ''}! +15 Munten`
+        : `${p.name} scheurt weg met een 360-beweging! +15 Munten`,
+      'sky'
+    );
+    this.commentary = `MAGISCHE TRUUK van ${p.name}! Hij laat de verdediging ter plaatse!`;
+    matchAudio.speakCommentary(`Wat een magische beweging van ${p.name}! Pure klasse!`, true);
+    this.emitHud(true);
+  }
+
   public cycleCameraMode(): CameraPreset {
     if (!this.initialized || this.disposed) return this.cameraMode;
     const order: CameraPreset[] = ['tele', 'pro', 'aerial'];
@@ -1903,7 +2089,8 @@ export class MatchEngine3D {
       this.kickoffWhistlePending = false;
       matchAudio.playWhistle(false);
       this.onSendEvent?.({ type: 'whistle', isLong: false });
-      matchAudio.speakCommentary(this.commentary, true);
+      matchAudio.prewarmCommentary();
+      matchAudio.speakCommentary(`Welkom in het Mijnstadion! ${this.commentary}`, true);
     }
     this.emitMultiplayerSnapshotNow();
     this.emitHud(true);
@@ -2067,13 +2254,27 @@ export class MatchEngine3D {
     const oppGk = this.players.find((pl) => pl.team !== actor.team && pl.isGK);
     const gkZ = oppGk ? oppGk.z : 0;
     const cornerSign = gkZ >= 0 ? -1 : 1;
-    const aimZ = cornerSign * (1.35 + Math.random() * 1.65);
+    const diffCfg = AI_DIFFICULTY_CONFIGS[this.difficulty];
+    const isAiOpponent = actor.team === 'away' && !this.awayLineup;
+    const aimSpread = isAiOpponent
+      ? this.difficulty === 'easy'
+        ? (Math.random() - 0.5) * 2.4
+        : this.difficulty === 'hard'
+          ? 0
+          : (Math.random() - 0.5) * 0.95
+      : 0;
+    const aimZ = THREE.MathUtils.clamp(
+      cornerSign * (1.35 + Math.random() * 1.65) + aimSpread,
+      -GOAL_HALF_Z - 0.5,
+      GOAL_HALF_Z + 0.5
+    );
 
     const sdx = goalX - this.ballPos.x;
     const sdz = aimZ - this.ballPos.z;
     const sd = Math.hypot(sdx, sdz) || 1;
-    const shotSpd = 12.2 + Math.random() * 4.0 + (actor.shootStat - 75) * 0.055;
-    const loft = 1.35 + Math.random() * 2.1;
+    const shotScale = isAiOpponent ? diffCfg.aiShotScale : 1.0;
+    const shotSpd = (12.0 + Math.random() * 3.8 + (actor.shootStat - 75) * 0.05) * shotScale;
+    const loft = 1.3 + Math.random() * 1.9;
 
     this.kickBall(actor, (sdx / sd) * shotSpd, loft, (sdz / sd) * shotSpd, 0.88, 'shoot');
     if (actor.team === 'home') {
@@ -2083,11 +2284,16 @@ export class MatchEngine3D {
       if (st) st.shots++;
       this.addPlayerRating(actor.id, 0.12);
       this.commentary = `${actor.name} haalt uit richting de kruising!`;
-      matchAudio.speakCommentary(this.commentary);
+      if (Math.abs(aimZ) <= GOAL_HALF_Z) {
+        matchAudio.speakCommentary(`${actor.name} haalt uit op doel!`);
+      }
     } else {
       this.awayShots++;
       if (Math.abs(aimZ) <= GOAL_HALF_Z) this.awayShotsOnTarget++;
       this.commentary = `Gevaarlijk schot van ${this.opponent.shortName}!`;
+      if (Math.abs(aimZ) <= GOAL_HALF_Z) {
+        matchAudio.speakCommentary(`Pas op, gevaarlijk schot van ${this.opponent.shortName}!`);
+      }
     }
   }
 
@@ -2166,7 +2372,6 @@ export class MatchEngine3D {
         this.commentary = isThrough
           ? `${actor.name} met een steekpass op ${target.name}!`
           : `Strakke pass van ${actor.name} naar ${target.name}.`;
-        if (isThrough) matchAudio.speakCommentary(this.commentary);
       }
     } else {
       this.passTargetPlayer = null;
@@ -2177,16 +2382,22 @@ export class MatchEngine3D {
 
     if (actor.team === 'home') {
       this.homePasses++;
+      this.awaitingComboPassReceipt = true;
+      this.comboPasserId = actor.id;
       const st = this.playerStatsMap.get(actor.id);
       if (st) st.passes++;
       this.addPlayerRating(actor.id, 0.08);
     } else {
       this.awayPasses++;
+      this.resetHomePassStreak();
     }
   }
 
   private executeHeaderPass(p: SimPlayer, power: number, isThrough: boolean): void {
     const team = p.team;
+    if (team === 'home') {
+      this.registerHomePassReceipt(p);
+    }
     const rawIn = team === 'home' ? this.moveInput : this.remoteMoveInput;
     const target = this.findBestPassTarget(p, false);
     const inputMag = Math.hypot(rawIn.x, rawIn.z);
@@ -2217,26 +2428,32 @@ export class MatchEngine3D {
     this.kickBall(p, dirX * speed, vy, dirZ * speed, 0.78, 'header');
     if (team === 'home') {
       this.homePasses++;
+      this.awaitingComboPassReceipt = true;
+      this.comboPasserId = p.id;
       const st = this.playerStatsMap.get(p.id);
       if (st) st.passes++;
       this.addPlayerRating(p.id, 0.12);
     } else {
       this.awayPasses++;
+      this.resetHomePassStreak();
     }
     matchAudio.triggerHaptic(16);
     this.commentary = target
       ? `Knappe koppass van ${p.name} naar ${target.name}!`
       : `${p.name} kopt de bal door!`;
-    matchAudio.speakCommentary(this.commentary);
   }
 
   private executeHeaderShot(p: SimPlayer, power: number): void {
     const team = p.team;
+    if (team === 'home') {
+      this.registerHomePassReceipt(p);
+    }
     const attackDir = team === 'home' ? 1 : -1;
     const rawIn = team === 'home' ? this.moveInput : this.remoteMoveInput;
     const smoothZ = team === 'home' ? this.smoothInputZ : this.remoteSmoothInputZ;
     const isDefensiveHalf = p.x * attackDir < -3.0;
-    const overcharged = power > 0.86;
+    const isSuper = team === 'home' && !isDefensiveHalf && this.comboCharged;
+    const overcharged = !isSuper && power > 0.86;
     const excess = overcharged ? (power - 0.86) / 0.14 : 0;
     const norm = THREE.MathUtils.clamp(power / 0.82, 0.25, 1.0);
 
@@ -2258,8 +2475,13 @@ export class MatchEngine3D {
       }
       matchAudio.triggerHaptic(18);
       this.commentary = `${p.name} kopt de bal knap weg uit het gevaar!`;
-      matchAudio.speakCommentary(this.commentary);
       return;
+    }
+
+    if (isSuper) {
+      this.comboCharged = false;
+      this.homePassStreak = 0;
+      this.matchCoinsEarned += 15;
     }
 
     const aimInputZ = Math.abs(rawIn.z) > 0.08 ? rawIn.z : smoothZ;
@@ -2269,26 +2491,36 @@ export class MatchEngine3D {
     const dx = attackDir * (PITCH_HALF_X + 0.5) - this.ballPos.x;
     const dz = aimZ + sprayZ - this.ballPos.z;
     const dist = Math.hypot(dx, dz) || 1;
-    const shotSpeed = 11.4 + norm * 6.6 + (p.shootStat - 75) * 0.05;
-    const loft = overcharged ? 4.4 + excess * 3.4 : 0.35 + norm * 1.25;
+    const shotSpeed =
+      (11.4 + norm * 6.6 + (p.shootStat - 75) * 0.05) * (isSuper ? 1.28 : 1.0);
+    const loft = overcharged ? 4.4 + excess * 3.4 : isSuper ? 0.55 : 0.35 + norm * 1.25;
 
     p.facing = Math.atan2(dx, dz);
-    this.kickBall(p, (dx / dist) * shotSpeed, loft, (dz / dist) * shotSpeed, 0.94, 'header');
+    this.kickBall(p, (dx / dist) * shotSpeed, loft, (dz / dist) * shotSpeed, isSuper ? 1.0 : 0.94, 'header');
     if (team === 'home') {
       this.homeShots++;
       if (!overcharged && Math.abs(aimZ) <= GOAL_HALF_Z) this.homeShotsOnTarget++;
       const st = this.playerStatsMap.get(p.id);
       if (st) st.shots++;
-      this.addPlayerRating(p.id, overcharged ? 0.04 : 0.16);
+      this.addPlayerRating(p.id, overcharged ? 0.04 : isSuper ? 0.28 : 0.16);
     } else {
       this.awayShots++;
       if (!overcharged && Math.abs(aimZ) <= GOAL_HALF_Z) this.awayShotsOnTarget++;
     }
-    matchAudio.triggerHaptic(22);
-    this.commentary = overcharged
-      ? `${p.name} kopt net over de lat!`
-      : `KOPBAL van ${p.name} richting doel!`;
-    matchAudio.speakCommentary(this.commentary);
+    matchAudio.triggerHaptic(isSuper ? [25, 25, 35] : 22);
+    if (isSuper) {
+      this.cameraShake = 0.26;
+      this.spawnDust(this.ballPos.x, this.ballPos.y, this.ballPos.z, 16, 4.2);
+      matchAudio.playPowerShotBoom();
+      this.showHighlightToast('SUPERKOPBAL!', `${p.name} hamert 'm keihard binnen! +15 Munten`, 'red');
+      this.commentary = `WAT EEN SUPERKOPBAL van ${p.name}!!`;
+      matchAudio.speakCommentary(`Wat een gigantische kopbal van ${p.name}!`, true);
+    } else {
+      this.commentary = overcharged
+        ? `${p.name} kopt net over de lat!`
+        : `KOPBAL van ${p.name} richting doel!`;
+      if (!overcharged) matchAudio.speakCommentary(this.commentary, true);
+    }
   }
 
   private executePlayerPass(
@@ -2389,16 +2621,21 @@ export class MatchEngine3D {
       this.passTargetTimer = 0;
     }
 
+    if (team === 'home') {
+      this.registerHomePassReceipt(p);
+    }
     this.kickBall(p, dirX * speed, vy, dirZ * speed, 0.65, 'pass');
     if (team === 'home') {
       this.homePasses++;
+      this.awaitingComboPassReceipt = true;
+      this.comboPasserId = p.id;
       const st = this.playerStatsMap.get(p.id);
       if (st) st.passes++;
       this.addPlayerRating(p.id, 0.08);
     } else {
       this.awayPasses++;
+      this.resetHomePassStreak();
     }
-    if (isLob || isThrough) matchAudio.speakCommentary(this.commentary);
   }
 
   private executeShotOrTackle(
@@ -2408,6 +2645,9 @@ export class MatchEngine3D {
   ): void {
     const p = actor;
     const team = p.team;
+    if (team === 'home') {
+      this.registerHomePassReceipt(p);
+    }
     const attackDir = team === 'home' ? 1 : -1;
     const rawIn = team === 'home' ? this.moveInput : this.remoteMoveInput;
     const smoothZ = team === 'home' ? this.smoothInputZ : this.remoteSmoothInputZ;
@@ -2419,11 +2659,30 @@ export class MatchEngine3D {
     }
 
     if (distBall < 2.45 && this.ballPos.y < 2.25) {
+      const isSuper = team === 'home' && this.comboCharged;
+      if (isSuper) {
+        this.comboCharged = false;
+        this.homePassStreak = 0;
+        this.awaitingComboPassReceipt = false;
+        this.comboPasserId = null;
+        this.matchCoinsEarned += 15;
+      }
+
       const aimInputZ = Math.abs(rawIn.z) > 0.08 ? rawIn.z : smoothZ;
-      const aimZ = THREE.MathUtils.clamp(aimInputZ * 3.1, -3.1, 3.1);
-      const overcharged = power > 0.84;
-      const excess = overcharged ? (power - 0.84) / 0.16 : 0;
-      const sprayZ = overcharged ? (Math.random() - 0.5) * (1.8 + excess * 3.0) : 0;
+      let aimZ = THREE.MathUtils.clamp(aimInputZ * 3.1, -3.1, 3.1);
+      if (isSuper && Math.abs(aimInputZ) < 0.14) {
+        const oppGk = this.players.find((pl) => pl.team !== team && pl.isGK);
+        const cornerSign = (oppGk?.z ?? 0) >= 0 ? -1 : 1;
+        aimZ = cornerSign * 2.55;
+      }
+
+      const overcharged = !isSuper && power > (isLob ? 0.80 : 0.84);
+      const excess = overcharged ? (power - 0.82) / 0.18 : 0;
+      const nearOpp = this.findNearestOpponentInfo(p.x, p.z, team);
+      const pressureJitter = nearOpp.dist < 2.4 && !isSuper ? (Math.random() - 0.5) * 1.1 : 0;
+      const sprayZ = overcharged
+        ? (Math.random() - 0.5) * (2.0 + excess * 3.0)
+        : pressureJitter;
 
       const dx = attackDir * (PITCH_HALF_X + 0.5) - this.ballPos.x;
       const dz = aimZ + sprayZ - this.ballPos.z;
@@ -2432,25 +2691,38 @@ export class MatchEngine3D {
       let shotSpeed: number;
       let loft: number;
 
-      if (isLob) {
+      if (isLob && !isSuper) {
         if (overcharged) {
           shotSpeed = 12.8 + excess * 3.8;
           const tFlight = THREE.MathUtils.clamp(dist / (shotSpeed * 0.9), 0.6, 1.4);
-          const targetY = 3.0 + excess * 2.2;
+          const targetY = 3.1 + excess * 2.3;
           loft = (targetY - this.ballPos.y + 0.5 * 18.5 * tFlight * tFlight) / tFlight;
           this.commentary = `Te lang ingehouden! De lob van ${p.name} vliegt over!`;
         } else {
-          const norm = THREE.MathUtils.clamp(power / 0.82, 0.15, 1.0);
-          shotSpeed = 8.2 + norm * 4.4;
-          const tFlight = THREE.MathUtils.clamp(dist / Math.max(6.0, shotSpeed * 0.90), 0.62, 1.50);
-          const targetY = norm < 0.30 ? 1.18 : 1.68;
+          // Realistic lob physics: close 1v1 chips drop neatly behind an out-of-goal GK,
+          // while long-range lobs lose arc precision and hang up for the keeper to catch/tip.
+          const norm = THREE.MathUtils.clamp(power / 0.80, 0.18, 1.0);
+          const isLongLob = dist > 14.0;
+          shotSpeed = (isLongLob ? 10.6 : 8.6) + norm * 4.5;
+          const tFlight = THREE.MathUtils.clamp(dist / Math.max(6.4, shotSpeed * 0.92), 0.58, 1.48);
+          const targetY = isLongLob ? 2.15 + norm * 0.65 : norm < 0.30 ? 1.15 : 1.72;
           loft = (targetY - this.ballPos.y + 0.5 * 18.5 * tFlight * tFlight) / tFlight;
-          this.commentary = `Prachtige stiftbal van ${p.name} over de keeper!`;
+          this.commentary = `Stiftbal van ${p.name} richting doel!`;
         }
       } else if (overcharged) {
         shotSpeed = 17.5 + excess * 4.8;
         loft = 4.6 + excess * 5.0;
         this.commentary = `Veel te hard! ${p.name} schiet hoog over het doel!`;
+      } else if (isSuper) {
+        const norm = THREE.MathUtils.clamp(power / 0.85, 0.55, 1.0);
+        shotSpeed = (16.4 + norm * 5.2 + (p.shootStat - 75) * 0.06) * 1.18;
+        loft = isLob ? 3.2 : 1.15 + norm * 0.95;
+        this.cameraShake = 0.28;
+        this.spawnDust(this.ballPos.x, this.ballPos.y, this.ballPos.z, 18, 4.5);
+        matchAudio.playPowerShotBoom();
+        matchAudio.triggerHaptic([26, 28, 40]);
+        this.showHighlightToast('SUPERKNAL!!', `${p.name} vuurt een raket af! +15 Munten`, 'red');
+        this.commentary = `SUPERKNAL VAN ${p.name}!! Wat een snoeiharde pegel!!`;
       } else {
         const norm = THREE.MathUtils.clamp(power / 0.82, 0.12, 1.0);
         shotSpeed = 9.4 + norm * 7.2 + (p.shootStat - 75) * 0.055;
@@ -2466,7 +2738,7 @@ export class MatchEngine3D {
         (dx / dist) * shotSpeed,
         loft,
         (dz / dist) * shotSpeed,
-        overcharged ? 1.0 : 0.92,
+        isSuper || overcharged ? 1.0 : 0.92,
         'shoot'
       );
       if (team === 'home') {
@@ -2474,12 +2746,16 @@ export class MatchEngine3D {
         if (!overcharged && Math.abs(aimZ) <= GOAL_HALF_Z) this.homeShotsOnTarget++;
         const st = this.playerStatsMap.get(p.id);
         if (st) st.shots++;
-        this.addPlayerRating(p.id, overcharged ? 0.02 : 0.12);
+        this.addPlayerRating(p.id, overcharged ? 0.02 : isSuper ? 0.25 : 0.12);
       } else {
         this.awayShots++;
         if (!overcharged && Math.abs(aimZ) <= GOAL_HALF_Z) this.awayShotsOnTarget++;
       }
-      matchAudio.speakCommentary(this.commentary);
+      if (isSuper) {
+        matchAudio.speakCommentary(`SUPERKNAL van ${p.name}!! Wat een kanonschot!`, true);
+      } else if (!overcharged && Math.abs(aimZ) <= GOAL_HALF_Z && (!isLob || dist <= 16.5)) {
+        matchAudio.speakCommentary(this.commentary);
+      }
     } else {
       this.performSlidingTackle(p);
     }
@@ -2633,7 +2909,6 @@ export class MatchEngine3D {
     if (team === 'home') {
       this.controlledPlayer = taker;
       this.commentary = `Ingooi voor Houthalen! ${taker.name} staat klaar langs de lijn.`;
-      matchAudio.speakCommentary(this.commentary);
     } else {
       if (this.multiplayerRole === 'host') this.awayControlledPlayer = taker;
       this.commentary = `Ingooi voor ${this.opponent.shortName}.`;
@@ -2878,13 +3153,14 @@ export class MatchEngine3D {
       matchAudio.triggerHaptic(18);
       const headerTarget = this.findClosestPlayerToPoint(team, aimX, aimZ, false, taker);
       if (team === 'home') {
+        this.awaitingComboPassReceipt = true;
+        this.comboPasserId = taker.id;
         if (headerTarget) {
           this.passTargetPlayer = headerTarget;
           this.passTargetTimer = 2.4;
           this.controlledPlayer = headerTarget;
         }
         this.commentary = `Gevaarlijke hoekschop van ${taker.name} richting het kopgebied!`;
-        matchAudio.speakCommentary(this.commentary);
       } else if (this.multiplayerRole === 'host' && headerTarget) {
         this.awayControlledPlayer = headerTarget;
       }
@@ -2995,6 +3271,8 @@ export class MatchEngine3D {
         if (ast) ast.assists++;
         this.addPlayerRating(this.prevHomeTouchPlayer.id, 0.65);
       }
+      this.matchCoinsEarned += 20;
+      this.showHighlightToast('DOELPUNT!!', `${scorerName} scoort! +20 Munten`, 'emerald');
       this.commentary = `GOOOAAAL!! ${scorerName} knalt 'm binnen! Trainer Marniq springt op langs de lijn!`;
       this.coachMood = 'happy';
       this.coachMoodTimer = 13.5;
@@ -3010,10 +3288,11 @@ export class MatchEngine3D {
         scorerName = awayShooter.name;
         scorerId = awayShooter.id;
       }
+      this.resetHomePassStreak();
       this.commentary = `Tegendoelpunt van ${this.opponent.name}. Trainer Marniq slaat de handen voor het gezicht...`;
       this.coachMood = 'sad';
       this.coachMoodTimer = 13.5;
-      matchAudio.speakCommentary(`Tegendoelpunt van ${this.opponent.name}.`, true);
+      matchAudio.speakCommentary(`Oei, tegendoelpunt van ${this.opponent.name}! Kop op mannen!`, true);
     }
 
     const evt: GoalEvent = {
@@ -3116,6 +3395,19 @@ export class MatchEngine3D {
     if (this.passTargetTimer > 0) {
       this.passTargetTimer = Math.max(0, this.passTargetTimer - dt);
       if (this.passTargetTimer <= 0) this.passTargetPlayer = null;
+    }
+    if (this.highlightTimer > 0) {
+      this.highlightTimer = Math.max(0, this.highlightTimer - dt);
+      if (this.highlightTimer <= 0) {
+        this.highlightEvent = null;
+      }
+    }
+    if (this.trickBurstTimer > 0) {
+      this.trickBurstTimer = Math.max(0, this.trickBurstTimer - dt);
+      if (this.trickBurstTimer <= 0) {
+        this.trickBurstPlayer = null;
+        this.trickSpinRemaining = 0;
+      }
     }
 
     // Snapshot previous physics state for smooth visual frame interpolation
@@ -3509,7 +3801,15 @@ export class MatchEngine3D {
 
     this.aiDecisionTimer -= dt;
     const allowAiAction = this.aiDecisionTimer <= 0;
-    if (allowAiAction) this.aiDecisionTimer = 0.58;
+    if (allowAiAction) {
+      this.aiDecisionTimer = this.multiplayerRole
+        ? 0.58
+        : this.difficulty === 'easy'
+          ? 0.78
+          : this.difficulty === 'hard'
+            ? 0.42
+            : 0.58;
+    }
 
     this.smoothInputX = THREE.MathUtils.damp(this.smoothInputX, this.moveInput.x, 12, dt);
     this.smoothInputZ = THREE.MathUtils.damp(this.smoothInputZ, this.moveInput.z, 12, dt);
@@ -3627,7 +3927,17 @@ export class MatchEngine3D {
         const pSprint = isLocalHome ? this.sprintHeld : this.remoteSprintHeld;
         const pHeader = isLocalHome ? this.pendingHeader : this.remotePendingHeader;
 
-        if (pHeader && Math.hypot(pIn.x, pIn.z) < 0.08) {
+        if (this.trickBurstPlayer === p && this.trickBurstTimer > 0) {
+          const boostSpd = p.speedBase * 1.68;
+          const bMag = Math.hypot(p.vx, p.vz);
+          if (bMag > 0.2) {
+            targetVx = (p.vx / bMag) * boostSpd;
+            targetVz = (p.vz / bMag) * boostSpd;
+          } else {
+            targetVx = Math.sin(p.facing) * boostSpd;
+            targetVz = Math.cos(p.facing) * boostSpd;
+          }
+        } else if (pHeader && Math.hypot(pIn.x, pIn.z) < 0.08) {
           const dx = ballPredX - p.x;
           const dz = ballPredZ - p.z;
           const d = Math.hypot(dx, dz) || 1;
@@ -3755,38 +4065,79 @@ export class MatchEngine3D {
       } else if (p.isGK) {
         const goalLineX = p.team === 'home' ? -PITCH_HALF_X : PITCH_HALF_X;
         const attackDir = p.team === 'home' ? 1 : -1;
-        const goalX = goalLineX + attackDir * 1.25;
+        const diffCfg = AI_DIFFICULTY_CONFIGS[this.difficulty];
+        const gkSkill = p.team === 'away' && !this.awayLineup ? diffCfg.gkSkillScale : 1.05;
 
         // Angle-bisector positioning: position on line between ball and goal center to cut down shooting angle
         const toBallX = this.ballPos.x - goalLineX;
         const toBallZ = this.ballPos.z;
         const ballGoalDist = Math.hypot(toBallX, toBallZ) || 1;
         const centralness = 1 - THREE.MathUtils.clamp(Math.abs(toBallZ) / 14.0, 0, 0.72);
-        const stepOut = THREE.MathUtils.clamp((1 - ballGoalDist / 26.0) * 2.55 * centralness + 0.85, 0.85, 3.65);
+        const stepOut = THREE.MathUtils.clamp(
+          ((1 - ballGoalDist / 26.0) * 2.15 * centralness + 0.78) * THREE.MathUtils.lerp(1, gkSkill, 0.25),
+          0.72,
+          3.15
+        );
+
+        const velTowardGoal = p.team === 'home' ? -this.ballVel.x : this.ballVel.x;
+        const ballDistFromGoal = (this.ballPos.x - goalLineX) * attackDir;
+        const isAerialLobIncoming =
+          this.lastTouchTeam !== p.team &&
+          velTowardGoal > 2.4 &&
+          ballDistFromGoal > 1.2 &&
+          ballDistFromGoal < 28.0 &&
+          (this.ballVel.y > 2.4 || this.ballPos.y > 2.05);
 
         const inOwnBox =
           Math.abs(this.ballPos.x - goalLineX) < 9.5 && Math.abs(this.ballPos.z) < 8.8;
         const comeOutSweep =
+          !isAerialLobIncoming &&
           inOwnBox &&
           !activeOwner &&
           this.ballPos.y < 1.85 &&
           Math.abs(this.ballVel.x) < 7.5 &&
-          ballGoalDist < 10.2;
+          ballGoalDist < 10.0;
 
         let destX: number;
         let desiredZ: number;
-        if (comeOutSweep) {
+        let lobThreat = false;
+
+        if (isAerialLobIncoming) {
+          const tLine = THREE.MathUtils.clamp(
+            ballDistFromGoal / Math.max(0.8, velTowardGoal),
+            0.05,
+            1.75
+          );
+          const zAtLine = this.ballPos.z + this.ballVel.z * tLine;
+          const yAtLine =
+            this.ballPos.y + this.ballVel.y * tLine - 0.5 * 18.5 * tLine * tLine;
+          if (Math.abs(zAtLine) < GOAL_HALF_Z + 1.5 && yAtLine < GOAL_HEIGHT + 1.45) {
+            lobThreat = true;
+          }
+        }
+
+        if (lobThreat) {
+          // Immediately backpedal onto the goal line & track predicted lob target to stop auto-lob goals!
+          const tGkLine = THREE.MathUtils.clamp(
+            Math.max(0, ballDistFromGoal - 0.68) / Math.max(0.8, velTowardGoal),
+            0.04,
+            1.65
+          );
+          const zPredLine = this.ballPos.z + this.ballVel.z * tGkLine;
+          destX = goalLineX + attackDir * 0.68;
+          desiredZ = THREE.MathUtils.clamp(zPredLine, -GOAL_HALF_Z + 0.42, GOAL_HALF_Z - 0.42);
+        } else if (comeOutSweep) {
           destX = ballPredX;
           desiredZ = ballPredZ;
         } else {
           destX = goalLineX + (toBallX / ballGoalDist) * stepOut;
           destX = p.team === 'home'
-            ? THREE.MathUtils.clamp(destX, -PITCH_HALF_X + 0.85, -PITCH_HALF_X + 4.2)
-            : THREE.MathUtils.clamp(destX, PITCH_HALF_X - 4.2, PITCH_HALF_X - 0.85);
+            ? THREE.MathUtils.clamp(destX, -PITCH_HALF_X + 0.72, -PITCH_HALF_X + 3.45)
+            : THREE.MathUtils.clamp(destX, PITCH_HALF_X - 3.45, PITCH_HALF_X - 0.72);
           desiredZ = THREE.MathUtils.clamp(
-            (toBallZ / ballGoalDist) * (stepOut * 0.92 + 0.45),
-            -GOAL_HALF_Z + 0.48,
-            GOAL_HALF_Z - 0.48
+            (toBallZ / ballGoalDist) * (stepOut * 0.90 + 0.42),
+            -GOAL_HALF_Z + 0.45,
+            GOAL_HALF_Z - 0.45
           );
         }
 
@@ -3796,24 +4147,26 @@ export class MatchEngine3D {
         p.gkSweeping = comeOutSweep && d > 1.8;
 
         // Predictive shot detection & real lateral dive physics
-        const velTowardGoal = p.team === 'home' ? -this.ballVel.x : this.ballVel.x;
-        const ballDistFromGoal = (this.ballPos.x - goalLineX) * attackDir;
         if (
           p.diveTimer <= 0 &&
-          velTowardGoal > 5.8 &&
+          velTowardGoal > 5.4 &&
           ballDistFromGoal > 0.6 &&
-          ballDistFromGoal < 23.0 &&
+          ballDistFromGoal < 24.0 &&
           this.lastTouchTeam !== p.team
         ) {
           const tGoal = Math.abs((p.x - this.ballPos.x) / Math.max(0.1, Math.abs(this.ballVel.x)));
-          if (tGoal > 0.05 && tGoal < 0.78) {
+          if (tGoal > 0.05 && tGoal < 0.92) {
             const zPred = this.ballPos.z + this.ballVel.z * tGoal;
             const yPred = Math.max(BALL_RADIUS, this.ballPos.y + this.ballVel.y * tGoal - 0.5 * 18.5 * tGoal * tGoal);
             const dzGoal = zPred - p.z;
-            if (Math.abs(zPred) < GOAL_HALF_Z + 1.25 && yPred < GOAL_HEIGHT + 0.9 && Math.abs(dzGoal) > 0.52) {
+            if (Math.abs(zPred) < GOAL_HALF_Z + 1.25 && yPred < GOAL_HEIGHT + 0.95 && Math.abs(dzGoal) > 0.48) {
               p.diveTimer = 1.08;
               p.facing = Math.atan2(this.ballPos.x - p.x, this.ballPos.z - p.z);
-              const diveSpd = THREE.MathUtils.clamp(Math.abs(dzGoal) / Math.max(0.20, tGoal), 4.6, 8.6);
+              const diveSpd = THREE.MathUtils.clamp(
+                (Math.abs(dzGoal) / Math.max(0.20, tGoal)) * THREE.MathUtils.lerp(0.84, 1.12, (gkSkill - 0.7) / 0.5),
+                4.2,
+                8.8 * Math.max(0.88, Math.min(1.14, gkSkill))
+              );
               const diveDirZ = Math.sign(dzGoal);
               p.diveVx = THREE.MathUtils.clamp((this.ballPos.x - p.x) * 0.08, -1.2, 1.2);
               p.diveVz = diveDirZ * diveSpd;
@@ -3828,7 +4181,6 @@ export class MatchEngine3D {
         }
 
         if (p.diveTimer > 0) {
-          // Real flight impulse during first 0.58s, then turf slide & smooth recovery
           if (p.diveTimer > 0.44) {
             targetVx = p.diveVx || 0;
             targetVz = p.diveVz || 0;
@@ -3837,16 +4189,26 @@ export class MatchEngine3D {
             targetVz = 0;
           }
         } else if (d > 0.08) {
-          const spd = Math.min(p.speedBase * (comeOutSweep ? 0.96 : 0.88), (d - 0.08) * 3.4);
+          const speedMult = lobThreat ? 1.12 * gkSkill : comeOutSweep ? 0.96 : 0.88;
+          const spd = Math.min(p.speedBase * speedMult, (d - 0.08) * 3.8);
           targetVx = (dx / d) * spd;
           targetVz = (dz / d) * spd;
         }
 
-        const saveReach = p.diveTimer > 0 ? 1.88 : 1.62;
-        const saveMaxY = p.diveTimer > 0 ? 2.28 : 2.08;
+        const skillFactor = THREE.MathUtils.clamp((gkSkill - 0.72) / 0.50, 0, 1);
+        const reachBoost = THREE.MathUtils.lerp(0.86, 1.15, skillFactor);
+        const saveReach = (p.diveTimer > 0 ? 1.88 : 1.64) * reachBoost;
+        const nearOwnLine = ballDistFromGoal < 3.4;
+        const aerialJumpMaxY = nearOwnLine
+          ? THREE.MathUtils.lerp(2.04, 2.66, skillFactor)
+          : THREE.MathUtils.lerp(1.94, 2.38, skillFactor);
+        const saveMaxY = Math.max(p.diveTimer > 0 ? 2.28 : 2.08, aerialJumpMaxY);
+
         if (distBall < saveReach && this.ballPos.y < saveMaxY && p.touchCooldown <= 0 && !this.gkHolder) {
           const incomingSpeed = this.ballVel.length();
+          const isHighTip = this.ballPos.y >= 1.78 && velTowardGoal > 2.2;
           const isFastWideShot =
+            isHighTip ||
             p.diveTimer > 0.15 ||
             (incomingSpeed > 13.8 && Math.abs(this.ballPos.z - p.z) > 0.65 && Math.random() < 0.48);
 
@@ -3857,21 +4219,36 @@ export class MatchEngine3D {
           }
 
           if (isFastWideShot) {
-            // Diving parry into play or behind for a corner!
             const pushZ = Math.sign(this.ballPos.z - p.z || 1) * (5.2 + Math.random() * 4.2);
-            const pushX = Math.random() < 0.34 ? -attackDir * 4.4 : attackDir * 5.2;
-            this.ballVel.set(pushX, 2.4, pushZ);
+            const pushX = isHighTip
+              ? -attackDir * (3.2 + Math.random() * 2.2)
+              : Math.random() < 0.34
+                ? -attackDir * 4.4
+                : attackDir * 5.2;
+            this.ballVel.set(pushX, isHighTip ? 4.4 : 2.4, pushZ);
             p.touchCooldown = 0.48;
+            if (isHighTip) {
+              p.rig.playAction('gk_catch');
+            }
             this.lastTouchTeam = p.team;
             this.lastTouchPlayer = p;
             matchAudio.playGkCatch();
             matchAudio.playCrowdOoh();
             this.onSendEvent?.({ type: 'catch' });
             matchAudio.triggerHaptic(18);
-            this.commentary =
-              p.team === 'home'
-                ? `${p.name} ranselt de bal knap uit de hoek!`
+            if (p.team === 'home') {
+              this.matchCoinsEarned += 8;
+              this.showHighlightToast('WERELDREDDING!', `${p.name} redt fantastisch! +8 Munten`, 'emerald');
+              this.commentary = isHighTip
+                ? `${p.name} tikt die lob nog net onder de lat vandaan!`
+                : `${p.name} ranselt de bal knap uit de hoek!`;
+              matchAudio.speakCommentary(`Wat een wereldredding van ${p.name}!`, true);
+            } else {
+              this.commentary = isHighTip
+                ? `De keeper van ${this.opponent.shortName} plukt die stiftbal uit de lucht!`
                 : `De keeper van ${this.opponent.shortName} tikt 'm weg!`;
+              matchAudio.speakCommentary(`Knappe redding van de doelman!`, false);
+            }
           } else {
             // Catch & Hold in gloved hands, then punt/throw out!
             this.gkHolder = p;
@@ -3882,6 +4259,9 @@ export class MatchEngine3D {
             p.rig.playAction('gk_catch');
             this.onSendEvent?.({ type: 'action', playerIdx: this.players.indexOf(p), anim: 'gk_catch' });
             this.onSendEvent?.({ type: 'catch' });
+            if (this.lastTouchTeam === 'home' && p.team === 'away') {
+              this.resetHomePassStreak();
+            }
             this.lastTouchTeam = p.team;
             this.lastTouchPlayer = p;
             this.ballVel.set(0, 0, 0);
@@ -3889,6 +4269,8 @@ export class MatchEngine3D {
             matchAudio.triggerHaptic(16);
             if (p.team === 'home') {
               this.controlledPlayer = p;
+              this.matchCoinsEarned += 8;
+              this.showHighlightToast('KLEMVAST!', `${p.name} vangt de bal! +8 Munten`, 'emerald');
               this.commentary = `WAT EEN REDDING van ${p.name}! Klemvast! Kies richting en trap uit!`;
               matchAudio.playCrowdCheer();
               matchAudio.speakCommentary(`Wat een wereldredding van ${p.name}!`, true);
@@ -3897,6 +4279,7 @@ export class MatchEngine3D {
               this.commentary = `${p.name} vangt de bal klemvast!`;
             } else {
               this.commentary = `De doelman van ${this.opponent.shortName} pakt de bal klemvast.`;
+              matchAudio.speakCommentary(`De keeper heeft 'm klemvast!`, false);
             }
           }
         }
@@ -4021,7 +4404,23 @@ export class MatchEngine3D {
               -PITCH_HALF_Z + 0.8,
               PITCH_HALF_Z - 0.8
             );
-            maxSpdMult = 0.94;
+            maxSpdMult =
+              p.team === 'away' && !isHostMp
+                ? this.difficulty === 'easy'
+                  ? 0.84
+                  : this.difficulty === 'hard'
+                    ? 1.02
+                    : 0.94
+                : 0.94;
+
+            const aiTackleChance =
+              p.team === 'away' && !isHostMp
+                ? this.difficulty === 'easy'
+                  ? 0.14
+                  : this.difficulty === 'hard'
+                    ? 0.42
+                    : 0.28
+                : 0.28;
 
             if (
               !myTeamHasBall &&
@@ -4029,7 +4428,7 @@ export class MatchEngine3D {
               distBall < 2.05 &&
               p.tackleCooldown <= 0 &&
               allowAiAction &&
-              Math.random() < 0.28
+              Math.random() < aiTackleChance
             ) {
               this.performSlidingTackle(p);
             }
@@ -4200,6 +4599,11 @@ export class MatchEngine3D {
           const lookBall = Math.atan2(this.ballPos.x - p.x, this.ballPos.z - p.z);
           p.facing += wrapPI(lookBall - p.facing) * Math.min(1, dt * 10);
         }
+      } else if (this.trickBurstPlayer === p && this.trickBurstTimer > 0) {
+        // Dramatic 360° spin during Magische Truuk!
+        const spinStep = Math.min(this.trickSpinRemaining, dt * 14.0);
+        this.trickSpinRemaining -= spinStep;
+        p.facing += spinStep;
       } else if (speedNow > 0.25 && p.tackleTimer <= 0) {
         const desiredFacing = Math.atan2(p.vx, p.vz);
         const spdRatio = THREE.MathUtils.clamp(speedNow / Math.max(1, p.speedBase), 0, 1.2);
@@ -4258,6 +4662,11 @@ export class MatchEngine3D {
       const p = closestDribbler;
       this.passTargetPlayer = null;
       this.passTargetTimer = 0;
+      if (p.team === 'home') {
+        this.registerHomePassReceipt(p);
+      } else {
+        this.resetHomePassStreak();
+      }
       if (p.team === 'home' && p !== this.controlledPlayer && this.controlledPlayer.tackleTimer <= 0) {
         this.controlledPlayer = p;
       } else if (isHostMp && p.team === 'away' && p !== this.awayControlledPlayer && this.awayControlledPlayer.tackleTimer <= 0) {
@@ -4569,9 +4978,19 @@ export class MatchEngine3D {
         cz
       );
       this.selectionChevron.rotation.y = this.animTime * 2.4;
+
+      if (this.comboCharged) {
+        this.comboAuraRing.visible = true;
+        this.comboAuraRing.position.set(cx, 0.032, cz);
+        const auraPulse = 1 + 0.14 * Math.sin(this.animTime * 7.5);
+        this.comboAuraRing.scale.set(auraPulse, auraPulse, 1);
+      } else {
+        this.comboAuraRing.visible = false;
+      }
     } else {
       this.selectionRing.visible = false;
       this.selectionChevron.visible = false;
+      this.comboAuraRing.visible = false;
     }
 
     if (this.multiplayerRole !== null && this.awayControlledPlayer && !inCutscene) {
@@ -4948,6 +5367,13 @@ export class MatchEngine3D {
       goalBanner: this.goalBanner,
       goalEvents: this.goalEvents,
       playerStats: Array.from(this.playerStatsMap.values()),
+      difficulty: this.difficulty,
+      homePassStreak: this.homePassStreak,
+      comboCharged: this.comboCharged,
+      matchCoinsEarned: this.matchCoinsEarned,
+      combosCompleted: this.combosCompleted,
+      tricksCompleted: this.tricksCompleted,
+      highlightEvent: this.highlightEvent,
       multiplayerRole: this.multiplayerRole,
       awayControlledName: this.awayControlledPlayer?.name,
       awayCaptainName: this.awayLineup?.captainName,

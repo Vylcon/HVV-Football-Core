@@ -1,17 +1,20 @@
 import React, { useState } from 'react';
-import { Play, RotateCcw, Trophy } from 'lucide-react';
+import { Flame, Play, RotateCcw, Trophy } from 'lucide-react';
 import { HOUTHALEN_CLUB } from '../data/houthalenSquad';
+import { AI_DIFFICULTY_CONFIGS } from '../services/coinsService';
 import {
   ALL_TOURNAMENT_TEAMS,
   computeGroupStandings,
   getNextHouthalenMatch,
 } from '../services/tournamentService';
-import { OpponentTeam, TournamentMatch, TournamentState } from '../types/game';
+import { AiDifficulty, OpponentTeam, TournamentMatch, TournamentState } from '../types/game';
 import { ClubCrest } from './ClubCrest';
 
 interface TournamentViewProps {
   tournament: TournamentState;
   captainName: string;
+  difficulty: AiDifficulty;
+  onSelectDifficulty: (difficulty: AiDifficulty) => void;
   onPlayTournamentMatch: (match: TournamentMatch, opponent: OpponentTeam, stageLabel: string) => void;
   onResetTournament: () => void;
 }
@@ -19,6 +22,8 @@ interface TournamentViewProps {
 export const TournamentView: React.FC<TournamentViewProps> = ({
   tournament,
   captainName,
+  difficulty,
+  onSelectDifficulty,
   onPlayTournamentMatch,
   onResetTournament,
 }) => {
@@ -238,20 +243,53 @@ export const TournamentView: React.FC<TournamentViewProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() =>
-                onPlayTournamentMatch(
-                  nextMatchInfo.match,
-                  nextMatchInfo.opponent,
-                  nextMatchInfo.stageLabel
-                )
-              }
-              className="min-h-[48px] px-6 py-3 rounded-xl bg-[#00A859] hover:bg-[#059669] text-white font-bold text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-[#00A859]/25"
-            >
-              <Play className="w-4 h-4 fill-current" />
-              Speel Toernooiwedstrijd
-            </button>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+              <div className="flex flex-col gap-1">
+                <span className="text-[10px] font-semibold text-slate-400 inline-flex items-center gap-1">
+                  <Flame className="w-3 h-3 text-[#F4C430]" />
+                  AI Niveau
+                </span>
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0B1018] border border-slate-800">
+                  {(['easy', 'normal', 'hard'] as AiDifficulty[]).map((diffId) => {
+                    const cfg = AI_DIFFICULTY_CONFIGS[diffId];
+                    const selected = difficulty === diffId;
+                    return (
+                      <button
+                        key={diffId}
+                        type="button"
+                        onClick={() => onSelectDifficulty(diffId)}
+                        className={`min-h-[36px] px-2.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                          selected
+                            ? diffId === 'hard'
+                              ? 'bg-[#D92B2B] text-white'
+                              : diffId === 'normal'
+                                ? 'bg-[#F4C430] text-slate-950'
+                                : 'bg-[#00A859] text-white'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {cfg.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onPlayTournamentMatch(
+                    nextMatchInfo.match,
+                    nextMatchInfo.opponent,
+                    nextMatchInfo.stageLabel
+                  )
+                }
+                className="min-h-[48px] px-6 py-3 rounded-xl bg-[#00A859] hover:bg-[#059669] text-white font-bold text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-[#00A859]/25 self-end sm:self-center"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                Speel Toernooiwedstrijd
+              </button>
+            </div>
           </div>
         ) : null}
       </div>

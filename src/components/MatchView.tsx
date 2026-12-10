@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Camera,
+  Coins,
   Maximize2,
   Mic,
   MicOff,
@@ -9,14 +10,18 @@ import {
   Play,
   RotateCw,
   ShieldCheck,
+  Sparkles,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import { matchAudio } from '../audio/matchAudio';
 import { HOUTHALEN_CLUB } from '../data/houthalenSquad';
 import { AwayMultiplayerLineup, MatchEngine3D } from '../engine/MatchEngine3D';
+import { AI_DIFFICULTY_CONFIGS, calculateMatchCoins } from '../services/coinsService';
 import { multiplayerSession } from '../services/multiplayerService';
 import {
+  AiDifficulty,
   FormationId,
   LiveScoreboardState,
   MultiplayerMatchEvent,
@@ -34,6 +39,7 @@ interface MatchViewProps {
   captainId: string;
   opponent: OpponentTeam;
   matchDurationSeconds: number;
+  difficulty?: AiDifficulty;
   mode: 'friendly' | 'tournament';
   stageLabel: string;
   multiplayerRole?: MultiplayerRole | null;
@@ -57,6 +63,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
   captainId,
   opponent,
   matchDurationSeconds,
+  difficulty = 'normal',
   mode,
   stageLabel,
   multiplayerRole = null,
@@ -206,6 +213,13 @@ export const MatchView: React.FC<MatchViewProps> = ({
     goalBanner: null,
     goalEvents: [],
     playerStats: [],
+    difficulty,
+    homePassStreak: 0,
+    comboCharged: false,
+    matchCoinsEarned: 0,
+    combosCompleted: 0,
+    tricksCompleted: 0,
+    highlightEvent: null,
   });
 
   const isCutsceneActive = Boolean(
@@ -241,6 +255,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
       captainId,
       opponent,
       totalMatchSeconds: matchDurationSeconds,
+      difficulty,
       startPaused: multiplayerRole === 'guest' ? false : initialPortrait,
       multiplayerRole,
       awayLineup,
@@ -344,6 +359,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
 
     const unlockOnGesture = () => {
       matchAudio.unlock();
+      matchAudio.prewarmCommentary();
     };
     window.addEventListener('pointerdown', unlockOnGesture, { once: true, passive: true });
     window.addEventListener('keydown', unlockOnGesture, { once: true, passive: true });
@@ -401,6 +417,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
 
   const handleStartFromReady = () => {
     matchAudio.unlock();
+    matchAudio.prewarmCommentary();
     setAwaitingKickoff(false);
     pausedByPortraitRef.current = false;
     if (multiplayerRole !== 'guest') {
@@ -534,6 +551,8 @@ export const MatchView: React.FC<MatchViewProps> = ({
         }
       } else if (e.code === 'KeyE' || e.code === 'KeyT') {
         triggerTackleAction();
+      } else if (e.code === 'KeyR' || e.code === 'KeyF') {
+        engineRef.current?.triggerSkillTrick();
       } else if (e.code === 'Space') {
         e.preventDefault();
         triggerStartCharge('shot', isLobKeyHeld());
@@ -949,7 +968,17 @@ export const MatchView: React.FC<MatchViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {!multiplayerRole && (
+                  <div className="px-2 py-0.5 rounded bg-[#0B1018]/88 border border-white/15 text-[10px] font-bold text-slate-200 inline-flex items-center gap-1">
+                    <span>{AI_DIFFICULTY_CONFIGS[scoreboard.difficulty].label}</span>
+                    <span className="text-slate-500">·</span>
+                    <Coins className="w-3 h-3 text-[#F4C430]" />
+                    <span className="font-mono-num text-[#F4C430]">
+                      +{scoreboard.matchCoinsEarned}
+                    </span>
+                  </div>
+                )}
                 {scoreboard.coachMood !== 'neutral' && (
                   <div
                     className={`px-2.5 py-0.5 rounded text-[10px] font-extrabold tracking-wide uppercase ${
@@ -1069,6 +1098,39 @@ export const MatchView: React.FC<MatchViewProps> = ({
                         : 'Richt met stick/WASD · Tik of houd PASS in'}
                   </span>
                 </>
+              )}
+            </div>
+          </div>
+        )}
+
+      {/* Dynamic Gamified Highlight Toast (3x Pass Combo / Superknal / Magische Truuk / Goal / Save) */}
+      {scoreboard.status === 'playing' &&
+        !isCutsceneActive &&
+        scoreboard.setPiece.type === 'none' &&
+        scoreboard.highlightEvent && (
+          <div
+            key={scoreboard.highlightEvent.id}
+            className="absolute top-16 sm:top-[68px] left-1/2 -translate-x-1/2 z-20 pointer-events-none animate-bounce"
+            style={{ animationDuration: '1.1s', animationIterationCount: 2 }}
+          >
+            <div
+              className={`px-4 py-1.5 rounded-xl border shadow-2xl text-center backdrop-blur-sm ${
+                scoreboard.highlightEvent.tone === 'gold'
+                  ? 'bg-[#1D1808]/94 border-[#F4C430] text-[#F4C430]'
+                  : scoreboard.highlightEvent.tone === 'red'
+                    ? 'bg-[#2A0B0E]/94 border-red-400 text-red-200'
+                    : scoreboard.highlightEvent.tone === 'sky'
+                      ? 'bg-[#081C2E]/94 border-sky-400 text-sky-200'
+                      : 'bg-[#092116]/94 border-[#00A859] text-emerald-200'
+              }`}
+            >
+              <p className="font-display text-sm sm:text-base font-extrabold tracking-wider uppercase leading-none">
+                {scoreboard.highlightEvent.label}
+              </p>
+              {scoreboard.highlightEvent.sub && (
+                <p className="text-[10px] sm:text-[11px] font-semibold text-white mt-0.5 whitespace-nowrap">
+                  {scoreboard.highlightEvent.sub}
+                </p>
               )}
             </div>
           </div>
@@ -1213,11 +1275,52 @@ export const MatchView: React.FC<MatchViewProps> = ({
                 />
               </div>
             </div>
+
+            {/* 3-Pass Combo Power-Up Meter */}
+            <div
+              data-testid="pass-combo-meter"
+              className={`px-2.5 py-1.5 rounded-xl border flex items-center gap-2 shadow-lg transition-all ${
+                scoreboard.comboCharged
+                  ? 'bg-[#1F1A08]/95 border-[#F4C430] ring-1 ring-[#F4C430]/50'
+                  : 'bg-[#0B1018]/88 border-white/15'
+              }`}
+            >
+              {scoreboard.comboCharged ? (
+                <div className="flex items-center gap-1.5 text-[10px] sm:text-xs font-extrabold text-[#F4C430] whitespace-nowrap">
+                  <Sparkles className="w-3.5 h-3.5 animate-pulse shrink-0" />
+                  <span>COMBO KLAAR!</span>
+                  <span className="hidden sm:inline text-white/90 font-semibold">
+                    (R = Truuk · Spatie = Superknal)
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 whitespace-nowrap">
+                    Combo
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {[1, 2, 3].map((step) => (
+                      <span
+                        key={step}
+                        className={`w-4 h-2 rounded-sm transition-colors ${
+                          scoreboard.homePassStreak >= step
+                            ? 'bg-[#00A859] shadow-sm shadow-[#00A859]/60'
+                            : 'bg-slate-700'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <span className="font-mono-num text-[10px] font-bold text-[#F4C430]">
+                    {scoreboard.homePassStreak}/3
+                  </span>
+                </>
+              )}
+            </div>
           </div>
 
           {!showTouchControls && (
-            <p className="hidden lg:block text-center text-[10px] text-slate-300/85 whitespace-nowrap">
-              WASD/Pijltjes: Bewegen · J/K (inhouden): Pass · L: Steek · Q/U: Lob · Spatie (inhouden): Schot · E: Tackle · Shift: Sprint
+            <p className="hidden lg:block text-center text-[10px] text-slate-200 bg-[#0B1018]/72 px-2.5 py-0.5 rounded-md border border-white/10 whitespace-nowrap mt-0.5">
+              WASD/Pijltjes: Bewegen · J/K (inhouden): Pass · L: Steek · Q/U: Lob · Spatie (inhouden): Schot · R: Magische Truuk · E: Tackle · Shift: Sprint
             </p>
           )}
         </div>
@@ -1251,8 +1354,23 @@ export const MatchView: React.FC<MatchViewProps> = ({
               </span>
             )}
 
-            {/* Top Row: Context LOB (with ball) / TACKLE (without ball) & SPRINT */}
+            {/* Top Row: Context TRUUK (when combo ready) + LOB / TACKLE & SPRINT */}
             <div className="flex items-center gap-2">
+              {scoreboard.comboCharged && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    matchAudio.unlock();
+                    engineRef.current?.triggerSkillTrick();
+                  }}
+                  className="px-3 h-11 sm:h-12 rounded-xl bg-gradient-to-r from-[#F4C430] to-amber-400 border-2 border-white text-slate-950 text-[11px] font-extrabold tracking-wide inline-flex items-center gap-1 shadow-xl shadow-[#F4C430]/40 animate-pulse active:scale-95"
+                >
+                  <Zap className="w-3.5 h-3.5 fill-current" />
+                  TRUUK
+                </button>
+              )}
+
               {scoreboard.homeHasBall || chargingBtn === 'lob' ? (
                 <button
                   type="button"
@@ -1355,9 +1473,11 @@ export const MatchView: React.FC<MatchViewProps> = ({
                       ? chargeZone === 'over'
                         ? 'bg-red-600 border-white scale-110'
                         : 'bg-[#D92B2B] border-[#F4C430] scale-105'
-                      : scoreboard.canHeader
-                        ? 'bg-[#D92B2B] border-white ring-2 ring-[#F4C430]/80 animate-pulse active:scale-95'
-                        : 'bg-[#D92B2B]/95 border-[#F4C430] active:scale-95'
+                      : scoreboard.comboCharged
+                        ? 'bg-gradient-to-br from-[#D92B2B] to-amber-500 border-[#F4C430] ring-2 ring-[#F4C430] animate-pulse active:scale-95'
+                        : scoreboard.canHeader
+                          ? 'bg-[#D92B2B] border-white ring-2 ring-[#F4C430]/80 animate-pulse active:scale-95'
+                          : 'bg-[#D92B2B]/95 border-[#F4C430] active:scale-95'
                 }`}
               >
                 {chargingBtn === 'shot' && swipeLobActive
@@ -1366,9 +1486,11 @@ export const MatchView: React.FC<MatchViewProps> = ({
                     ? 'UITTRAP'
                     : scoreboard.setPiece.awaitingPlayer && scoreboard.setPiece.type === 'corner'
                       ? 'VOORZET'
-                      : scoreboard.canHeader
-                        ? 'KOP!'
-                        : 'SCHOT'}
+                      : scoreboard.comboCharged
+                        ? 'KNAL!'
+                        : scoreboard.canHeader
+                          ? 'KOP!'
+                          : 'SCHOT'}
               </button>
             </div>
           </div>
@@ -1423,6 +1545,47 @@ export const MatchView: React.FC<MatchViewProps> = ({
                 </p>
               </div>
             </div>
+
+            {scoreboard.status === 'fulltime' && (() => {
+              const bd = calculateMatchCoins(scoreboard, mode, stageLabel);
+              return (
+                <div className="rounded-xl bg-gradient-to-r from-[#1A2417] via-[#131C28] to-[#1A1A0E] border border-[#F4C430]/50 p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <Coins className="w-5 h-5 text-[#F4C430]" />
+                      <h3 className="font-display text-lg font-bold text-white">
+                        Munten Beloning ({AI_DIFFICULTY_CONFIGS[scoreboard.difficulty].label})
+                      </h3>
+                    </div>
+                    <span className="font-mono-num text-xl font-extrabold text-[#F4C430]">
+                      +{bd.totalCoins} Munten
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+                    <div className="p-2 rounded-lg bg-[#0B1018]/80 border border-slate-800">
+                      <p className="text-[10px] text-slate-400">Resultaat</p>
+                      <p className="font-mono-num font-bold text-white">+{bd.resultCoins}</p>
+                    </div>
+                    <div className="p-2 rounded-lg bg-[#0B1018]/80 border border-slate-800">
+                      <p className="text-[10px] text-slate-400">Doelpunten</p>
+                      <p className="font-mono-num font-bold text-white">+{bd.goalCoins}</p>
+                    </div>
+                    <div className="p-2 rounded-lg bg-[#0B1018]/80 border border-slate-800">
+                      <p className="text-[10px] text-slate-400">Clean Sheet</p>
+                      <p className="font-mono-num font-bold text-white">+{bd.cleanSheetCoins}</p>
+                    </div>
+                    <div className="p-2 rounded-lg bg-[#0B1018]/80 border border-slate-800">
+                      <p className="text-[10px] text-slate-400">Combo &amp; Acties</p>
+                      <p className="font-mono-num font-bold text-[#00A859]">+{bd.skillBonusCoins + bd.tournamentCoins}</p>
+                    </div>
+                    <div className="p-2 rounded-lg bg-[#0B1018]/80 border border-slate-800">
+                      <p className="text-[10px] text-slate-400">Niveau Factor</p>
+                      <p className="font-mono-num font-bold text-[#F4C430]">×{bd.multiplier}</p>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {scoreboard.status !== 'fulltime' && !multiplayerRole && (
               <div className="space-y-3 border-t border-slate-800 pt-4">

@@ -482,7 +482,9 @@ export function calculateMatchPoints(state: LiveScoreboardState, mode: 'friendly
   if (state.awayScore === 0) pts += 30;
   if (mode === 'tournament') pts += 35;
   if (stage.toLowerCase().includes('finale')) pts += 60;
-  return Math.min(pts, 1000);
+  const diffMult =
+    state.difficulty === 'easy' ? 0.75 : state.difficulty === 'hard' ? 1.35 : 1.0;
+  return Math.min(Math.round(pts * diffMult), 1000);
 }
 
 async function incrementCaptainLeaderboardInCloud(entry: LeaderboardEntry): Promise<void> {
