@@ -455,6 +455,10 @@ export class MatchEngine3D {
   private comboCharged = false;
   private awaitingComboPassReceipt = false;
   private comboPasserId: string | null = null;
+  private awayPassStreak = 0;
+  private awayComboCharged = false;
+  private awaitingAwayComboPassReceipt = false;
+  private awayComboPasserId: string | null = null;
   private combosCompleted = 0;
   private tricksCompleted = 0;
   private matchCoinsEarned = 0;
@@ -1408,6 +1412,58 @@ export class MatchEngine3D {
     }
   }
 
+  private activateBallCarrierForTeam(carrier: SimPlayer | null | undefined): void {
+    if (!carrier || carrier.isGK) return;
+    if (this.multiplayerRole === null) {
+      if (
+        carrier.team === 'home' &&
+        carrier !== this.controlledPlayer &&
+        this.controlledPlayer.tackleTimer <= 0
+      ) {
+        this.controlledPlayer = carrier;
+      }
+      return;
+    }
+    if (this.is1v1Host()) {
+      if (
+        carrier.team === 'home' &&
+        carrier !== this.controlledPlayer &&
+        this.controlledPlayer.tackleTimer <= 0
+      ) {
+        this.controlledPlayer = carrier;
+      } else if (
+        carrier.team === 'away' &&
+        carrier !== this.awayControlledPlayer &&
+        this.awayControlledPlayer.tackleTimer <= 0
+      ) {
+        this.awayControlledPlayer = carrier;
+      }
+      return;
+    }
+    if (this.isCoop() && this.multiplayerRole === 'host' && carrier.team === 'home') {
+      // Never steal control if either Host or Guest already controls the ball carrier
+      if (carrier === this.controlledPlayer || carrier === this.awayControlledPlayer) {
+        return;
+      }
+      const dLocal = Math.hypot(
+        this.controlledPlayer.x - carrier.x,
+        this.controlledPlayer.z - carrier.z
+      );
+      const dRemote = Math.hypot(
+        this.awayControlledPlayer.x - carrier.x,
+        this.awayControlledPlayer.z - carrier.z
+      );
+      if (dRemote < dLocal && this.awayControlledPlayer.tackleTimer <= 0) {
+        this.awayControlledPlayer = carrier;
+      } else if (this.controlledPlayer.tackleTimer <= 0) {
+        this.controlledPlayer = carrier;
+      } else if (this.awayControlledPlayer.tackleTimer <= 0) {
+        this.awayControlledPlayer = carrier;
+      }
+      this.ensureDistinctCoopSeats();
+    }
+  }
+
   private resetKickoff(kickoffTeam: 'home' | 'away'): void {
     this.clearAllMatchActions(true);
     this.ballPos.set(0, BALL_RADIUS, 0);
@@ -1482,9 +1538,8 @@ export class MatchEngine3D {
         awayOutfield.find((p) => p.slotIndex === 6) || awayOutfield[0];
     }
     this.ensureDistinctCoopSeats();
-    this.homePassStreak = 0;
-    this.awaitingComboPassReceipt = false;
-    this.comboPasserId = null;
+    this.resetHomePassStreak();
+    this.resetAwayPassStreak();
     this.trickBurstTimer = 0;
     this.trickBurstPlayer = null;
     this.trickSpinRemaining = 0;
@@ -1599,7 +1654,7 @@ export class MatchEngine3D {
       return;
     }
     if (payload.kind === 'skill_trick') {
-      if (this.isCoop()) {
+      if (this.isCoop() || this.is1v1Host()) {
         this.executeSkillTrickForSeat('remote');
       }
       return;
@@ -1664,6 +1719,8 @@ export class MatchEngine3D {
       hp: Math.round((this.homePossessionTicks / Math.max(1, totalTicks)) * 100),
       hps: this.homePassStreak,
       cc: this.comboCharged,
+      aps: this.awayPassStreak,
+      acc: this.awayComboCharged,
       mc: this.matchCoinsEarned,
       bx: Number(this.ballPos.x.toFixed(3)),
       by: Number(this.ballPos.y.toFixed(3)),
@@ -1721,6 +1778,8 @@ export class MatchEngine3D {
     this.awayPossessionTicks = Math.max(1, 100 - snap.hp);
     if (typeof snap.hps === 'number') this.homePassStreak = snap.hps;
     if (typeof snap.cc === 'boolean') this.comboCharged = snap.cc;
+    if (typeof snap.aps === 'number') this.awayPassStreak = snap.aps;
+    if (typeof snap.acc === 'boolean') this.awayComboCharged = snap.acc;
     if (typeof snap.mc === 'number') this.matchCoinsEarned = snap.mc;
 
     if (snap.grt <= 0 || suppressSkippedGoal) {
@@ -1865,6 +1924,9 @@ export class MatchEngine3D {
       this.goalEvents = [...this.goalEvents, gEvt];
       this.emitHud(true);
     } else if (evt.type === 'highlight' && evt.label) {
+      const myTeam: 'home' | 'away' =
+        this.multiplayerRole === 'guest' && !this.isCoop() ? 'away' : 'home';
+      if (evt.targetTeam && evt.targetTeam !== myTeam) return;
       this.showHighlightToast(evt.label, evt.sub, evt.tone || 'emerald');
       if (evt.label.includes('3x PASS COMBO')) {
         matchAudio.playComboUnlocked();
@@ -2183,18 +2245,22 @@ export class MatchEngine3D {
   private showHighlightToast(
     label: string,
     sub: string | undefined,
-    tone: MatchHighlightToast['tone']
+    tone: MatchHighlightToast['tone'],
+    targetTeam?: 'home' | 'away'
   ): void {
-    this.highlightSeq++;
-    this.highlightEvent = {
-      id: this.highlightSeq,
-      label,
-      sub,
-      tone,
-    };
-    this.highlightTimer = 2.6;
-    if (this.isCoop() && this.multiplayerRole === 'host') {
-      this.onSendEvent?.({ type: 'highlight', label, sub, tone });
+    const isHostMp = this.multiplayerRole === 'host';
+    if (!targetTeam || targetTeam === 'home' || this.isCoop()) {
+      this.highlightSeq++;
+      this.highlightEvent = {
+        id: this.highlightSeq,
+        label,
+        sub,
+        tone,
+      };
+      this.highlightTimer = 2.6;
+    }
+    if (isHostMp && (this.isCoop() || targetTeam === 'away')) {
+      this.onSendEvent?.({ type: 'highlight', label, sub, tone, targetTeam });
     }
   }
 
@@ -2202,6 +2268,12 @@ export class MatchEngine3D {
     this.homePassStreak = 0;
     this.awaitingComboPassReceipt = false;
     this.comboPasserId = null;
+  }
+
+  private resetAwayPassStreak(): void {
+    this.awayPassStreak = 0;
+    this.awaitingAwayComboPassReceipt = false;
+    this.awayComboPasserId = null;
   }
 
   private registerHomePassReceipt(receiver: SimPlayer): void {
@@ -2222,14 +2294,45 @@ export class MatchEngine3D {
       this.showHighlightToast(
         '3x PASS COMBO!',
         'Kies SUPERKNAL (Schot) of MAGISCHE TRUUK (R)! +10 Munten',
-        'gold'
+        'gold',
+        this.is1v1Host() ? 'home' : undefined
       );
       this.commentary = `3x PASS COMBO! ${receiver.name} heeft een SUPERKNAL of MAGISCHE TRUUK klaar!`;
     } else {
       this.showHighlightToast(
         `PASS COMBO ${this.homePassStreak}/3`,
         this.homePassStreak === 2 ? 'Nog 1 pass voor Power-Up!' : 'Mooie combinatie!',
-        'emerald'
+        'emerald',
+        this.is1v1Host() ? 'home' : undefined
+      );
+    }
+    this.emitHud(true);
+  }
+
+  private registerAwayPassReceipt(receiver: SimPlayer): void {
+    if (!this.is1v1Host() || receiver.team !== 'away' || !this.awaitingAwayComboPassReceipt) return;
+    if (receiver.id === this.awayComboPasserId) return;
+    this.awaitingAwayComboPassReceipt = false;
+    this.awayComboPasserId = null;
+    if (this.awayComboCharged) return;
+
+    this.awayPassStreak = Math.min(3, this.awayPassStreak + 1);
+    if (this.awayPassStreak >= 3) {
+      this.awayComboCharged = true;
+      this.spawnDust(receiver.x, 0.25, receiver.z, 16, 4.0);
+      this.showHighlightToast(
+        '3x PASS COMBO!',
+        'Kies SUPERKNAL (Schot) of MAGISCHE TRUUK (R)!',
+        'gold',
+        'away'
+      );
+      this.commentary = `3x PASS COMBO voor ${this.opponent.shortName}! ${receiver.name} heeft een Power-Up klaar!`;
+    } else {
+      this.showHighlightToast(
+        `PASS COMBO ${this.awayPassStreak}/3`,
+        this.awayPassStreak === 2 ? 'Nog 1 pass voor Power-Up!' : 'Mooie combinatie!',
+        'emerald',
+        'away'
       );
     }
     this.emitHud(true);
@@ -2247,14 +2350,21 @@ export class MatchEngine3D {
     if (this.setPiece.type !== 'none' || this.gkHolder) return;
 
     const p = seat === 'local' ? this.controlledPlayer : this.awayControlledPlayer;
-    if (!p || p.isGK || p.team !== 'home') return;
+    if (!p || p.isGK) return;
+    if (p.team !== 'home' && !this.is1v1Host()) return;
 
-    if (!this.comboCharged) {
-      if (seat === 'local') {
+    const isAwayTrick = p.team === 'away';
+    const isTeamComboCharged = isAwayTrick ? this.awayComboCharged : this.comboCharged;
+    const teamStreak = isAwayTrick ? this.awayPassStreak : this.homePassStreak;
+    const toastTeam = this.is1v1Host() ? p.team : undefined;
+
+    if (!isTeamComboCharged) {
+      if (seat === 'local' || this.is1v1Host()) {
         this.showHighlightToast(
-          `PASS COMBO ${this.homePassStreak}/3`,
+          `PASS COMBO ${teamStreak}/3`,
           'Geef 3 passes op rij voor de Magische Truuk!',
-          'sky'
+          'sky',
+          toastTeam
         );
         this.emitHud(true);
       }
@@ -2263,19 +2373,27 @@ export class MatchEngine3D {
 
     const distBall = Math.hypot(p.x - this.ballPos.x, p.z - this.ballPos.z);
     if (distBall > 2.65 || this.ballPos.y > 1.75) {
-      if (seat === 'local') {
-        this.showHighlightToast('TRUUK KLAAR!', 'Loop naar de bal om je Magische Truuk in te zetten!', 'gold');
+      if (seat === 'local' || this.is1v1Host()) {
+        this.showHighlightToast(
+          'TRUUK KLAAR!',
+          'Loop naar de bal om je Magische Truuk in te zetten!',
+          'gold',
+          toastTeam
+        );
         this.emitHud(true);
       }
       return;
     }
 
-    this.comboCharged = false;
-    this.homePassStreak = 0;
-    this.awaitingComboPassReceipt = false;
-    this.comboPasserId = null;
-    this.tricksCompleted++;
-    this.matchCoinsEarned += 15;
+    if (isAwayTrick) {
+      this.awayComboCharged = false;
+      this.resetAwayPassStreak();
+    } else {
+      this.comboCharged = false;
+      this.resetHomePassStreak();
+      this.tricksCompleted++;
+      this.matchCoinsEarned += 15;
+    }
 
     const rawIn = seat === 'local' ? this.moveInput : this.remoteMoveInput;
     const inMag = Math.hypot(rawIn.x, rawIn.z);
@@ -2297,7 +2415,7 @@ export class MatchEngine3D {
 
     let defendersBeaten = 0;
     for (const opp of this.players) {
-      if (opp.team === 'home' || opp.isGK) continue;
+      if (opp.team === p.team || opp.isGK) continue;
       const odx = opp.x - p.x;
       const odz = opp.z - p.z;
       const od = Math.hypot(odx, odz);
@@ -2311,17 +2429,21 @@ export class MatchEngine3D {
       }
     }
 
-    this.addPlayerRating(p.id, 0.35);
+    if (!isAwayTrick) {
+      this.addPlayerRating(p.id, 0.35);
+    }
     this.cameraShake = 0.16;
     this.spawnDust(p.x, 0.1, p.z, 20, 4.8);
     matchAudio.playSkillTrick();
     matchAudio.triggerHaptic([20, 35, 25]);
+    const coinSuffix = isAwayTrick ? '' : ' +15 Munten';
     this.showHighlightToast(
       'MAGISCHE TRUUK!',
       defendersBeaten > 0
-        ? `${p.name} danst voorbij ${defendersBeaten} verdediger${defendersBeaten > 1 ? 's' : ''}! +15 Munten`
-        : `${p.name} scheurt weg met een 360-beweging! +15 Munten`,
-      'sky'
+        ? `${p.name} danst voorbij ${defendersBeaten} verdediger${defendersBeaten > 1 ? 's' : ''}!${coinSuffix}`
+        : `${p.name} scheurt weg met een 360-beweging!${coinSuffix}`,
+      'sky',
+      toastTeam
     );
     this.commentary = `MAGISCHE TRUUK van ${p.name}! Hij laat de verdediging ter plaatse!`;
     matchAudio.speakCommentary(`Wat een magische beweging van ${p.name}! Pure klasse!`, true);
@@ -2663,6 +2785,7 @@ export class MatchEngine3D {
 
     if (actor.team === 'home') {
       this.homePasses++;
+      this.resetAwayPassStreak();
       this.awaitingComboPassReceipt = true;
       this.comboPasserId = actor.id;
       const st = this.playerStatsMap.get(actor.id);
@@ -2671,6 +2794,10 @@ export class MatchEngine3D {
     } else {
       this.awayPasses++;
       this.resetHomePassStreak();
+      if (this.is1v1Host()) {
+        this.awaitingAwayComboPassReceipt = true;
+        this.awayComboPasserId = actor.id;
+      }
     }
   }
 
@@ -2678,6 +2805,10 @@ export class MatchEngine3D {
     const team = p.team;
     if (team === 'home') {
       this.registerHomePassReceipt(p);
+      this.resetAwayPassStreak();
+    } else {
+      this.registerAwayPassReceipt(p);
+      this.resetHomePassStreak();
     }
     const rawIn = this.getInputForActor(p);
     const target = this.findBestPassTarget(p, false);
@@ -2716,6 +2847,10 @@ export class MatchEngine3D {
     } else {
       this.awayPasses++;
       this.resetHomePassStreak();
+      if (this.is1v1Host()) {
+        this.awaitingAwayComboPassReceipt = true;
+        this.awayComboPasserId = p.id;
+      }
     }
     matchAudio.triggerHaptic(16);
     this.commentary = target
@@ -2727,12 +2862,17 @@ export class MatchEngine3D {
     const team = p.team;
     if (team === 'home') {
       this.registerHomePassReceipt(p);
+      this.resetAwayPassStreak();
+    } else {
+      this.registerAwayPassReceipt(p);
+      this.resetHomePassStreak();
     }
     const attackDir = team === 'home' ? 1 : -1;
     const rawIn = this.getInputForActor(p);
     const smoothZ = this.getSmoothZForActor(p);
     const isDefensiveHalf = p.x * attackDir < -3.0;
-    const isSuper = team === 'home' && !isDefensiveHalf && this.comboCharged;
+    const isSuper =
+      !isDefensiveHalf && (team === 'home' ? this.comboCharged : this.is1v1Host() && this.awayComboCharged);
     const overcharged = !isSuper && power > 0.86;
     const excess = overcharged ? (power - 0.86) / 0.14 : 0;
     const norm = THREE.MathUtils.clamp(power / 0.82, 0.25, 1.0);
@@ -2759,9 +2899,14 @@ export class MatchEngine3D {
     }
 
     if (isSuper) {
-      this.comboCharged = false;
-      this.homePassStreak = 0;
-      this.matchCoinsEarned += 15;
+      if (team === 'home') {
+        this.comboCharged = false;
+        this.resetHomePassStreak();
+        this.matchCoinsEarned += 15;
+      } else {
+        this.awayComboCharged = false;
+        this.resetAwayPassStreak();
+      }
     }
 
     const aimInputZ = Math.abs(rawIn.z) > 0.08 ? rawIn.z : smoothZ;
@@ -2792,7 +2937,12 @@ export class MatchEngine3D {
       this.cameraShake = 0.26;
       this.spawnDust(this.ballPos.x, this.ballPos.y, this.ballPos.z, 16, 4.2);
       matchAudio.playPowerShotBoom();
-      this.showHighlightToast('SUPERKOPBAL!', `${p.name} hamert 'm keihard binnen! +15 Munten`, 'red');
+      this.showHighlightToast(
+        'SUPERKOPBAL!',
+        `${p.name} hamert 'm keihard binnen!${team === 'home' ? ' +15 Munten' : ''}`,
+        'red',
+        this.is1v1Host() ? team : undefined
+      );
       this.commentary = `WAT EEN SUPERKOPBAL van ${p.name}!!`;
       matchAudio.speakCommentary(`Wat een gigantische kopbal van ${p.name}!`, true);
     } else {
@@ -2910,6 +3060,10 @@ export class MatchEngine3D {
 
     if (team === 'home') {
       this.registerHomePassReceipt(p);
+      this.resetAwayPassStreak();
+    } else {
+      this.registerAwayPassReceipt(p);
+      this.resetHomePassStreak();
     }
     const passSpin = isLob ? { topSpin: -5.5, spinY: (rawIn.z || 0) * 3.2 } : { topSpin: 1.8 };
     this.kickBall(p, dirX * speed, vy, dirZ * speed, 0.65, 'pass', passSpin);
@@ -2923,6 +3077,10 @@ export class MatchEngine3D {
     } else {
       this.awayPasses++;
       this.resetHomePassStreak();
+      if (this.is1v1Host()) {
+        this.awaitingAwayComboPassReceipt = true;
+        this.awayComboPasserId = p.id;
+      }
     }
   }
 
@@ -2935,6 +3093,10 @@ export class MatchEngine3D {
     const team = p.team;
     if (team === 'home') {
       this.registerHomePassReceipt(p);
+      this.resetAwayPassStreak();
+    } else {
+      this.registerAwayPassReceipt(p);
+      this.resetHomePassStreak();
     }
     const attackDir = team === 'home' ? 1 : -1;
     const rawIn = this.getInputForActor(p);
@@ -2947,13 +3109,16 @@ export class MatchEngine3D {
     }
 
     if (distBall < 2.45 && this.ballPos.y < 2.25) {
-      const isSuper = team === 'home' && this.comboCharged;
+      const isSuper = team === 'home' ? this.comboCharged : this.is1v1Host() && this.awayComboCharged;
       if (isSuper) {
-        this.comboCharged = false;
-        this.homePassStreak = 0;
-        this.awaitingComboPassReceipt = false;
-        this.comboPasserId = null;
-        this.matchCoinsEarned += 15;
+        if (team === 'home') {
+          this.comboCharged = false;
+          this.resetHomePassStreak();
+          this.matchCoinsEarned += 15;
+        } else {
+          this.awayComboCharged = false;
+          this.resetAwayPassStreak();
+        }
       }
 
       const aimInputZ = Math.abs(rawIn.z) > 0.08 ? rawIn.z : smoothZ;
@@ -3009,7 +3174,12 @@ export class MatchEngine3D {
         this.spawnDust(this.ballPos.x, this.ballPos.y, this.ballPos.z, 18, 4.5);
         matchAudio.playPowerShotBoom();
         matchAudio.triggerHaptic([26, 28, 40]);
-        this.showHighlightToast('SUPERKNAL!!', `${p.name} vuurt een raket af! +15 Munten`, 'red');
+        this.showHighlightToast(
+          'SUPERKNAL!!',
+          `${p.name} vuurt een raket af!${team === 'home' ? ' +15 Munten' : ''}`,
+          'red',
+          this.is1v1Host() ? team : undefined
+        );
         this.commentary = `SUPERKNAL VAN ${p.name}!! Wat een snoeiharde pegel!!`;
       } else {
         const norm = THREE.MathUtils.clamp(power / 0.82, 0.12, 1.0);
@@ -3641,6 +3811,7 @@ export class MatchEngine3D {
       matchAudio.triggerHaptic(18);
       const headerTarget = this.findClosestPlayerToPoint(team, aimX, aimZ, false, taker);
       if (team === 'home') {
+        this.resetAwayPassStreak();
         this.awaitingComboPassReceipt = true;
         this.comboPasserId = taker.id;
         if (headerTarget) {
@@ -3649,8 +3820,15 @@ export class MatchEngine3D {
           this.assignControlOnPass(taker, headerTarget);
         }
         this.commentary = `Gevaarlijke hoekschop van ${taker.name} richting het kopgebied!`;
-      } else if (this.is1v1Host() && headerTarget) {
-        this.awayControlledPlayer = headerTarget;
+      } else if (this.is1v1Host()) {
+        this.resetHomePassStreak();
+        this.awaitingAwayComboPassReceipt = true;
+        this.awayComboPasserId = taker.id;
+        if (headerTarget) {
+          this.passTargetPlayer = headerTarget;
+          this.passTargetTimer = 2.4;
+          this.awayControlledPlayer = headerTarget;
+        }
       }
     } else if (type === 'freekick') {
       // Trigger defensive wall jump!
@@ -3839,6 +4017,7 @@ export class MatchEngine3D {
         if (ast) ast.assists++;
         this.addPlayerRating(this.prevHomeTouchPlayer.id, 0.65);
       }
+      this.resetAwayPassStreak();
       this.matchCoinsEarned += 20;
       this.showHighlightToast('DOELPUNT!!', `${scorerName} scoort! +20 Munten`, 'emerald');
       this.commentary = `GOOOAAAL!! ${scorerName} knalt 'm binnen! Trainer Marniq springt op langs de lijn!`;
@@ -4399,15 +4578,58 @@ export class MatchEngine3D {
           : null;
     }
 
-    // In multiplayer (Co-Op & 1v1), switching is strictly manual (Switch button or Pass) — never auto-steal or auto-switch on loose balls
-    if (this.multiplayerRole === null && !homeHasBall && this.controlledPlayer.tackleTimer <= 0) {
-      const closest = this.findClosestPlayerToBall('home', false);
-      if (
-        closest &&
-        Math.hypot(closest.x - this.ballPos.x, closest.z - this.ballPos.z) < 1.85 &&
-        closest !== this.controlledPlayer
-      ) {
-        this.controlledPlayer = closest;
+    if (
+      activeOwner &&
+      !activeOwner.isGK &&
+      activeOwner.touchCooldown <= 0 &&
+      activeOwner.kickAnim <= 0.02
+    ) {
+      this.activateBallCarrierForTeam(activeOwner);
+    }
+
+    if (!homeHasBall) {
+      if (!this.isCoop() && this.controlledPlayer.tackleTimer <= 0) {
+        const closest = this.findClosestPlayerToBall('home', false);
+        if (
+          closest &&
+          Math.hypot(closest.x - this.ballPos.x, closest.z - this.ballPos.z) < 1.85 &&
+          closest !== this.controlledPlayer
+        ) {
+          this.controlledPlayer = closest;
+        }
+      } else if (this.isCoop() && isHostMp && distControlledToBall > 2.4 && distAwayToBall > 2.4) {
+        const closest = this.findClosestPlayerToBall(
+          'home',
+          false,
+          this.controlledPlayer,
+          this.awayControlledPlayer
+        );
+        if (
+          closest &&
+          Math.hypot(closest.x - this.ballPos.x, closest.z - this.ballPos.z) < 1.85
+        ) {
+          this.activateBallCarrierForTeam(closest);
+        }
+      }
+    }
+
+    if (this.is1v1Host()) {
+      const distAwayCtrlNow = Math.hypot(
+        this.awayControlledPlayer.x - this.ballPos.x,
+        this.awayControlledPlayer.z - this.ballPos.z
+      );
+      const awayHasBall =
+        (distAwayCtrlNow < 1.9 && this.ballPos.y < 1.45) ||
+        (activeOwner?.team === 'away' && !activeOwner.isGK);
+      if (!awayHasBall && this.awayControlledPlayer.tackleTimer <= 0) {
+        const closestAwayOnBall = this.findClosestPlayerToBall('away', false);
+        if (
+          closestAwayOnBall &&
+          Math.hypot(closestAwayOnBall.x - this.ballPos.x, closestAwayOnBall.z - this.ballPos.z) < 1.85 &&
+          closestAwayOnBall !== this.awayControlledPlayer
+        ) {
+          this.awayControlledPlayer = closestAwayOnBall;
+        }
       }
     }
 
@@ -4867,6 +5089,11 @@ export class MatchEngine3D {
               p.rig.playAction('gk_block_1v1');
               this.onSendEvent?.({ type: 'action', playerIdx: this.players.indexOf(p), anim: 'gk_block_1v1' });
             }
+            if (this.lastTouchTeam === 'home' && p.team === 'away') {
+              this.resetHomePassStreak();
+            } else if (this.lastTouchTeam === 'away' && p.team === 'home') {
+              this.resetAwayPassStreak();
+            }
             this.lastTouchTeam = p.team;
             this.lastTouchPlayer = p;
             matchAudio.playGkCatch();
@@ -4898,6 +5125,8 @@ export class MatchEngine3D {
             this.onSendEvent?.({ type: 'catch' });
             if (this.lastTouchTeam === 'home' && p.team === 'away') {
               this.resetHomePassStreak();
+            } else if (this.lastTouchTeam === 'away' && p.team === 'home') {
+              this.resetAwayPassStreak();
             }
             this.lastTouchTeam = p.team;
             this.lastTouchPlayer = p;
@@ -5501,14 +5730,12 @@ export class MatchEngine3D {
       this.passTargetTimer = 0;
       if (p.team === 'home') {
         this.registerHomePassReceipt(p);
+        this.resetAwayPassStreak();
       } else {
+        this.registerAwayPassReceipt(p);
         this.resetHomePassStreak();
       }
-      if (this.multiplayerRole === null && p.team === 'home') {
-        if (p !== this.controlledPlayer && this.controlledPlayer.tackleTimer <= 0) {
-          this.controlledPlayer = p;
-        }
-      }
+      this.activateBallCarrierForTeam(p);
       if (p.tackleTimer > 0) {
         p.tackleWonBall = true;
         const pushX = Math.sin(p.facing);
@@ -5846,25 +6073,30 @@ export class MatchEngine3D {
         cz
       );
       this.selectionChevron.rotation.y = this.animTime * 2.4;
-
-      if (this.comboCharged) {
-        const auraActor =
-          this.isCoop() &&
-          (this.multiplayerRole === 'guest' || this.lastTouchPlayer === this.awayControlledPlayer)
-            ? this.awayControlledPlayer
-            : this.controlledPlayer;
-        const acx = THREE.MathUtils.lerp(auraActor.prevX, auraActor.x, alpha);
-        const acz = THREE.MathUtils.lerp(auraActor.prevZ, auraActor.z, alpha);
-        this.comboAuraRing.visible = true;
-        this.comboAuraRing.position.set(acx, 0.032, acz);
-        const auraPulse = 1 + 0.14 * Math.sin(this.animTime * 7.5);
-        this.comboAuraRing.scale.set(auraPulse, auraPulse, 1);
-      } else {
-        this.comboAuraRing.visible = false;
-      }
     } else {
       this.selectionRing.visible = false;
       this.selectionChevron.visible = false;
+    }
+
+    const showLocalComboAura =
+      this.multiplayerRole === 'guest' && !this.isCoop()
+        ? this.awayComboCharged
+        : this.comboCharged;
+    const comboAuraActor =
+      this.multiplayerRole === 'guest'
+        ? this.awayControlledPlayer
+        : this.isCoop() && this.lastTouchPlayer === this.awayControlledPlayer
+          ? this.awayControlledPlayer
+          : this.controlledPlayer;
+
+    if (showLocalComboAura && comboAuraActor && !inCutscene) {
+      const acx = THREE.MathUtils.lerp(comboAuraActor.prevX, comboAuraActor.x, alpha);
+      const acz = THREE.MathUtils.lerp(comboAuraActor.prevZ, comboAuraActor.z, alpha);
+      this.comboAuraRing.visible = true;
+      this.comboAuraRing.position.set(acx, 0.032, acz);
+      const auraPulse = 1 + 0.14 * Math.sin(this.animTime * 7.5);
+      this.comboAuraRing.scale.set(auraPulse, auraPulse, 1);
+    } else {
       this.comboAuraRing.visible = false;
     }
 
@@ -6305,8 +6537,8 @@ export class MatchEngine3D {
       goalEvents: this.goalEvents,
       playerStats: Array.from(this.playerStatsMap.values()),
       difficulty: this.difficulty,
-      homePassStreak: this.homePassStreak,
-      comboCharged: this.comboCharged,
+      homePassStreak: isGuest && !isCoop ? this.awayPassStreak : this.homePassStreak,
+      comboCharged: isGuest && !isCoop ? this.awayComboCharged : this.comboCharged,
       matchCoinsEarned: this.matchCoinsEarned,
       combosCompleted: this.combosCompleted,
       tricksCompleted: this.tricksCompleted,

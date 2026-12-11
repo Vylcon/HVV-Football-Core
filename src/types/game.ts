@@ -208,6 +208,8 @@ export interface MultiplayerSnapshot {
   rcp: number; // remote guest charge level
   hps?: number; // shared homePassStreak (0..3)
   cc?: boolean; // shared comboCharged
+  aps?: number; // awayPassStreak (0..3 in 1v1)
+  acc?: boolean; // awayComboCharged (1v1)
   mc?: number; // shared matchCoinsEarned
   cm: 'neutral' | 'happy' | 'sad';
   com: string;
@@ -251,6 +253,7 @@ export interface MultiplayerMatchEvent {
   label?: string;
   sub?: string;
   tone?: 'gold' | 'emerald' | 'sky' | 'red';
+  targetTeam?: 'home' | 'away';
 }
 
 export interface TournamentMatch {

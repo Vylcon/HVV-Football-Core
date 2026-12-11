@@ -179,7 +179,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
 
   const triggerSkillTrickAction = () => {
     engineRef.current?.triggerSkillTrick();
-    if (multiplayerRole === 'guest' && multiplayerMode === 'coop') {
+    if (multiplayerRole === 'guest') {
       multiplayerSession.sendAction({ kind: 'skill_trick' });
     }
   };
