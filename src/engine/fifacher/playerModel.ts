@@ -1927,6 +1927,7 @@ const CONTACT_X = [-0.048, 0.098];
 export interface FifacherPlayerRig extends ContactTarget {
   group: THREE.Group;
   playAction(name: FifacherActionName): void;
+  clearAction(immediate?: boolean): void;
   updatePose(
     dt: number,
     worldX: number,
@@ -2072,6 +2073,27 @@ export function createFifacherAthlete(
         prevActionWeightSnap = 0;
       }
       action = { def, t: 0, dur: def.dur };
+    },
+    clearAction(immediate = false) {
+      if (immediate) {
+        action = null;
+        actionBlendTimer = 0;
+        prevActionWeightSnap = 0;
+        lastActionWeight = 0;
+        for (let i = 0; i < POSE_CHANNELS.length; i++) {
+          prevActionPose[POSE_CHANNELS[i]] = 0;
+        }
+        return;
+      }
+      if (action) {
+        for (let i = 0; i < POSE_CHANNELS.length; i++) {
+          const ch = POSE_CHANNELS[i];
+          prevActionPose[ch] = pose[ch];
+        }
+        prevActionWeightSnap = lastActionWeight;
+        actionBlendTimer = ACTION_CROSSFADE_DUR * 0.75;
+        action = null;
+      }
     },
     updatePose(dt, worldX, worldZ, vx, vz, facingSim, ballPos) {
       if (dt <= 0) return;

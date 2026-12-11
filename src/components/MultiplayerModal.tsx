@@ -87,10 +87,28 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
     });
   }, [isOpen, onMatchStarted]);
 
-  // Keep room config synced if player already sits in lobby
+  const lastSyncedSigRef = React.useRef<string>('');
+  const activeRoomCode = room?.roomCode ?? null;
+
+  // Keep room config synced if player already sits in lobby (avoid looping on room updates)
   useEffect(() => {
-    if (!isOpen || !room) return;
+    if (!isOpen || !activeRoomCode) {
+      lastSyncedSigRef.current = '';
+      return;
+    }
     const myRole = multiplayerSession.getRole();
+    const sig = JSON.stringify({
+      activeRoomCode,
+      myRole,
+      captainId,
+      captainName,
+      formation,
+      starterIds,
+      ...(myRole === 'host' ? { mpMode, mpDifficulty, mpOpponentId } : {}),
+    });
+    if (lastSyncedSigRef.current === sig) return;
+    lastSyncedSigRef.current = sig;
+
     multiplayerSession
       .updateConfig(
         { captainId, captainName, formation, starterIds },
@@ -101,7 +119,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
       .catch(() => {});
   }, [
     isOpen,
-    room,
+    activeRoomCode,
     captainId,
     captainName,
     formation,

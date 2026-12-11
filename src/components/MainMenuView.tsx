@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ChevronRight, Coins, Flame, Info, Play, Shield, Sparkles, Trophy, Users } from 'lucide-react';
 import { assignStartersToFormation, HOUTHALEN_CLUB, LIMBURG_OPPONENTS } from '../data/houthalenSquad';
 import { AI_DIFFICULTY_CONFIGS } from '../services/coinsService';
+import { APP_VERSION } from '../version';
 import {
   AiDifficulty,
   FormationId,
@@ -75,12 +76,20 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
         {/* Left: Mijnstadion Matchday Launchpad */}
         <div className="lg:col-span-8 rounded-2xl bg-gradient-to-br from-[#11261D] via-[#121A26] to-[#0E141E] border border-slate-800 p-5 sm:p-8 flex flex-col justify-between gap-6">
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 font-medium">
-              <span>Koninklijke Houthalen VV</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono-num text-[#F4C430]">Stamnr. {HOUTHALEN_CLUB.stamnummer}</span>
-              <span aria-hidden="true">·</span>
-              <span>{HOUTHALEN_CLUB.stadium} 8v8</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-medium">
+              <div className="flex flex-wrap items-center gap-2">
+                <span>Koninklijke Houthalen VV</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-num text-[#F4C430]">Stamnr. {HOUTHALEN_CLUB.stamnummer}</span>
+                <span aria-hidden="true">·</span>
+                <span>{HOUTHALEN_CLUB.stadium} 8v8</span>
+              </div>
+              <span
+                data-testid="app-version"
+                className="font-mono-num text-[11px] font-bold px-2 py-0.5 rounded bg-[#0B1018]/85 border border-white/15 text-emerald-300 tracking-wide"
+              >
+                Versie {APP_VERSION}
+              </span>
             </div>
 
             <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-[1.02] max-w-2xl text-balance">

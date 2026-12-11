@@ -370,8 +370,17 @@ async function startServer(): Promise<void> {
           return;
         }
 
-        // Reconnect as existing host
+        // Reconnect as existing host (only if matching host token; close stale prior host socket cleanly)
         if (room.host.token === token) {
+          if (room.hostWs && room.hostWs !== ws) {
+            const oldHostWs = room.hostWs;
+            clientMeta.set(oldHostWs, { roomCode: null, role: null, token: null, alive: false });
+            try {
+              oldHostWs.close();
+            } catch {
+              // ignore
+            }
+          }
           room.hostWs = ws;
           room.host.connected = true;
           room.host.lastSeen = Date.now();
@@ -389,6 +398,15 @@ async function startServer(): Promise<void> {
         }
 
         const isReconnectingGuest = Boolean(room.guest && room.guest.token === token);
+        if (isReconnectingGuest && room.guestWs && room.guestWs !== ws) {
+          const oldGuestWs = room.guestWs;
+          clientMeta.set(oldGuestWs, { roomCode: null, role: null, token: null, alive: false });
+          try {
+            oldGuestWs.close();
+          } catch {
+            // ignore
+          }
+        }
         room.guest = {
           token,
           captainId: String(msg.captainId || room.guest?.captainId || 'shpend').slice(0, 24),
@@ -488,8 +506,16 @@ async function startServer(): Promise<void> {
       }
 
       if (type === 'event') {
-        const peerWs = meta.role === 'host' ? room.guestWs : room.hostWs;
-        safeSend(peerWs, { type: 'remote_event', payload: msg.payload });
+        const payload = msg.payload as Record<string, unknown> | undefined;
+        const evtType = payload && typeof payload.type === 'string' ? payload.type : '';
+        if (meta.role === 'host') {
+          safeSend(room.guestWs, { type: 'remote_event', payload: msg.payload });
+        } else if (
+          meta.role === 'guest' &&
+          (evtType === 'skip_cutscene' || evtType === 'pause' || evtType === 'resume_half')
+        ) {
+          safeSend(room.hostWs, { type: 'remote_event', payload: msg.payload });
+        }
         return;
       }
 

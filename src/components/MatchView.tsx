@@ -593,11 +593,28 @@ export const MatchView: React.FC<MatchViewProps> = ({
       }
     };
 
+    const clearHeldInputs = () => {
+      if (keysHeldRef.current.size > 0) {
+        keysHeldRef.current.clear();
+      }
+      sendMoveInput(0, 0);
+      sendSprint(false);
+      triggerReleaseCharge();
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) clearHeldInputs();
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', clearHeldInputs);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', clearHeldInputs);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [
     scoreboard.status,
@@ -613,6 +630,8 @@ export const MatchView: React.FC<MatchViewProps> = ({
   useEffect(() => {
     let raf = 0;
     let prevBtns: boolean[] = [];
+    let prevHadAxis = false;
+    let prevSprintBtn = false;
 
     const pollGamepad = () => {
       const pads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -621,10 +640,17 @@ export const MatchView: React.FC<MatchViewProps> = ({
         const ax = Math.abs(gp.axes[0] || 0) > 0.16 ? gp.axes[0] : 0;
         const az = Math.abs(gp.axes[1] || 0) > 0.16 ? gp.axes[1] : 0;
         if (ax !== 0 || az !== 0) {
+          prevHadAxis = true;
           sendMoveInput(ax, az);
+        } else if (prevHadAxis) {
+          prevHadAxis = false;
+          sendMoveInput(0, 0);
         }
         const sprintBtn = Boolean(gp.buttons[5]?.pressed || gp.buttons[7]?.pressed);
-        if (sprintBtn) sendSprint(true);
+        if (sprintBtn !== prevSprintBtn) {
+          prevSprintBtn = sprintBtn;
+          sendSprint(sprintBtn);
+        }
 
         const b0 = Boolean(gp.buttons[0]?.pressed); // Pass / Switch (hold to charge)
         const b1 = Boolean(gp.buttons[1]?.pressed); // Shoot (hold to charge)
@@ -669,7 +695,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
 
     raf = requestAnimationFrame(pollGamepad);
     return () => cancelAnimationFrame(raf);
-  }, [multiplayerRole]);
+  }, [multiplayerRole, multiplayerMode]);
 
   const updateJoystickFromPoint = (clientX: number, clientY: number) => {
     const base = joystickBaseRef.current;

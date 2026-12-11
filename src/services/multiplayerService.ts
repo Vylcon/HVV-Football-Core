@@ -54,18 +54,8 @@ const RTC_CONFIG: RTCConfiguration = {
   ],
 };
 
-const TOKEN_KEY = 'hvv_u12_mp_token_v1';
-
-function getSessionToken(): string {
-  try {
-    const existing = sessionStorage.getItem(TOKEN_KEY);
-    if (existing) return existing;
-    const created = `u12_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
-    sessionStorage.setItem(TOKEN_KEY, created);
-    return created;
-  } catch {
-    return `u12_${Math.random().toString(36).slice(2, 10)}`;
-  }
+function createInstanceToken(): string {
+  return `u12_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
 }
 
 function gatherIceAndLocalSdp(pc: RTCPeerConnection, timeoutMs = 2600): Promise<string> {
@@ -87,7 +77,7 @@ function gatherIceAndLocalSdp(pc: RTCPeerConnection, timeoutMs = 2600): Promise<
 }
 
 class MultiplayerSession {
-  private token = getSessionToken();
+  private token = createInstanceToken();
   private ws: WebSocket | null = null;
   private pc: RTCPeerConnection | null = null;
   private dc: RTCDataChannel | null = null;
@@ -215,15 +205,32 @@ class MultiplayerSession {
         this.callbacks.onRoomState?.(this.room);
         this.callbacks.onMatchStarted?.(this.room);
       } else if (type === 'remote_input') {
-        this.callbacks.onRemoteInput?.(msg.payload as MultiplayerInputPayload);
+        if (this.role === 'host') {
+          this.callbacks.onRemoteInput?.(msg.payload as MultiplayerInputPayload);
+        }
       } else if (type === 'remote_action') {
-        this.callbacks.onRemoteAction?.(msg.payload as MultiplayerActionPayload);
+        if (this.role === 'host') {
+          this.callbacks.onRemoteAction?.(msg.payload as MultiplayerActionPayload);
+        }
       } else if (type === 'remote_snapshot') {
-        this.callbacks.onRemoteSnapshot?.(msg.payload as MultiplayerSnapshot);
+        if (this.role === 'guest') {
+          this.callbacks.onRemoteSnapshot?.(msg.payload as MultiplayerSnapshot);
+        }
       } else if (type === 'remote_event') {
-        this.callbacks.onRemoteEvent?.(msg.payload as MultiplayerMatchEvent);
+        const evt = msg.payload as MultiplayerMatchEvent;
+        if (this.role === 'guest') {
+          this.callbacks.onRemoteEvent?.(evt);
+        } else if (
+          this.role === 'host' &&
+          evt &&
+          (evt.type === 'skip_cutscene' || evt.type === 'pause' || evt.type === 'resume_half')
+        ) {
+          this.callbacks.onRemoteEvent?.(evt);
+        }
       } else if (type === 'sync_requested') {
-        this.callbacks.onSyncRequested?.();
+        if (this.role === 'host') {
+          this.callbacks.onSyncRequested?.();
+        }
       } else if (type === 'room_closed') {
         this.callbacks.onRoomClosed?.(String(msg.reason || 'Kamer gesloten.'));
         this.cleanup();
@@ -391,16 +398,33 @@ class MultiplayerSession {
       }
       const type = String(msg.type || '');
       if (type === 'input') {
-        this.callbacks.onRemoteInput?.(msg.payload as MultiplayerInputPayload);
+        if (this.role === 'host') {
+          this.callbacks.onRemoteInput?.(msg.payload as MultiplayerInputPayload);
+        }
       } else if (type === 'action') {
-        this.callbacks.onRemoteAction?.(msg.payload as MultiplayerActionPayload);
+        if (this.role === 'host') {
+          this.callbacks.onRemoteAction?.(msg.payload as MultiplayerActionPayload);
+        }
       } else if (type === 'snapshot') {
-        this.callbacks.onRemoteSnapshot?.(msg.payload as MultiplayerSnapshot);
+        if (this.role === 'guest') {
+          this.callbacks.onRemoteSnapshot?.(msg.payload as MultiplayerSnapshot);
+        }
       } else if (type === 'event') {
-        this.callbacks.onRemoteEvent?.(msg.payload as MultiplayerMatchEvent);
+        const evt = msg.payload as MultiplayerMatchEvent;
+        if (this.role === 'guest') {
+          this.callbacks.onRemoteEvent?.(evt);
+        } else if (
+          this.role === 'host' &&
+          evt &&
+          (evt.type === 'skip_cutscene' || evt.type === 'pause' || evt.type === 'resume_half')
+        ) {
+          this.callbacks.onRemoteEvent?.(evt);
+        }
       } else if (type === 'request_sync') {
-        this.callbacks.onSyncRequested?.();
-      } else if (type === 'match_started' && this.room) {
+        if (this.role === 'host') {
+          this.callbacks.onSyncRequested?.();
+        }
+      } else if (type === 'match_started' && this.role === 'guest' && this.room) {
         const mode: MultiplayerMode = msg.mode === 'coop' ? 'coop' : this.room.mode;
         const difficulty: AiDifficulty =
           msg.difficulty === 'easy' || msg.difficulty === 'hard' || msg.difficulty === 'normal'
