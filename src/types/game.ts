@@ -69,6 +69,32 @@ export type AiDifficulty = 'easy' | 'normal' | 'hard';
 
 export type CameraPreset = 'tele' | 'pro' | 'aerial';
 
+export type TeamTactic = 'defensive' | 'balanced' | 'attacking';
+
+export type PenaltyZone = 'left' | 'center' | 'right';
+
+export type PenaltyShotOutcome = 'scored' | 'saved' | 'missed';
+
+export interface PenaltyShootoutState {
+  active: boolean;
+  phase: 'aiming' | 'running' | 'flight' | 'result' | 'finished';
+  kickTeam: 'home' | 'away';
+  defendTeam: 'home' | 'away';
+  round: number;
+  kickIndex: number;
+  homePenScore: number;
+  awayPenScore: number;
+  homeResults: PenaltyShotOutcome[];
+  awayResults: PenaltyShotOutcome[];
+  winner: 'home' | 'away' | null;
+  shooterName: string;
+  keeperName: string;
+  lastOutcome: PenaltyShotOutcome | null;
+  awaitingUserKick: boolean;
+  awaitingUserDive: boolean;
+  countdown: number;
+}
+
 export interface RadarEntity {
   x: number; // normalized -1..1
   z: number; // normalized -1..1
@@ -135,6 +161,12 @@ export interface LiveScoreboardState {
   goalBanner: GoalEvent | null;
   goalEvents: GoalEvent[];
   playerStats: PlayerMatchStat[];
+  homeTactic: TeamTactic;
+  awayTactic: TeamTactic;
+  isIntro: boolean;
+  introSecondsLeft: number;
+  penaltyShootout: PenaltyShootoutState | null;
+  motmPlayer?: PlayerMatchStat | null;
   multiplayerRole?: MultiplayerRole | null;
   multiplayerMode?: MultiplayerMode | null;
   awayControlledName?: string;
@@ -173,9 +205,20 @@ export interface MultiplayerInputPayload {
 }
 
 export interface MultiplayerActionPayload {
-  kind: 'start_charge' | 'set_lob' | 'release_charge' | 'tackle' | 'skill_trick';
+  kind:
+    | 'start_charge'
+    | 'set_lob'
+    | 'release_charge'
+    | 'tackle'
+    | 'skill_trick'
+    | 'set_tactic'
+    | 'penalty_kick'
+    | 'penalty_dive';
   action?: 'shot' | 'pass' | 'through' | 'lob';
   lob?: boolean;
+  tactic?: TeamTactic;
+  penZone?: PenaltyZone;
+  penPower?: number;
 }
 
 export interface MultiplayerSnapshotPlayer {
@@ -224,6 +267,11 @@ export interface MultiplayerSnapshot {
   bqy: number;
   bqz: number;
   bqw: number;
+  ht?: TeamTactic;
+  at?: TeamTactic;
+  intr?: number;
+  csa?: { ax: number; az: number; ch: number; lb: boolean; t: 'corner' | 'freekick' } | null;
+  pen?: PenaltyShootoutState | null;
   pl: MultiplayerSnapshotPlayer[];
 }
 
@@ -238,6 +286,8 @@ export interface MultiplayerMatchEvent {
     | 'pause'
     | 'resume_half'
     | 'skip_cutscene'
+    | 'skip_intro'
+    | 'start_penalties'
     | 'highlight';
   team?: 'home' | 'away';
   scorerId?: string;

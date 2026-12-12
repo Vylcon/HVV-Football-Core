@@ -84,29 +84,29 @@ function makeLensShader(taps: number) {
       uTanHalf: { value: new THREE.Vector2(0.4, 0.3) },
       uCamY: { value: 11.0 },
       uCamRowY: { value: new THREE.Vector3(0, 1, 0) },
-      uDof: { value: 0.75 },
+      uDof: { value: 0.42 },
       uFocusFallback: { value: 38.0 },
-      uFarRange: { value: 0.75 },
-      uNearRange: { value: 2.40 },
-      uFarMax: { value: 0.90 },
-      uNearMax: { value: 0.40 },
-      uMaxRadius: { value: 2.6 },
-      uHaze: { value: 0.45 },
-      uHazeStart: { value: 32.0 },
-      uHazeDensity: { value: 0.0042 },
+      uFarRange: { value: 1.55 },
+      uNearRange: { value: 3.60 },
+      uFarMax: { value: 0.55 },
+      uNearMax: { value: 0.25 },
+      uMaxRadius: { value: 1.45 },
+      uHaze: { value: 0.34 },
+      uHazeStart: { value: 38.0 },
+      uHazeDensity: { value: 0.0034 },
       uHazeY: { value: new THREE.Vector2(8.0, 32.0) },
       uHazeColor: { value: new THREE.Vector3(0.062, 0.070, 0.086) },
-      uExposure: { value: 1.07 },
+      uExposure: { value: 1.09 },
       uPivot: { value: 0.16 },
-      uContrast: { value: 1.11 },
-      uToe: { value: 0.30 },
-      uToeRange: { value: 0.13 },
-      uHiGain: { value: 0.12 },
+      uContrast: { value: 1.14 },
+      uToe: { value: 0.28 },
+      uToeRange: { value: 0.12 },
+      uHiGain: { value: 0.14 },
       uHiKnee: { value: new THREE.Vector2(0.42, 1.12) },
-      uSaturation: { value: 1.14 },
+      uSaturation: { value: 1.16 },
       uShadowTint: { value: new THREE.Vector3(0.925, 0.965, 1.045) },
-      uVignette: { value: 0.22 },
-      uGrain: { value: 0.0045 },
+      uVignette: { value: 0.18 },
+      uGrain: { value: 0.0028 },
       uGrainSeed: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
@@ -315,7 +315,7 @@ export function createFifacherPostFX(
   const renderPass = new SceneDepthPass(scene, camera, sceneTarget);
   composer.addPass(renderPass);
 
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(pw, ph), 0.18, 0.44, 0.97);
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(pw, ph), 0.15, 0.38, 0.98);
   const highPassUniforms = bloomPass.highPassUniforms as Record<string, { value: number }> | undefined;
   if (highPassUniforms?.smoothWidth) {
     highPassUniforms.smoothWidth.value = 0.12;
@@ -377,7 +377,7 @@ export function createFifacherPostFX(
         avgDt = avgDt * 0.92 + dt * 0.08;
       }
       // Automatically ease off DOF blur if GPU takes > 24ms/frame so player motion never stutters
-      gu.uDof.value = avgDt > 0.024 ? 0.0 : 0.72;
+      gu.uDof.value = avgDt > 0.024 ? 0.0 : 0.42;
       gu.uGrainSeed.value = Math.floor(timeAcc * 60) % 64;
       syncCamera();
       try {

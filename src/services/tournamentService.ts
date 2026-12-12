@@ -206,7 +206,8 @@ export function applyMatchResultToTournament(
   prev: TournamentState,
   matchId: string,
   houthalenGoals: number,
-  opponentGoals: number
+  opponentGoals: number,
+  penaltyWinner?: 'home' | 'away' | null
 ): TournamentState {
   const next: TournamentState = {
     ...prev,
@@ -253,17 +254,19 @@ export function applyMatchResultToTournament(
   const kMatch = next.knockoutMatches.find((m) => m.id === matchId);
   if (kMatch && kMatch.homeTeamId && kMatch.awayTeamId) {
     const hIsHome = kMatch.homeTeamId === HOUTHALEN_CLUB.id;
-    let hGoals = houthalenGoals;
-    let oGoals = opponentGoals;
-    // Knockout ties require a winner (penalty shootout tiebreaker if drawn)
-    if (hGoals === oGoals) {
-      hGoals += 1;
-    }
+    const hGoals = houthalenGoals;
+    const oGoals = opponentGoals;
     kMatch.homeScore = hIsHome ? hGoals : oGoals;
     kMatch.awayScore = hIsHome ? oGoals : hGoals;
     kMatch.played = true;
-    kMatch.winnerId =
-      kMatch.homeScore > kMatch.awayScore ? kMatch.homeTeamId : kMatch.awayTeamId;
+    const oppId = hIsHome ? kMatch.awayTeamId : kMatch.homeTeamId;
+    if (hGoals > oGoals) {
+      kMatch.winnerId = HOUTHALEN_CLUB.id;
+    } else if (oGoals > hGoals) {
+      kMatch.winnerId = oppId;
+    } else {
+      kMatch.winnerId = penaltyWinner === 'away' ? oppId : HOUTHALEN_CLUB.id;
+    }
   }
 
   // Simulate any other unplayed knockout matches in the same stage

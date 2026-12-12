@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
+  Award,
   Camera,
   Coins,
   Maximize2,
@@ -11,6 +12,7 @@ import {
   RotateCw,
   ShieldCheck,
   Sparkles,
+  Trophy,
   Volume2,
   VolumeX,
   Zap,
@@ -29,7 +31,9 @@ import {
   MultiplayerRole,
   MultiplayerSnapshot,
   OpponentTeam,
+  PenaltyZone,
   PlayerProfile,
+  TeamTactic,
 } from '../types/game';
 import { ClubCrest } from './ClubCrest';
 
@@ -184,6 +188,37 @@ export const MatchView: React.FC<MatchViewProps> = ({
     }
   };
 
+  const handleSelectTactic = (tactic: TeamTactic) => {
+    matchAudio.unlock();
+    matchAudio.playUiSelect();
+    engineRef.current?.setTactic(tactic);
+    if (multiplayerRole === 'guest') {
+      multiplayerSession.sendAction({ kind: 'set_tactic', tactic });
+    }
+  };
+
+  const handlePenaltyKick = (zone: PenaltyZone) => {
+    matchAudio.unlock();
+    engineRef.current?.submitPenaltyKick(zone, 0.78);
+    if (multiplayerRole === 'guest') {
+      multiplayerSession.sendAction({ kind: 'penalty_kick', penZone: zone, penPower: 0.78 });
+    }
+  };
+
+  const handlePenaltyDive = (zone: PenaltyZone) => {
+    matchAudio.unlock();
+    engineRef.current?.submitPenaltyDive(zone);
+    if (multiplayerRole === 'guest') {
+      multiplayerSession.sendAction({ kind: 'penalty_dive', penZone: zone });
+    }
+  };
+
+  const handleStartPenalties = () => {
+    matchAudio.unlock();
+    matchAudio.playUiSelect();
+    engineRef.current?.startPenaltyShootout();
+  };
+
   const captainProfile = squad.find((p) => p.id === captainId) || squad[0];
 
   const [scoreboard, setScoreboard] = useState<LiveScoreboardState>({
@@ -233,6 +268,12 @@ export const MatchView: React.FC<MatchViewProps> = ({
     combosCompleted: 0,
     tricksCompleted: 0,
     highlightEvent: null,
+    homeTactic: 'balanced',
+    awayTactic: 'balanced',
+    isIntro: true,
+    introSecondsLeft: 5,
+    penaltyShootout: null,
+    motmPlayer: null,
   });
 
   const isCutsceneActive = Boolean(
@@ -240,6 +281,10 @@ export const MatchView: React.FC<MatchViewProps> = ({
   );
   const isCutsceneActiveRef = useRef(false);
   isCutsceneActiveRef.current = isCutsceneActive;
+  const isIntroActiveRef = useRef(false);
+  isIntroActiveRef.current = Boolean(scoreboard.isIntro);
+  const penaltyStateRef = useRef(scoreboard.penaltyShootout);
+  penaltyStateRef.current = scoreboard.penaltyShootout;
 
   useEffect(() => {
     const mountEl = canvasMountRef.current;
@@ -539,6 +584,13 @@ export const MatchView: React.FC<MatchViewProps> = ({
         handleStartFromReady();
         return;
       }
+      if (isIntroActiveRef.current) {
+        if (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Escape') {
+          e.preventDefault();
+          engineRef.current?.skipIntro();
+          return;
+        }
+      }
       if (isCutsceneActiveRef.current) {
         if (
           e.code === 'Space' ||
@@ -551,9 +603,36 @@ export const MatchView: React.FC<MatchViewProps> = ({
           return;
         }
       }
+      const pen = penaltyStateRef.current;
+      if (pen?.active && pen.phase === 'aiming') {
+        const zone: PenaltyZone | null =
+          e.code === 'KeyA' || e.code === 'ArrowLeft'
+            ? 'left'
+            : e.code === 'KeyW' || e.code === 'ArrowUp'
+              ? 'center'
+              : e.code === 'KeyD' || e.code === 'ArrowRight'
+                ? 'right'
+                : null;
+        if (zone) {
+          e.preventDefault();
+          if (pen.awaitingUserKick) handlePenaltyKick(zone);
+          else if (pen.awaitingUserDive) handlePenaltyDive(zone);
+          return;
+        }
+      }
       if (e.code === 'Escape') {
         if (awaitingKickoff) return;
         engineRef.current?.setPaused(scoreboard.status === 'playing');
+        return;
+      }
+      if (e.code === 'Digit1') {
+        handleSelectTactic('defensive');
+        return;
+      } else if (e.code === 'Digit2') {
+        handleSelectTactic('balanced');
+        return;
+      } else if (e.code === 'Digit3') {
+        handleSelectTactic('attacking');
         return;
       }
       keysHeldRef.current.add(e.code);
@@ -903,7 +982,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
       )}
 
       {loadingReady && isPortraitView && (
-        <div className="absolute inset-0 z-50 bg-[#0B1018]/96 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center gap-4">
+        <div className="absolute inset-0 z-50 bg-[#0B1018]/96 flex flex-col items-center justify-center p-6 text-center gap-4">
           <div className="w-16 h-16 rounded-2xl bg-[#00A859]/20 border border-[#F4C430]/60 flex items-center justify-center">
             <RotateCw className="w-8 h-8 text-[#F4C430] animate-spin" style={{ animationDuration: '4s' }} />
           </div>
@@ -942,7 +1021,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
 
       {/* Ready-for-Kickoff / Resume Overlay right after rotating to Landscape */}
       {loadingReady && !isPortraitView && awaitingKickoff && scoreboard.status === 'paused' && (
-        <div className="absolute inset-0 z-40 bg-black/40 backdrop-blur-[2px] flex flex-col items-center justify-center p-4 text-center">
+        <div className="absolute inset-0 z-40 bg-black/55 flex flex-col items-center justify-center p-4 text-center">
           <div className="rounded-2xl bg-[#0B1018]/92 border border-[#F4C430]/60 px-6 py-5 shadow-2xl max-w-sm space-y-3">
             <p className="text-[11px] font-bold uppercase tracking-wider text-[#F4C430]">
               {scoreboard.matchSeconds === 0 ? 'Scherm staat goed!' : 'Terug in liggend beeld'}
@@ -1049,6 +1128,39 @@ export const MatchView: React.FC<MatchViewProps> = ({
                     VOORDEEL · {scoreboard.advantageTeam === 'home' ? 'HOU' : scoreboard.opponentShort}
                   </div>
                 )}
+                {scoreboard.status === 'playing' &&
+                  !isCutsceneActive &&
+                  !scoreboard.isIntro &&
+                  !scoreboard.penaltyShootout?.active && (() => {
+                    const localTactic: TeamTactic =
+                      multiplayerRole === 'guest' && multiplayerMode !== 'coop'
+                        ? scoreboard.awayTactic || 'balanced'
+                        : scoreboard.homeTactic || 'balanced';
+                    return (
+                      <div className="inline-flex items-center rounded-md bg-[#0B1018]/90 border border-white/15 p-0.5 gap-0.5">
+                        {(
+                          [
+                            { id: 'defensive', label: '1 Verdedig', activeCls: 'bg-sky-600 text-white' },
+                            { id: 'balanced', label: '2 Balans', activeCls: 'bg-[#00A859] text-white' },
+                            { id: 'attacking', label: '3 Aanval', activeCls: 'bg-red-600 text-white' },
+                          ] as const
+                        ).map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => handleSelectTactic(t.id)}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition-colors ${
+                              localTactic === t.id
+                                ? t.activeCls
+                                : 'text-slate-300 hover:text-white hover:bg-white/10'
+                            }`}
+                          >
+                            {t.label}
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })()}
               </div>
             </div>
 
@@ -1131,9 +1243,200 @@ export const MatchView: React.FC<MatchViewProps> = ({
         </div>
       )}
 
+      {/* TV-Intro Broadcast Opstelling Overlay */}
+      {loadingReady &&
+        !isPortraitView &&
+        scoreboard.status === 'playing' &&
+        scoreboard.isIntro &&
+        !scoreboard.penaltyShootout?.active && (
+          <div className="absolute inset-x-0 bottom-3 sm:bottom-5 z-30 px-3 sm:px-6 pointer-events-none safe-pb flex justify-center">
+            <div className="pointer-events-auto w-full max-w-3xl rounded-2xl bg-[#070B12]/94 border border-[#F4C430]/75 shadow-2xl p-3.5 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/15 pb-2.5">
+                <div className="flex items-center gap-3">
+                  <ClubCrest size={30} />
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#F4C430]">
+                      Mijnstadion Live · {stageLabel}
+                    </p>
+                    <h2 className="font-display text-lg sm:text-xl font-extrabold text-white leading-tight">
+                      {HOUTHALEN_CLUB.shortName} vs {opponent.name}
+                    </h2>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.skipIntro()}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#00A859] hover:bg-emerald-500 text-white text-xs font-extrabold tracking-wide inline-flex items-center gap-1.5 shadow-lg cursor-pointer"
+                >
+                  <span>Aftrap Overslaan</span>
+                  <span className="font-mono-num text-[#F4C430]">({scoreboard.introSecondsLeft}s)</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
+                {starters.map((p, idx) => {
+                  const isCap = p.id === captainId;
+                  return (
+                    <div
+                      key={p.id}
+                      className={`px-2 py-1.5 rounded-lg border text-left ${
+                        isCap
+                          ? 'bg-[#1D1808] border-[#F4C430]'
+                          : 'bg-[#0B1018] border-white/15'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-[10px] font-bold">
+                        <span className="font-mono-num text-[#F4C430]">#{p.number}</span>
+                        <span className={idx === 0 ? 'text-sky-300' : isCap ? 'text-[#F4C430]' : 'text-slate-400'}>
+                          {idx === 0 ? 'DM' : isCap ? 'C' : p.role}
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-bold text-white truncate mt-0.5">{p.name}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+      {/* Interactive 3D Penalty Shootout HUD */}
+      {scoreboard.status === 'playing' && scoreboard.penaltyShootout?.active && (
+        <>
+          <div className="absolute top-14 sm:top-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none">
+            <div className="rounded-xl bg-[#070B12]/94 border border-[#F4C430]/80 shadow-2xl px-4 py-2 space-y-1.5 min-w-[270px] sm:min-w-[330px]">
+              <div className="flex items-center justify-between text-xs font-extrabold uppercase tracking-wider text-[#F4C430]">
+                <span>Strafschoppenreeks</span>
+                <span>Ronde {scoreboard.penaltyShootout.round}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-display text-sm font-bold text-white">HOU</span>
+                  <div className="flex items-center gap-1">
+                    {Array.from({ length: Math.max(5, scoreboard.penaltyShootout.homeResults.length) }).map((_, i) => {
+                      const res = scoreboard.penaltyShootout?.homeResults[i];
+                      return (
+                        <span
+                          key={i}
+                          className={`w-2.5 h-2.5 rounded-full border ${
+                            res === 'scored'
+                              ? 'bg-[#00A859] border-emerald-200'
+                              : res === 'saved' || res === 'missed'
+                                ? 'bg-red-500 border-red-200'
+                                : 'bg-slate-800 border-slate-600'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+                <span className="font-mono-num text-lg font-extrabold text-white">
+                  {scoreboard.penaltyShootout.homePenScore} - {scoreboard.penaltyShootout.awayPenScore}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1">
+                    {Array.from({ length: Math.max(5, scoreboard.penaltyShootout.awayResults.length) }).map((_, i) => {
+                      const res = scoreboard.penaltyShootout?.awayResults[i];
+                      return (
+                        <span
+                          key={i}
+                          className={`w-2.5 h-2.5 rounded-full border ${
+                            res === 'scored'
+                              ? 'bg-[#00A859] border-emerald-200'
+                              : res === 'saved' || res === 'missed'
+                                ? 'bg-red-500 border-red-200'
+                                : 'bg-slate-800 border-slate-600'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+                  <span className="font-display text-sm font-bold text-white">{opponent.shortName}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 safe-pb w-[92vw] max-w-md">
+            <div className="rounded-2xl bg-[#070B12]/94 border border-white/20 shadow-2xl p-3.5 text-center space-y-2.5">
+              {scoreboard.penaltyShootout.phase === 'aiming' && scoreboard.penaltyShootout.awaitingUserKick ? (
+                <>
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-[#F4C430]">
+                    Trap aan: {scoreboard.penaltyShootout.shooterName} · Kies een hoek!
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handlePenaltyKick('left')}
+                      className="min-h-[46px] rounded-xl bg-[#00A859] hover:bg-emerald-500 border border-white/25 text-white font-extrabold text-xs sm:text-sm"
+                    >
+                      ↙ Links (A)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handlePenaltyKick('center')}
+                      className="min-h-[46px] rounded-xl bg-[#00A859] hover:bg-emerald-500 border border-white/25 text-white font-extrabold text-xs sm:text-sm"
+                    >
+                      ↑ Midden (W)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handlePenaltyKick('right')}
+                      className="min-h-[46px] rounded-xl bg-[#00A859] hover:bg-emerald-500 border border-white/25 text-white font-extrabold text-xs sm:text-sm"
+                    >
+                      Rechts (D) ↘
+                    </button>
+                  </div>
+                </>
+              ) : scoreboard.penaltyShootout.phase === 'aiming' && scoreboard.penaltyShootout.awaitingUserDive ? (
+                <>
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-sky-300">
+                    Doelman {scoreboard.penaltyShootout.keeperName} · Kies je duikhoek!
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handlePenaltyDive('left')}
+                      className="min-h-[46px] rounded-xl bg-sky-600 hover:bg-sky-500 border border-white/25 text-white font-extrabold text-xs sm:text-sm"
+                    >
+                      ↙ Duik Links
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handlePenaltyDive('center')}
+                      className="min-h-[46px] rounded-xl bg-sky-600 hover:bg-sky-500 border border-white/25 text-white font-extrabold text-xs sm:text-sm"
+                    >
+                      ↑ Blijf Staan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handlePenaltyDive('right')}
+                      className="min-h-[46px] rounded-xl bg-sky-600 hover:bg-sky-500 border border-white/25 text-white font-extrabold text-xs sm:text-sm"
+                    >
+                      Duik Rechts ↘
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm font-bold text-white py-1">
+                  {scoreboard.penaltyShootout.lastOutcome === 'scored'
+                    ? 'RAAK!! De bal vliegt in het net!'
+                    : scoreboard.penaltyShootout.lastOutcome === 'saved'
+                      ? 'WERELDREDDING VAN DE KEEPER!!'
+                      : scoreboard.penaltyShootout.lastOutcome === 'missed'
+                        ? 'OVER HET DOEL!'
+                        : scoreboard.commentary}
+                </p>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
       {/* Non-Blocking Broadcast Set-Piece Tag (Top Center) */}
       {scoreboard.status === 'playing' &&
         !isCutsceneActive &&
+        !scoreboard.isIntro &&
+        !scoreboard.penaltyShootout?.active &&
         scoreboard.setPiece.type !== 'none' && (
           <div className="absolute top-14 sm:top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
             <div className="px-3.5 py-1.5 rounded-lg bg-[#0B1018]/92 border border-[#F4C430]/75 shadow-xl flex items-center gap-2.5 text-center">
@@ -1169,6 +1472,8 @@ export const MatchView: React.FC<MatchViewProps> = ({
       {/* Dynamic Gamified Highlight Toast (3x Pass Combo / Superknal / Magische Truuk / Goal / Save) */}
       {scoreboard.status === 'playing' &&
         !isCutsceneActive &&
+        !scoreboard.isIntro &&
+        !scoreboard.penaltyShootout?.active &&
         scoreboard.setPiece.type === 'none' &&
         scoreboard.highlightEvent && (
           <div
@@ -1177,7 +1482,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
             style={{ animationDuration: '1.1s', animationIterationCount: 2 }}
           >
             <div
-              className={`px-4 py-1.5 rounded-xl border shadow-2xl text-center backdrop-blur-sm ${
+              className={`px-4 py-1.5 rounded-xl border shadow-2xl text-center ${
                 scoreboard.highlightEvent.tone === 'gold'
                   ? 'bg-[#1D1808]/94 border-[#F4C430] text-[#F4C430]'
                   : scoreboard.highlightEvent.tone === 'red'
@@ -1216,8 +1521,8 @@ export const MatchView: React.FC<MatchViewProps> = ({
         </div>
       )}
 
-      {/* Compact Non-Blocking Bottom HUD (hidden during cutscenes & replays so view is 100% pure) */}
-      {!isCutsceneActive && (
+      {/* Compact Non-Blocking Bottom HUD (hidden during cutscenes, intro & penalties) */}
+      {!isCutsceneActive && !scoreboard.isIntro && !scoreboard.penaltyShootout?.active && (
         <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-20 pointer-events-none safe-pb flex flex-col items-center gap-1">
           {/* Live Power & Sweet-Spot Charge Meter */}
           {scoreboard.chargeAction !== 'none' ? (
@@ -1394,7 +1699,11 @@ export const MatchView: React.FC<MatchViewProps> = ({
       )}
 
       {/* Dedicated FIFA Action Cluster (tucked cleanly in lower corners for unobstructed landscape pitch) */}
-      {showTouchControls && scoreboard.status === 'playing' && !isCutsceneActive && (
+      {showTouchControls &&
+        scoreboard.status === 'playing' &&
+        !isCutsceneActive &&
+        !scoreboard.isIntro &&
+        !scoreboard.penaltyShootout?.active && (
         <>
           {/* Left Thumb: Virtual Analog Joystick */}
           <div
@@ -1613,6 +1922,43 @@ export const MatchView: React.FC<MatchViewProps> = ({
               </div>
             </div>
 
+            {scoreboard.status === 'fulltime' && scoreboard.motmPlayer && (
+              <div className="rounded-xl bg-[#19160A] border border-[#F4C430]/75 p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-xl bg-[#F4C430]/20 border border-[#F4C430] flex items-center justify-center shrink-0">
+                    <Trophy className="w-6 h-6 text-[#F4C430]" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-[#F4C430] flex items-center gap-1">
+                      <Award className="w-3.5 h-3.5" />
+                      Man of the Match Podium
+                    </p>
+                    <h3 className="font-display text-xl font-extrabold text-white">
+                      {scoreboard.motmPlayer.playerName}
+                      {scoreboard.motmPlayer.isCaptain ? ' (C)' : ''}
+                    </h3>
+                    <p className="text-xs text-slate-300">
+                      {scoreboard.motmPlayer.goals} goals · {scoreboard.motmPlayer.assists} assists · {scoreboard.motmPlayer.tackles} tackles · {scoreboard.motmPlayer.saves} reddingen
+                    </p>
+                  </div>
+                </div>
+                <div className="px-3.5 py-1.5 rounded-lg bg-[#F4C430] text-slate-950 font-mono-num text-lg font-extrabold shrink-0">
+                  {scoreboard.motmPlayer.rating.toFixed(1)}
+                </div>
+              </div>
+            )}
+
+            {scoreboard.status === 'fulltime' && scoreboard.penaltyShootout?.winner && (
+              <div className="rounded-xl bg-[#0B1811] border border-[#00A859]/70 px-4 py-3 flex items-center justify-between text-sm">
+                <span className="font-bold text-white">
+                  Uitslag Strafschoppenreeks
+                </span>
+                <span className="font-mono-num font-extrabold text-[#F4C430]">
+                  {HOUTHALEN_CLUB.shortName} {scoreboard.penaltyShootout.homePenScore} - {scoreboard.penaltyShootout.awayPenScore} {opponent.shortName}
+                </span>
+              </div>
+            )}
+
             {scoreboard.status === 'fulltime' && (() => {
               const bd = calculateMatchCoins(scoreboard, mode, stageLabel);
               return (
@@ -1759,15 +2105,34 @@ export const MatchView: React.FC<MatchViewProps> = ({
                 </button>
               )}
 
-              {scoreboard.status === 'fulltime' && (
-                <button
-                  type="button"
-                  onClick={handleConfirmFinish}
-                  className="min-h-[48px] px-6 py-3 rounded-xl bg-[#F4C430] text-slate-950 font-bold text-sm inline-flex items-center justify-center gap-2"
-                >
-                  Opslaan in Leaderboard & Doorgaan
-                </button>
-              )}
+              {scoreboard.status === 'fulltime' &&
+                scoreboard.homeScore === scoreboard.awayScore &&
+                !scoreboard.penaltyShootout?.winner && (
+                  <button
+                    type="button"
+                    onClick={handleStartPenalties}
+                    className="min-h-[48px] px-6 py-3 rounded-xl bg-[#00A859] hover:bg-emerald-500 text-white font-bold text-sm inline-flex items-center justify-center gap-2 shadow-lg shadow-[#00A859]/30"
+                  >
+                    <Trophy className="w-4 h-4" />
+                    Speel Strafschoppenreeks!
+                  </button>
+                )}
+
+              {scoreboard.status === 'fulltime' &&
+                !(
+                  mode === 'tournament' &&
+                  !stageLabel.startsWith('Poule') &&
+                  scoreboard.homeScore === scoreboard.awayScore &&
+                  !scoreboard.penaltyShootout?.winner
+                ) && (
+                  <button
+                    type="button"
+                    onClick={handleConfirmFinish}
+                    className="min-h-[48px] px-6 py-3 rounded-xl bg-[#F4C430] text-slate-950 font-bold text-sm inline-flex items-center justify-center gap-2"
+                  >
+                    Opslaan in Leaderboard & Doorgaan
+                  </button>
+                )}
             </div>
           </div>
         </div>

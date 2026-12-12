@@ -1,3 +1,19 @@
+export type CommentaryCategory =
+  | 'intro'
+  | 'goalHome'
+  | 'goalAway'
+  | 'save'
+  | 'post'
+  | 'shot'
+  | 'corner'
+  | 'freekick'
+  | 'tackle'
+  | 'skill'
+  | 'penaltyGoal'
+  | 'penaltySave';
+
+export type CommentaryPack = Record<CommentaryCategory, string[]>;
+
 class MatchAudioEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
@@ -6,12 +22,27 @@ class MatchAudioEngine {
   private noiseBuffer: AudioBuffer | null = null;
 
   private ttsCache = new Map<string, AudioBuffer>();
-  private activeVoiceSource: AudioBufferSourceNode | null = null;
+  private activeVoiceNodes = new Set<AudioBufferSourceNode>();
   private activeVoiceAbort: AbortController | null = null;
   private voiceReqSeq = 0;
   private voicePlayingUntil = 0;
   private ttsBackoffUntil = 0;
   private prewarmed = false;
+
+  // Dynamic AI-generated Belgian Flemish commentary line bank
+  private commentaryPack: CommentaryPack | null = null;
+  private packRequestedFor = '';
+  private packCursors = new Map<CommentaryCategory, number>();
+
+  // Continuous stadium crowd ambience nodes
+  private ambienceActive = false;
+  private ambienceMasterGain: GainNode | null = null;
+  private ambienceLowGain: GainNode | null = null;
+  private ambienceMidGain: GainNode | null = null;
+  private ambienceHighGain: GainNode | null = null;
+  private ambienceMidFilter: BiquadFilterNode | null = null;
+  private ambienceSources: Array<AudioBufferSourceNode | OscillatorNode> = [];
+  private crowdTension = 0.16;
 
   private ensureContext(): AudioContext | null {
     if (this.muted || typeof window === 'undefined') return null;
@@ -32,10 +63,10 @@ class MatchAudioEngine {
     if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
       return this.noiseBuffer;
     }
-    const len = ctx.sampleRate * 2;
+    const len = ctx.sampleRate * 3;
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buf.getChannelData(0);
-    // Warm pink-tinted noise sounds much fuller and less harsh than pure white noise
+    // Warm pink-tinted noise sounds fuller and natural like a live stadium terrace
     let b0 = 0, b1 = 0, b2 = 0;
     for (let i = 0; i < len; i++) {
       const white = Math.random() * 2 - 1;
@@ -48,13 +79,180 @@ class MatchAudioEngine {
     return buf;
   }
 
+  public setMatchContext(opponentName: string, captainName: string): void {
+    if (typeof window === 'undefined') return;
+    const key = `${opponentName}::${captainName}`;
+    if (this.packRequestedFor === key) return;
+    this.packRequestedFor = key;
+    this.packCursors.clear();
+
+    fetch('/api/commentary-pack', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ opponentName, captainName }),
+    })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((data: { pack?: CommentaryPack }) => {
+        if (data?.pack) {
+          this.commentaryPack = data.pack;
+        }
+      })
+      .catch(() => {
+        // Keep safe static lines if network unavailable
+      });
+  }
+
+  public pickCommentaryLine(category: CommentaryCategory, fallbackText: string): string {
+    const lines = this.commentaryPack?.[category];
+    if (!lines || lines.length === 0) return fallbackText;
+    const prev = this.packCursors.get(category) ?? -1;
+    const next = (prev + 1) % lines.length;
+    this.packCursors.set(category, next);
+    return lines[next] || fallbackText;
+  }
+
+  public startStadiumAmbience(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted || this.ambienceActive) return;
+
+    this.ambienceActive = true;
+    const now = ctx.currentTime;
+    const noise = this.getNoiseBuffer(ctx);
+
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.0001, now);
+    master.gain.setTargetAtTime(0.95, now, 0.7);
+    master.connect(ctx.destination);
+
+    // 1. Deep stadium terrace murmur
+    const srcLow = ctx.createBufferSource();
+    srcLow.buffer = noise;
+    srcLow.loop = true;
+    const fLow = ctx.createBiquadFilter();
+    fLow.type = 'bandpass';
+    fLow.frequency.setValueAtTime(220, now);
+    fLow.Q.setValueAtTime(0.8, now);
+    const gLow = ctx.createGain();
+    gLow.gain.setValueAtTime(0.055, now);
+    srcLow.connect(fLow);
+    fLow.connect(gLow);
+    gLow.connect(master);
+    srcLow.start(now, 0.1);
+
+    // 2. Main crowd swell (pitch excitement layer)
+    const srcMid = ctx.createBufferSource();
+    srcMid.buffer = noise;
+    srcMid.loop = true;
+    const fMid = ctx.createBiquadFilter();
+    fMid.type = 'bandpass';
+    fMid.frequency.setValueAtTime(620, now);
+    fMid.Q.setValueAtTime(0.9, now);
+    const gMid = ctx.createGain();
+    gMid.gain.setValueAtTime(0.032, now);
+    srcMid.connect(fMid);
+    fMid.connect(gMid);
+    gMid.connect(master);
+    srcMid.start(now, 0.85);
+
+    // 3. Subtle applause / high stadium air shimmer
+    const srcHigh = ctx.createBufferSource();
+    srcHigh.buffer = noise;
+    srcHigh.loop = true;
+    const fHigh = ctx.createBiquadFilter();
+    fHigh.type = 'bandpass';
+    fHigh.frequency.setValueAtTime(1780, now);
+    fHigh.Q.setValueAtTime(1.2, now);
+    const gHigh = ctx.createGain();
+    gHigh.gain.setValueAtTime(0.009, now);
+    srcHigh.connect(fHigh);
+    fHigh.connect(gHigh);
+    gHigh.connect(master);
+    srcHigh.start(now, 1.55);
+
+    // Slow organic crowd breathing LFO
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(0.19, now);
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.setValueAtTime(0.014, now);
+    lfo.connect(lfoGain);
+    lfoGain.connect(gMid.gain);
+    lfo.start(now);
+
+    this.ambienceMasterGain = master;
+    this.ambienceLowGain = gLow;
+    this.ambienceMidGain = gMid;
+    this.ambienceHighGain = gHigh;
+    this.ambienceMidFilter = fMid;
+    this.ambienceSources = [srcLow, srcMid, srcHigh, lfo];
+    this.applyAmbienceLevels();
+  }
+
+  public stopStadiumAmbience(): void {
+    this.ambienceActive = false;
+    const ctx = this.ctx;
+    if (ctx && this.ambienceMasterGain) {
+      const now = ctx.currentTime;
+      try {
+        this.ambienceMasterGain.gain.setTargetAtTime(0.0001, now, 0.14);
+      } catch {
+        // ignore
+      }
+    }
+    const sources = this.ambienceSources;
+    const master = this.ambienceMasterGain;
+    this.ambienceSources = [];
+    this.ambienceMasterGain = null;
+    this.ambienceLowGain = null;
+    this.ambienceMidGain = null;
+    this.ambienceHighGain = null;
+    this.ambienceMidFilter = null;
+
+    window.setTimeout(() => {
+      for (const s of sources) {
+        try {
+          s.stop();
+          s.disconnect();
+        } catch {
+          // ignore already stopped
+        }
+      }
+      try {
+        master?.disconnect();
+      } catch {
+        // ignore
+      }
+    }, 320);
+  }
+
+  public setCrowdTension(level: number): void {
+    const clamped = Math.max(0, Math.min(1, level));
+    if (Math.abs(clamped - this.crowdTension) < 0.03) return;
+    this.crowdTension = clamped;
+    this.applyAmbienceLevels();
+  }
+
+  private applyAmbienceLevels(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.ambienceActive || !this.ambienceMasterGain) return;
+    const now = ctx.currentTime;
+    const t = this.crowdTension;
+    const voiceDuck = performance.now() < this.voicePlayingUntil ? 0.56 : 1.0;
+
+    this.ambienceMasterGain.gain.setTargetAtTime(voiceDuck, now, 0.22);
+    this.ambienceLowGain?.gain.setTargetAtTime(0.045 + t * 0.065, now, 0.35);
+    this.ambienceMidGain?.gain.setTargetAtTime(0.024 + t * 0.085, now, 0.3);
+    this.ambienceHighGain?.gain.setTargetAtTime(0.007 + t * 0.032, now, 0.3);
+    this.ambienceMidFilter?.frequency.setTargetAtTime(520 + t * 540, now, 0.38);
+  }
+
   private energizeCommentaryText(raw: string): { text: string; hype: 'peak' | 'high' | 'normal' } {
     const clean = raw.replace(/\s*·\s*/g, ', ').trim();
     const upper = clean.toUpperCase();
     const isPeak =
-      /GOAL|DOELPUNT|KRUISING|WERELD|FENOMENAAL|STIFT|PAAL|LAT|OH+!|JUICHT|SUPERKNAL|RAKET/.test(upper);
+      /GOAL|DOELPUNT|KRUISING|WERELD|FENOMENAAL|STIFT|PAAL|LAT|OH+!|JUICHT|SUPERKNAL|RAKET|STRAFSCHOP|GEPAKT/.test(upper);
     const isHigh =
-      isPeak || /SCHOT|KOPBAL|HOEKSCHOP|STEEKPASS|DIEPTEBAL|VANGBAL|REDDING|TRUUK|COMBO|AFTRAP|!/.test(upper);
+      isPeak || /SCHOT|KOPBAL|HOEKSCHOP|STEEKPASS|DIEPTEBAL|VANGBAL|REDDING|TRUUK|COMBO|AFTRAP|VRIJE TRAP|!/.test(upper);
 
     let spoken = clean
       .replace(/^Goal!!?/i, 'Jaa, doelpunt!')
@@ -70,29 +268,50 @@ class MatchAudioEngine {
   }
 
   private stopActiveVoice(): void {
-    if (this.activeVoiceSource) {
+    for (const node of this.activeVoiceNodes) {
       try {
-        this.activeVoiceSource.stop();
-        this.activeVoiceSource.disconnect();
+        node.stop();
+        node.disconnect();
       } catch {
-        // ignore stopped buffer source
-      }
-      this.activeVoiceSource = null;
-    }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // ignore speechSynthesis cancel error
+        // ignore stopped source
       }
     }
+    this.activeVoiceNodes.clear();
     this.voicePlayingUntil = 0;
+    this.applyAmbienceLevels();
+  }
+
+  private createBroadcastVoiceChain(ctx: AudioContext, hype: 'peak' | 'high' | 'normal'): AudioNode {
+    const warmth = ctx.createBiquadFilter();
+    warmth.type = 'lowshelf';
+    warmth.frequency.setValueAtTime(210, ctx.currentTime);
+    warmth.gain.setValueAtTime(3.0, ctx.currentTime);
+
+    const clarity = ctx.createBiquadFilter();
+    clarity.type = 'peaking';
+    clarity.frequency.setValueAtTime(2650, ctx.currentTime);
+    clarity.Q.setValueAtTime(1.0, ctx.currentTime);
+    clarity.gain.setValueAtTime(2.0, ctx.currentTime);
+
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.setValueAtTime(-14, ctx.currentTime);
+    comp.ratio.setValueAtTime(3.2, ctx.currentTime);
+    comp.attack.setValueAtTime(0.004, ctx.currentTime);
+    comp.release.setValueAtTime(0.14, ctx.currentTime);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(hype === 'peak' ? 1.15 : 0.98, ctx.currentTime);
+
+    warmth.connect(clarity);
+    clarity.connect(comp);
+    comp.connect(gain);
+    gain.connect(ctx.destination);
+    return warmth;
   }
 
   private playDecodedCommentary(
     buffer: AudioBuffer,
-    hype: 'peak' | 'high' | 'normal',
-    fallbackText?: string
+    hype: 'peak' | 'high' | 'normal'
   ): boolean {
     const ctx = this.ensureContext();
     if (!ctx || this.muted || !this.voiceEnabled) return false;
@@ -104,40 +323,18 @@ class MatchAudioEngine {
 
       const src = ctx.createBufferSource();
       src.buffer = buffer;
+      const chainInput = this.createBroadcastVoiceChain(ctx, hype);
+      src.connect(chainInput);
 
-      // Warm Flemish TV studio presence & gentle limiting so goal shouts punch clearly over crowd SFX
-      const warmth = ctx.createBiquadFilter();
-      warmth.type = 'lowshelf';
-      warmth.frequency.setValueAtTime(210, ctx.currentTime);
-      warmth.gain.setValueAtTime(3.0, ctx.currentTime);
-
-      const clarity = ctx.createBiquadFilter();
-      clarity.type = 'peaking';
-      clarity.frequency.setValueAtTime(2600, ctx.currentTime);
-      clarity.Q.setValueAtTime(1.0, ctx.currentTime);
-      clarity.gain.setValueAtTime(1.8, ctx.currentTime);
-
-      const comp = ctx.createDynamicsCompressor();
-      comp.threshold.setValueAtTime(-14, ctx.currentTime);
-      comp.ratio.setValueAtTime(3.2, ctx.currentTime);
-      comp.attack.setValueAtTime(0.004, ctx.currentTime);
-      comp.release.setValueAtTime(0.14, ctx.currentTime);
-
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(hype === 'peak' ? 1.12 : 0.96, ctx.currentTime);
-
-      src.connect(warmth);
-      warmth.connect(clarity);
-      clarity.connect(comp);
-      comp.connect(gain);
-      gain.connect(ctx.destination);
-
-      this.activeVoiceSource = src;
+      this.activeVoiceNodes.add(src);
       this.voicePlayingUntil = performance.now() + buffer.duration * 1000;
+      this.applyAmbienceLevels();
+
       src.onended = () => {
-        if (this.activeVoiceSource === src) {
-          this.activeVoiceSource = null;
+        this.activeVoiceNodes.delete(src);
+        if (this.activeVoiceNodes.size === 0) {
           this.voicePlayingUntil = 0;
+          this.applyAmbienceLevels();
         }
       };
       src.start(0);
@@ -149,14 +346,12 @@ class MatchAudioEngine {
         .then(() => {
           if (ctx.state === 'running') {
             startPlayback();
-          } else if (fallbackText) {
-            this.speakBrowserFallback(fallbackText, hype);
+          } else {
+            this.playStadiumFallback(hype);
           }
         })
         .catch(() => {
-          if (fallbackText) {
-            this.speakBrowserFallback(fallbackText, hype);
-          }
+          this.playStadiumFallback(hype);
         });
       return true;
     }
@@ -174,39 +369,6 @@ class MatchAudioEngine {
     }
   }
 
-  private speakBrowserFallback(text: string, hype: 'peak' | 'high' | 'normal'): void {
-    if (this.muted || !this.voiceEnabled || typeof window === 'undefined') return;
-    this.playStadiumFallback(hype);
-    if (!('speechSynthesis' in window)) return;
-    try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      const voices = window.speechSynthesis.getVoices();
-      const dutchVoice =
-        voices.find((v) => v.lang.toLowerCase().startsWith('nl-be')) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith('nl'));
-      if (dutchVoice) {
-        utter.voice = dutchVoice;
-        utter.lang = dutchVoice.lang;
-      } else {
-        utter.lang = 'nl-NL';
-      }
-      utter.rate = hype === 'peak' ? 1.08 : 1.02;
-      utter.pitch = hype === 'peak' ? 1.08 : 1.0;
-      utter.volume = 0.95;
-      this.voicePlayingUntil = performance.now() + Math.min(4500, Math.max(1600, text.length * 62));
-      utter.onend = () => {
-        this.voicePlayingUntil = 0;
-      };
-      utter.onerror = () => {
-        this.voicePlayingUntil = 0;
-      };
-      window.speechSynthesis.speak(utter);
-    } catch {
-      // ignore unsupported browser speechSynthesis edge cases
-    }
-  }
-
   public prewarmCommentary(): void {
     if (this.prewarmed || this.muted || !this.voiceEnabled || typeof window === 'undefined') return;
     const ctx = this.ensureContext();
@@ -216,6 +378,7 @@ class MatchAudioEngine {
     const seeds: Array<{ text: string; hype: 'peak' | 'high' | 'normal' }> = [
       { text: 'Ooooh! Recht op de paal! Ongelooflijk!', hype: 'peak' },
       { text: 'Hoekschop voor Houthalen! Alle lange mannen naar voren!', hype: 'high' },
+      { text: 'Wat een wereldredding! Onwaarschijnlijke reflex!', hype: 'peak' },
     ];
 
     seeds.forEach((item, idx) => {
@@ -237,7 +400,7 @@ class MatchAudioEngine {
           .catch(() => {
             // Opportunistic prewarm failure never disables live commentary
           });
-      }, 1400 + idx * 1800);
+      }, 900 + idx * 1300);
     });
   }
 
@@ -257,13 +420,6 @@ class MatchAudioEngine {
         // ignore iOS unlock edge cases
       }
     }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.getVoices();
-      } catch {
-        // ignore
-      }
-    }
   }
 
   public setMuted(muted: boolean): void {
@@ -273,6 +429,7 @@ class MatchAudioEngine {
       this.activeVoiceAbort?.abort();
       this.activeVoiceAbort = null;
       this.stopActiveVoice();
+      this.stopStadiumAmbience();
     }
   }
 
@@ -312,63 +469,157 @@ class MatchAudioEngine {
     if (cachedBuf) {
       this.activeVoiceAbort?.abort();
       this.activeVoiceAbort = null;
-      this.playDecodedCommentary(cachedBuf, hype, spokenText);
+      this.playDecodedCommentary(cachedBuf, hype);
       return;
     }
 
     if (now < this.ttsBackoffUntil) {
-      this.speakBrowserFallback(spokenText, hype);
+      this.playStadiumFallback(hype);
       return;
     }
 
     const ctx = this.ensureContext();
     if (!ctx) {
-      this.speakBrowserFallback(spokenText, hype);
+      this.playStadiumFallback(hype);
       return;
     }
 
     this.activeVoiceAbort?.abort();
     const ctrl = new AbortController();
     this.activeVoiceAbort = ctrl;
-    const timeoutId = window.setTimeout(() => ctrl.abort(), 7500);
+    const timeoutId = window.setTimeout(() => ctrl.abort(), 9000);
 
-    fetch('/api/commentary-tts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: spokenText, hype }),
-      signal: ctrl.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          throw new Error(`TTS HTTP ${res.status}`);
+    void this.streamCommentaryAudio(ctx, spokenText, hype, cacheKey, reqSeq, ctrl.signal, timeoutId);
+  }
+
+  private async streamCommentaryAudio(
+    ctx: AudioContext,
+    spokenText: string,
+    hype: 'peak' | 'high' | 'normal',
+    cacheKey: string,
+    reqSeq: number,
+    signal: AbortSignal,
+    timeoutId: number
+  ): Promise<void> {
+    try {
+      const res = await fetch('/api/commentary-tts-stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: spokenText, hype }),
+        signal,
+      });
+
+      if (!res.ok || !res.body) {
+        throw new Error(`TTS Stream HTTP ${res.status}`);
+      }
+
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
+      }
+
+      const sampleRate = Number(res.headers.get('X-Audio-Sample-Rate') || '24000') || 24000;
+      const reader = res.body.getReader();
+      const chainInput = this.createBroadcastVoiceChain(ctx, hype);
+
+      let startedStream = false;
+      let nextPlayTime = ctx.currentTime + 0.04;
+      let trailingByte: number | null = null;
+      const fullFloatChunks: Float32Array[] = [];
+      let totalSamples = 0;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (this.muted || !this.voiceEnabled || reqSeq !== this.voiceReqSeq) {
+          await reader.cancel().catch(() => {});
+          window.clearTimeout(timeoutId);
+          return;
         }
-        return await res.arrayBuffer();
-      })
-      .then(async (arr) => {
-        window.clearTimeout(timeoutId);
-        if (this.muted || !this.voiceEnabled) return;
-        const decoded = await ctx.decodeAudioData(arr.slice(0));
-        if (this.ttsCache.size >= 48) {
+        if (!value || value.byteLength === 0) continue;
+
+        let byteChunk = value;
+        if (trailingByte !== null) {
+          const merged = new Uint8Array(1 + value.byteLength);
+          merged[0] = trailingByte;
+          merged.set(value, 1);
+          byteChunk = merged;
+          trailingByte = null;
+        }
+
+        if (byteChunk.byteLength % 2 === 1) {
+          trailingByte = byteChunk[byteChunk.byteLength - 1];
+          byteChunk = byteChunk.subarray(0, byteChunk.byteLength - 1);
+        }
+
+        const sampleCount = byteChunk.byteLength >> 1;
+        if (sampleCount === 0) continue;
+
+        const floatSamples = new Float32Array(sampleCount);
+        const view = new DataView(byteChunk.buffer, byteChunk.byteOffset, byteChunk.byteLength);
+        for (let i = 0; i < sampleCount; i++) {
+          floatSamples[i] = view.getInt16(i * 2, true) / 32768;
+        }
+
+        if (!startedStream) {
+          startedStream = true;
+          this.stopActiveVoice();
+        }
+
+        const audioBuf = ctx.createBuffer(1, sampleCount, sampleRate);
+        audioBuf.copyToChannel(floatSamples, 0);
+
+        const src = ctx.createBufferSource();
+        src.buffer = audioBuf;
+        src.connect(chainInput);
+
+        const startAt = Math.max(ctx.currentTime + 0.03, nextPlayTime);
+        src.start(startAt);
+        nextPlayTime = startAt + audioBuf.duration;
+
+        this.activeVoiceNodes.add(src);
+        this.voicePlayingUntil = performance.now() + (nextPlayTime - ctx.currentTime) * 1000;
+        this.applyAmbienceLevels();
+
+        src.onended = () => {
+          this.activeVoiceNodes.delete(src);
+          if (this.activeVoiceNodes.size === 0) {
+            this.voicePlayingUntil = 0;
+            this.applyAmbienceLevels();
+          }
+        };
+
+        fullFloatChunks.push(floatSamples);
+        totalSamples += sampleCount;
+      }
+
+      window.clearTimeout(timeoutId);
+
+      if (totalSamples > 0) {
+        const combined = ctx.createBuffer(1, totalSamples, sampleRate);
+        const target = combined.getChannelData(0);
+        let offset = 0;
+        for (const c of fullFloatChunks) {
+          target.set(c, offset);
+          offset += c.length;
+        }
+        if (this.ttsCache.size >= 60) {
           const oldest = this.ttsCache.keys().next().value;
           if (oldest) this.ttsCache.delete(oldest);
         }
-        this.ttsCache.set(cacheKey, decoded);
-
-        if (reqSeq !== this.voiceReqSeq) return;
-        this.playDecodedCommentary(decoded, hype, spokenText);
-      })
-      .catch((err: unknown) => {
-        window.clearTimeout(timeoutId);
-        if (this.muted || !this.voiceEnabled) return;
-        const isAbort = err instanceof Error && err.name === 'AbortError';
-        if (reqSeq !== this.voiceReqSeq) {
-          // Superseded by a newer speech request; do not penalize or speak stale line
-          return;
-        }
-        // Only enter brief backoff on actual server/timeout failure for the active request
-        this.ttsBackoffUntil = performance.now() + (isAbort ? 8000 : 12000);
-        this.speakBrowserFallback(spokenText, hype);
-      });
+        this.ttsCache.set(cacheKey, combined);
+      } else {
+        throw new Error('EMPTY_STREAM');
+      }
+    } catch (err: unknown) {
+      window.clearTimeout(timeoutId);
+      if (this.muted || !this.voiceEnabled) return;
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      if (reqSeq !== this.voiceReqSeq) {
+        return;
+      }
+      this.ttsBackoffUntil = performance.now() + (isAbort ? 5000 : 8000);
+      this.playStadiumFallback(hype);
+    }
   }
 
   public playComboUnlocked(): void {
@@ -432,7 +683,6 @@ class MatchAudioEngine {
     const now = ctx.currentTime;
     const p = Math.max(0.2, Math.min(1.2, power));
 
-    // 1. Deep leather ball sub-thump
     const sub = ctx.createOscillator();
     const subGain = ctx.createGain();
     sub.type = 'sine';
@@ -445,7 +695,6 @@ class MatchAudioEngine {
     sub.start(now);
     sub.stop(now + 0.14);
 
-    // 2. Crisp boot-on-leather transient snap
     try {
       const snap = ctx.createBufferSource();
       snap.buffer = this.getNoiseBuffer(ctx);
@@ -471,7 +720,6 @@ class MatchAudioEngine {
     const now = ctx.currentTime;
     const dur = long ? 0.62 : 0.25;
 
-    // Dual detuned referee pea-whistle oscillators + FM pea-flutter
     const osc1 = ctx.createOscillator();
     const osc2 = ctx.createOscillator();
     const lfo = ctx.createOscillator();
@@ -509,7 +757,6 @@ class MatchAudioEngine {
     osc1.stop(now + dur);
     osc2.stop(now + dur);
 
-    // Subtle breath air rush
     try {
       const air = ctx.createBufferSource();
       air.buffer = this.getNoiseBuffer(ctx);
@@ -533,7 +780,6 @@ class MatchAudioEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    // Hollow aluminium crossbar/post metallic clang partials
     const partials: Array<[number, number, number]> = [
       [412, 0.22, 0.42],
       [658, 0.14, 0.34],
@@ -559,12 +805,11 @@ class MatchAudioEngine {
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    // 1. Stadium brass fanfare + punchy low stadium horn
     const horn = ctx.createOscillator();
     const hornFilter = ctx.createBiquadFilter();
     const hornGain = ctx.createGain();
     horn.type = 'sawtooth';
-    horn.frequency.setValueAtTime(130.81, now); // C3 stadium horn
+    horn.frequency.setValueAtTime(130.81, now);
     hornFilter.type = 'lowpass';
     hornFilter.frequency.setValueAtTime(720, now);
     hornGain.gain.setValueAtTime(0.001, now);
@@ -596,7 +841,6 @@ class MatchAudioEngine {
       osc.stop(now + idx * 0.065 + 0.82);
     });
 
-    // 2. Massive two-stage stadium crowd roar surge
     try {
       const dur = 2.0;
       const noise = ctx.createBufferSource();

@@ -223,7 +223,11 @@ class MultiplayerSession {
         } else if (
           this.role === 'host' &&
           evt &&
-          (evt.type === 'skip_cutscene' || evt.type === 'pause' || evt.type === 'resume_half')
+          (evt.type === 'skip_cutscene' ||
+            evt.type === 'skip_intro' ||
+            evt.type === 'start_penalties' ||
+            evt.type === 'pause' ||
+            evt.type === 'resume_half')
         ) {
           this.callbacks.onRemoteEvent?.(evt);
         }
@@ -416,7 +420,11 @@ class MultiplayerSession {
         } else if (
           this.role === 'host' &&
           evt &&
-          (evt.type === 'skip_cutscene' || evt.type === 'pause' || evt.type === 'resume_half')
+          (evt.type === 'skip_cutscene' ||
+            evt.type === 'skip_intro' ||
+            evt.type === 'start_penalties' ||
+            evt.type === 'pause' ||
+            evt.type === 'resume_half')
         ) {
           this.callbacks.onRemoteEvent?.(evt);
         }

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 
 interface PlayerConfig {
   token: string;
@@ -44,6 +44,18 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// Standard Gemini v1 client for text / structured JSON commentary packs
+const textAi = process.env.GEMINI_API_KEY
+  ? new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    })
+  : null;
+
 // Dedicated Gemini TTS client (v1beta required for speechMetadata/speechConfig)
 const ttsAi = process.env.GEMINI_API_KEY
   ? new GoogleGenAI({
@@ -57,8 +69,111 @@ const ttsAi = process.env.GEMINI_API_KEY
     })
   : null;
 
-const ttsAudioCache = new Map<string, Buffer>();
-const TTS_CACHE_MAX = 60;
+const ttsPcmCache = new Map<string, Buffer>();
+const TTS_CACHE_MAX = 80;
+let flashTtsCooldownUntil = 0;
+
+interface CommentaryPackPayload {
+  intro: string[];
+  goalHome: string[];
+  goalAway: string[];
+  save: string[];
+  post: string[];
+  shot: string[];
+  corner: string[];
+  freekick: string[];
+  tackle: string[];
+  skill: string[];
+  penaltyGoal: string[];
+  penaltySave: string[];
+}
+
+const commentaryPackCache = new Map<string, CommentaryPackPayload>();
+const PACK_CACHE_MAX = 25;
+
+function pcmToWav(pcm: Buffer, sampleRate = 24000, channels = 1, bitsPerSample = 16): Buffer {
+  if (pcm.length >= 4 && pcm.subarray(0, 4).toString('ascii') === 'RIFF') {
+    return pcm;
+  }
+  const byteRate = (sampleRate * channels * bitsPerSample) / 8;
+  const blockAlign = (channels * bitsPerSample) / 8;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+
+function stripRiffHeaderIfPresent(buf: Buffer): Buffer {
+  if (buf.length > 44 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WAVE') {
+    return buf.subarray(44);
+  }
+  return buf;
+}
+
+function buildFallbackCommentaryPack(opponentName: string, captainName: string): CommentaryPackPayload {
+  return {
+    intro: [
+      `Welkom in het Mijnstadion! K. Houthalen VV U12 met kapitein ${captainName} neemt het vandaag op tegen ${opponentName}!`,
+      `Goedendag voetballiefhebbers! Alles is klaar voor de kraker tussen Houthalen VV en ${opponentName}!`,
+    ],
+    goalHome: [
+      `Jaa, doelpunt voor Houthalen! Wat een heerlijke treffer tegen ${opponentName}!`,
+      `Goooaaal! Het Mijnstadion ontploft! Houthalen scoort weergaloos!`,
+      `Binnen! Hij schiet hem loepzuiver voorbij de keeper van ${opponentName}!`,
+    ],
+    goalAway: [
+      `Oei, ${opponentName} vindt toch een gaatje en scoort. Koppen omhoog, Houthalen!`,
+      `Tegenprik van ${opponentName}. De doelman was kansloos op die poging.`,
+    ],
+    save: [
+      `Wat een wereldredding! Met de vingertoppen houdt hij de nul op het bord!`,
+      `Ongelooflijke reflex van de keeper! Hij ranselt die bal uit de hoek!`,
+    ],
+    post: [
+      `Ooooh, tegen het aluminium! Wat scheelde dat weinig!`,
+      `Knak! Recht op de paal! Het doel trilt nog na!`,
+    ],
+    shot: [
+      `Daar is de uithaal! Gevaarlijk schot richting de bovenhoek!`,
+      `Hij haalt verwoestend uit van buiten de zestien!`,
+    ],
+    corner: [
+      `Hoekschop! Alle koppers van Houthalen trekken mee naar voren!`,
+      `Corner! Dit is een uitgelezen kans om gevaar te stichten voor doel!`,
+    ],
+    freekick: [
+      `Vrije trap op een heerlijke plek! Kijken wie de curve erin legt!`,
+      `Overtreding gefloten! Een gevaarlijke vrijschop op randje zestien!`,
+    ],
+    tackle: [
+      `Propere verdedigende ingreep! Perfect getimed op de bal!`,
+      `Sterke tussenkomst! Hij leest het spel uitstekend en wint het duel!`,
+    ],
+    skill: [
+      `Oh la la! Wat een fluwelen dribbel en passeerbeweging!`,
+      `Heerlijk voetenwerk! Hij laat de verdediger van ${opponentName} ter plaatse!`,
+    ],
+    penaltyGoal: [
+      `Ijskoud binnengetrapt vanop elf meter! Onhoudbaar in de hoek!`,
+      `Wat een stalen zenuwen! Loepzuivere strafschop in het dak van het doel!`,
+    ],
+    penaltySave: [
+      `Hij heeft 'm! Wat een fenomenale redding op de strafschop!`,
+      `Gepakt! De keeper kiest de juiste hoek en wordt de held van het Mijnstadion!`,
+    ],
+  };
+}
 
 const rooms = new Map<string, RoomRecord>();
 const clientMeta = new WeakMap<WebSocket, ClientMeta>();
@@ -170,6 +285,241 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, rooms: rooms.size, ttsConfigured: Boolean(ttsAi) });
   });
 
+  app.post('/api/commentary-pack', async (req, res) => {
+    const opponentName =
+      typeof req.body?.opponentName === 'string' && req.body.opponentName.trim()
+        ? req.body.opponentName.trim().slice(0, 48)
+        : 'KRC Genk';
+    const captainName =
+      typeof req.body?.captainName === 'string' && req.body.captainName.trim()
+        ? req.body.captainName.trim().slice(0, 32)
+        : 'Elijah';
+
+    const cacheKey = `${opponentName.toLowerCase()}::${captainName.toLowerCase()}`;
+    const cachedPack = commentaryPackCache.get(cacheKey);
+    if (cachedPack) {
+      res.json({ pack: cachedPack, source: 'cache' });
+      return;
+    }
+
+    const fallback = buildFallbackCommentaryPack(opponentName, captainName);
+    if (!textAi) {
+      res.json({ pack: fallback, source: 'fallback' });
+      return;
+    }
+
+    try {
+      const response = await Promise.race([
+        textAi.models.generateContent({
+          model: 'gemini-3.5-flash-lite',
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `Je bent de beste Vlaamse live tv-voetbalcommentator (Sporza / Peter Vandenbempt stijl). Schrijf 2 tot 3 korte, vurige, natuurlijke Vlaamse commentaarzinnen per categorie (maximaal 12-16 woorden per zin) voor de jeugdtopper K. Houthalen VV U12 (met kapitein ${captainName}) tegen ${opponentName} in het Mijnstadion. Gebruik af en toe echte Vlaamse voetbaltermen zoals "pekel", "bovenhoek", "zestien", "tegenvoets", "fenomenaal", maar blijf vlot uitspreekbaar zonder rare tekens of afkortingen.`,
+                },
+              ],
+            },
+          ],
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                intro: { type: Type.ARRAY, items: { type: Type.STRING } },
+                goalHome: { type: Type.ARRAY, items: { type: Type.STRING } },
+                goalAway: { type: Type.ARRAY, items: { type: Type.STRING } },
+                save: { type: Type.ARRAY, items: { type: Type.STRING } },
+                post: { type: Type.ARRAY, items: { type: Type.STRING } },
+                shot: { type: Type.ARRAY, items: { type: Type.STRING } },
+                corner: { type: Type.ARRAY, items: { type: Type.STRING } },
+                freekick: { type: Type.ARRAY, items: { type: Type.STRING } },
+                tackle: { type: Type.ARRAY, items: { type: Type.STRING } },
+                skill: { type: Type.ARRAY, items: { type: Type.STRING } },
+                penaltyGoal: { type: Type.ARRAY, items: { type: Type.STRING } },
+                penaltySave: { type: Type.ARRAY, items: { type: Type.STRING } },
+              },
+              required: [
+                'intro',
+                'goalHome',
+                'goalAway',
+                'save',
+                'post',
+                'shot',
+                'corner',
+                'freekick',
+                'tackle',
+                'skill',
+                'penaltyGoal',
+                'penaltySave',
+              ],
+            },
+          },
+        }),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('PACK_TIMEOUT')), 10000)),
+      ]);
+
+      const rawJson = response.text || '';
+      const parsed = JSON.parse(rawJson) as Partial<CommentaryPackPayload>;
+      const pack: CommentaryPackPayload = {
+        intro: parsed.intro?.length ? parsed.intro.slice(0, 4) : fallback.intro,
+        goalHome: parsed.goalHome?.length ? parsed.goalHome.slice(0, 5) : fallback.goalHome,
+        goalAway: parsed.goalAway?.length ? parsed.goalAway.slice(0, 4) : fallback.goalAway,
+        save: parsed.save?.length ? parsed.save.slice(0, 4) : fallback.save,
+        post: parsed.post?.length ? parsed.post.slice(0, 4) : fallback.post,
+        shot: parsed.shot?.length ? parsed.shot.slice(0, 4) : fallback.shot,
+        corner: parsed.corner?.length ? parsed.corner.slice(0, 4) : fallback.corner,
+        freekick: parsed.freekick?.length ? parsed.freekick.slice(0, 4) : fallback.freekick,
+        tackle: parsed.tackle?.length ? parsed.tackle.slice(0, 4) : fallback.tackle,
+        skill: parsed.skill?.length ? parsed.skill.slice(0, 4) : fallback.skill,
+        penaltyGoal: parsed.penaltyGoal?.length ? parsed.penaltyGoal.slice(0, 4) : fallback.penaltyGoal,
+        penaltySave: parsed.penaltySave?.length ? parsed.penaltySave.slice(0, 4) : fallback.penaltySave,
+      };
+      if (commentaryPackCache.size >= PACK_CACHE_MAX) {
+        const oldest = commentaryPackCache.keys().next().value;
+        if (oldest) commentaryPackCache.delete(oldest);
+      }
+      commentaryPackCache.set(cacheKey, pack);
+      res.json({ pack, source: 'gemini-3.5-flash-lite' });
+    } catch (err) {
+      console.warn('Commentary pack generation fell back cleanly:', err instanceof Error ? err.message : err);
+      res.json({ pack: fallback, source: 'fallback' });
+    }
+  });
+
+  app.post('/api/commentary-tts-stream', async (req, res) => {
+    if (!ttsAi) {
+      res.status(503).json({ error: 'TTS_UNAVAILABLE', detail: 'GEMINI_API_KEY not configured' });
+      return;
+    }
+
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    const hype =
+      req.body?.hype === 'peak' || req.body?.hype === 'high' ? req.body.hype : 'normal';
+    if (!rawText || rawText.length > 260) {
+      res.status(400).json({ error: 'INVALID_TEXT' });
+      return;
+    }
+
+    const cacheKey = `pcm-v4:${hype}:${rawText}`;
+    const cachedPcm = ttsPcmCache.get(cacheKey);
+    if (cachedPcm) {
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('X-Audio-Sample-Rate', '24000');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.send(cachedPcm);
+      return;
+    }
+
+    const styleDirection =
+      hype === 'peak'
+        ? 'Passionate solo Belgian Flemish television football commentator (Sporza style) erupting with pure stadium euphoria, rich chest voice, crisp Flemish Dutch accent, exhilarating dynamic range'
+        : hype === 'high'
+          ? 'Expressive, energetic Belgian Flemish live TV football commentator reacting quickly to a big chance or set piece with authentic Flemish cadence and rising excitement'
+          : 'Warm, authoritative Belgian Flemish solo TV football commentator calling live match action with natural human phrasing and broadcast polish';
+
+    const spokenPrompt =
+      hype === 'peak' && !rawText.includes('<')
+        ? `<gasp> ${rawText}`
+        : rawText;
+
+    const nowMs = Date.now();
+    const canUseFlashTts = hype === 'peak' && nowMs > flashTtsCooldownUntil;
+    const attemptModels = canUseFlashTts
+      ? [
+          { model: 'gemini-3.8-flash-tts', voiceName: 'Charon', useCueText: true },
+          { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Charon', useCueText: false },
+          { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Kore', useCueText: false },
+        ]
+      : [
+          { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Charon', useCueText: false },
+          { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Kore', useCueText: false },
+        ];
+
+    let clientClosed = false;
+    res.on('close', () => {
+      if (!res.writableEnded) clientClosed = true;
+    });
+
+    for (const attempt of attemptModels) {
+      try {
+        const stream = await ttsAi.models.generateContentStream({
+          model: attempt.model,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: attempt.useCueText ? spokenPrompt : rawText,
+                  speechMetadata: { style: styleDirection },
+                },
+              ],
+            },
+          ],
+          config: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: attempt.voiceName },
+              },
+            },
+          },
+        });
+
+        const pcmChunks: Buffer[] = [];
+        let headersSent = false;
+
+        for await (const chunk of stream) {
+          if (clientClosed) break;
+          const parts = chunk.candidates?.[0]?.content?.parts || [];
+          for (const part of parts) {
+            const b64 = part?.inlineData?.data;
+            if (!b64) continue;
+            const rawChunk = stripRiffHeaderIfPresent(Buffer.from(b64, 'base64'));
+            if (rawChunk.length === 0) continue;
+
+            if (!headersSent) {
+              res.status(200);
+              res.setHeader('Content-Type', 'application/octet-stream');
+              res.setHeader('X-Audio-Sample-Rate', '24000');
+              res.setHeader('Cache-Control', 'no-store');
+              headersSent = true;
+            }
+            pcmChunks.push(rawChunk);
+            res.write(rawChunk);
+          }
+        }
+
+        if (headersSent) {
+          res.end();
+          if (pcmChunks.length > 0 && !clientClosed) {
+            if (ttsPcmCache.size >= TTS_CACHE_MAX) {
+              const oldest = ttsPcmCache.keys().next().value;
+              if (oldest) ttsPcmCache.delete(oldest);
+            }
+            ttsPcmCache.set(cacheKey, Buffer.concat(pcmChunks));
+          }
+          return;
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (attempt.model === 'gemini-3.8-flash-tts' && (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED'))) {
+          flashTtsCooldownUntil = Date.now() + 35_000;
+        }
+        console.warn(`Streaming TTS attempt (${attempt.model}) failed:`, msg);
+        if (res.headersSent) {
+          res.end();
+          return;
+        }
+      }
+    }
+
+    if (!res.headersSent) {
+      res.status(502).json({ error: 'TTS_STREAM_FAILED' });
+    }
+  });
+
   app.post('/api/commentary-tts', async (req, res) => {
     if (!ttsAi) {
       res.status(503).json({ error: 'TTS_UNAVAILABLE', detail: 'GEMINI_API_KEY not configured' });
@@ -184,23 +534,23 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const cacheKey = `v3:${hype}:${rawText}`;
-    const cached = ttsAudioCache.get(cacheKey);
-    if (cached) {
+    const cacheKey = `pcm-v4:${hype}:${rawText}`;
+    const cachedPcm = ttsPcmCache.get(cacheKey);
+    if (cachedPcm) {
       res.setHeader('Content-Type', 'audio/wav');
       res.setHeader('Cache-Control', 'public, max-age=3600');
-      res.send(cached);
+      res.send(pcmToWav(cachedPcm));
       return;
     }
 
     const styleDirection =
       hype === 'peak'
-        ? 'Warm, fiery Belgian Flemish television football commentator (Sporza/VTM style) roaring with pure stadium euphoria, rich chest resonance, authentic Dutch/Flemish pronunciation, crisp broadcast timing'
+        ? 'Passionate solo Belgian Flemish television football commentator (Sporza style) erupting with pure stadium euphoria, rich chest voice, crisp Flemish Dutch accent'
         : hype === 'high'
-          ? 'Warm, passionate Belgian Flemish live TV football commentator reacting energetically to a big shot, save, or corner with natural Flemish cadence and rising excitement'
-          : 'Warm, articulate Belgian Flemish live TV football commentator calling match highlights at a natural, human broadcast pace';
+          ? 'Expressive, energetic Belgian Flemish live TV football commentator reacting quickly to a big chance or set piece'
+          : 'Warm, authoritative Belgian Flemish solo TV football commentator calling live match action';
 
-    const extractWavBase64 = (response: Awaited<ReturnType<typeof ttsAi.models.generateContent>>): string | null => {
+    const extractAudioBase64 = (response: Awaited<ReturnType<typeof ttsAi.models.generateContent>>): string | null => {
       const parts = response.candidates?.[0]?.content?.parts || [];
       for (const part of parts) {
         if (part?.inlineData?.data) {
@@ -210,11 +560,17 @@ async function startServer(): Promise<void> {
       return null;
     };
 
-    const attemptModels: Array<{ model: string; voiceName: string; useMetadata: boolean }> = [
-      { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Charon', useMetadata: true },
-      { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Kore', useMetadata: false },
-      { model: 'gemini-3.8-flash-tts', voiceName: 'Charon', useMetadata: true },
-    ];
+    const attemptModels: Array<{ model: string; voiceName: string; useMetadata: boolean }> =
+      hype === 'peak' && Date.now() > flashTtsCooldownUntil
+        ? [
+            { model: 'gemini-3.8-flash-tts', voiceName: 'Charon', useMetadata: true },
+            { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Charon', useMetadata: true },
+            { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Kore', useMetadata: false },
+          ]
+        : [
+            { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Charon', useMetadata: true },
+            { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Kore', useMetadata: false },
+          ];
 
     let lastStatus = 502;
     let lastDetail = 'TTS_FAILED';
@@ -255,22 +611,23 @@ async function startServer(): Promise<void> {
           ),
         ]);
 
-        const base64Audio = extractWavBase64(response);
+        const base64Audio = extractAudioBase64(response);
         if (!base64Audio) {
           lastDetail = `EMPTY_AUDIO (${attempt.model})`;
           continue;
         }
 
-        const wavBuffer = Buffer.from(base64Audio, 'base64');
-        if (ttsAudioCache.size >= TTS_CACHE_MAX) {
-          const oldestKey = ttsAudioCache.keys().next().value;
-          if (oldestKey) ttsAudioCache.delete(oldestKey);
+        const rawBuf = Buffer.from(base64Audio, 'base64');
+        const pcmOnly = stripRiffHeaderIfPresent(rawBuf);
+        if (ttsPcmCache.size >= TTS_CACHE_MAX) {
+          const oldestKey = ttsPcmCache.keys().next().value;
+          if (oldestKey) ttsPcmCache.delete(oldestKey);
         }
-        ttsAudioCache.set(cacheKey, wavBuffer);
+        ttsPcmCache.set(cacheKey, pcmOnly);
 
         res.setHeader('Content-Type', 'audio/wav');
         res.setHeader('Cache-Control', 'public, max-age=3600');
-        res.send(wavBuffer);
+        res.send(pcmToWav(pcmOnly));
         return;
       } catch (err: unknown) {
         const errAny = err as { status?: number; code?: number; message?: string };
@@ -524,7 +881,11 @@ async function startServer(): Promise<void> {
           safeSend(room.guestWs, { type: 'remote_event', payload: msg.payload });
         } else if (
           meta.role === 'guest' &&
-          (evtType === 'skip_cutscene' || evtType === 'pause' || evtType === 'resume_half')
+          (evtType === 'skip_cutscene' ||
+            evtType === 'skip_intro' ||
+            evtType === 'start_penalties' ||
+            evtType === 'pause' ||
+            evtType === 'resume_half')
         ) {
           safeSend(room.hostWs, { type: 'remote_event', payload: msg.payload });
         }

@@ -403,7 +403,8 @@ export default function App() {
         tournament,
         matchInfo.tournamentMatchId,
         finalState.homeScore,
-        finalState.awayScore
+        finalState.awayScore,
+        finalState.penaltyShootout?.winner ?? null
       );
       setTournament(updated);
     }
