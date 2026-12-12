@@ -24,10 +24,11 @@ class MatchAudioEngine {
   private ttsCache = new Map<string, AudioBuffer>();
   private activeVoiceNodes = new Set<AudioBufferSourceNode>();
   private activeVoiceAbort: AbortController | null = null;
+  private inFlightStartAt = 0;
+  private pendingCommentary: { text: string; hype: 'peak' | 'high' | 'normal' } | null = null;
   private voiceReqSeq = 0;
   private voicePlayingUntil = 0;
   private ttsBackoffUntil = 0;
-  private prewarmed = false;
 
   // Dynamic AI-generated Belgian Flemish commentary line bank
   private commentaryPack: CommentaryPack | null = null;
@@ -237,9 +238,9 @@ class MatchAudioEngine {
     if (!ctx || !this.ambienceActive || !this.ambienceMasterGain) return;
     const now = ctx.currentTime;
     const t = this.crowdTension;
-    const voiceDuck = performance.now() < this.voicePlayingUntil ? 0.56 : 1.0;
+    const voiceDuck = performance.now() < this.voicePlayingUntil ? 0.34 : 1.0;
 
-    this.ambienceMasterGain.gain.setTargetAtTime(voiceDuck, now, 0.22);
+    this.ambienceMasterGain.gain.setTargetAtTime(voiceDuck, now, 0.16);
     this.ambienceLowGain?.gain.setTargetAtTime(0.045 + t * 0.065, now, 0.35);
     this.ambienceMidGain?.gain.setTargetAtTime(0.024 + t * 0.085, now, 0.3);
     this.ambienceHighGain?.gain.setTargetAtTime(0.007 + t * 0.032, now, 0.3);
@@ -300,7 +301,8 @@ class MatchAudioEngine {
     comp.release.setValueAtTime(0.14, ctx.currentTime);
 
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(hype === 'peak' ? 1.15 : 0.98, ctx.currentTime);
+    const voiceGain = hype === 'peak' ? 1.9 : hype === 'high' ? 1.7 : 1.5;
+    gain.gain.setValueAtTime(voiceGain, ctx.currentTime);
 
     warmth.connect(clarity);
     clarity.connect(comp);
@@ -370,55 +372,39 @@ class MatchAudioEngine {
   }
 
   public prewarmCommentary(): void {
-    if (this.prewarmed || this.muted || !this.voiceEnabled || typeof window === 'undefined') return;
-    const ctx = this.ensureContext();
-    if (!ctx || ctx.state !== 'running') return;
-    this.prewarmed = true;
-
-    const seeds: Array<{ text: string; hype: 'peak' | 'high' | 'normal' }> = [
-      { text: 'Ooooh! Recht op de paal! Ongelooflijk!', hype: 'peak' },
-      { text: 'Hoekschop voor Houthalen! Alle lange mannen naar voren!', hype: 'high' },
-      { text: 'Wat een wereldredding! Onwaarschijnlijke reflex!', hype: 'peak' },
-    ];
-
-    seeds.forEach((item, idx) => {
-      window.setTimeout(() => {
-        const key = `${item.hype}:${item.text}`;
-        if (this.ttsCache.has(key) || performance.now() < this.ttsBackoffUntil) return;
-        fetch('/api/commentary-tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(item),
-        })
-          .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error(`HTTP ${res.status}`))))
-          .then((arr) => ctx.decodeAudioData(arr.slice(0)))
-          .then((decoded) => {
-            if (!this.ttsCache.has(key)) {
-              this.ttsCache.set(key, decoded);
-            }
-          })
-          .catch(() => {
-            // Opportunistic prewarm failure never disables live commentary
-          });
-      }, 900 + idx * 1300);
-    });
+    // Live streaming + unary fallback on demand avoids wasting pre-kickoff TTS quota
   }
 
   public unlock(): void {
     const ctx = this.ensureContext();
-    if (ctx) {
-      if (ctx.state === 'suspended') {
-        ctx.resume().catch(() => {});
-      }
-      try {
-        const buffer = ctx.createBuffer(1, 1, 22050);
-        const source = ctx.createBufferSource();
-        source.buffer = buffer;
-        source.connect(ctx.destination);
-        source.start(0);
-      } catch {
-        // ignore iOS unlock edge cases
-      }
+    if (!ctx) return;
+
+    const flushPending = () => {
+      const pending = this.pendingCommentary;
+      if (!pending || this.muted || !this.voiceEnabled || ctx.state !== 'running') return;
+      this.pendingCommentary = null;
+      this.speakCommentary(pending.text, true);
+    };
+
+    if (ctx.state === 'suspended') {
+      ctx
+        .resume()
+        .then(() => {
+          flushPending();
+        })
+        .catch(() => {});
+    } else {
+      flushPending();
+    }
+
+    try {
+      const buffer = ctx.createBuffer(1, 1, 22050);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.start(0);
+    } catch {
+      // ignore iOS unlock edge cases
     }
   }
 
@@ -428,6 +414,7 @@ class MatchAudioEngine {
       this.voiceReqSeq++;
       this.activeVoiceAbort?.abort();
       this.activeVoiceAbort = null;
+      this.pendingCommentary = null;
       this.stopActiveVoice();
       this.stopStadiumAmbience();
     }
@@ -443,6 +430,7 @@ class MatchAudioEngine {
       this.voiceReqSeq++;
       this.activeVoiceAbort?.abort();
       this.activeVoiceAbort = null;
+      this.pendingCommentary = null;
       this.stopActiveVoice();
     }
   }
@@ -458,18 +446,45 @@ class MatchAudioEngine {
 
     const now = performance.now();
     const { text: spokenText, hype } = this.energizeCommentaryText(text);
+    const isPlaying = now < this.voicePlayingUntil;
+    const isFetching = this.activeVoiceAbort !== null;
 
-    if (!urgent && now - this.lastSpokenAt < 3400) return;
-    if (!urgent && now < this.voicePlayingUntil) return;
+    // Never starve active or in-flight commentary with rapid lower-priority updates
+    if (isPlaying) {
+      if (!urgent || hype !== 'peak') return;
+    }
+    if (isFetching) {
+      if (hype !== 'peak' || now - this.inFlightStartAt < 350) return;
+    }
+    if (!urgent && now - this.lastSpokenAt < 5800) return;
+
+    const ctx = this.ensureContext();
+    if (!ctx) {
+      this.playStadiumFallback(hype);
+      return;
+    }
+
+    // If AudioContext is still locked before first user gesture, queue for unlock()
+    // while still warming the cache if unlocked soon, or speak immediately on gesture.
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+      this.pendingCommentary = { text: spokenText, hype };
+    } else {
+      this.pendingCommentary = null;
+    }
+
     this.lastSpokenAt = now;
-
     const reqSeq = ++this.voiceReqSeq;
     const cacheKey = `${hype}:${spokenText}`;
     const cachedBuf = this.ttsCache.get(cacheKey);
     if (cachedBuf) {
       this.activeVoiceAbort?.abort();
       this.activeVoiceAbort = null;
-      this.playDecodedCommentary(cachedBuf, hype);
+      this.inFlightStartAt = 0;
+      if (ctx.state === 'running') {
+        this.pendingCommentary = null;
+        this.playDecodedCommentary(cachedBuf, hype);
+      }
       return;
     }
 
@@ -478,18 +493,49 @@ class MatchAudioEngine {
       return;
     }
 
-    const ctx = this.ensureContext();
-    if (!ctx) {
-      this.playStadiumFallback(hype);
-      return;
-    }
-
     this.activeVoiceAbort?.abort();
     const ctrl = new AbortController();
     this.activeVoiceAbort = ctrl;
-    const timeoutId = window.setTimeout(() => ctrl.abort(), 9000);
+    this.inFlightStartAt = now;
+    const timeoutId = window.setTimeout(() => ctrl.abort(), 14000);
 
-    void this.streamCommentaryAudio(ctx, spokenText, hype, cacheKey, reqSeq, ctrl.signal, timeoutId);
+    void this.streamCommentaryAudio(ctx, spokenText, hype, cacheKey, reqSeq, ctrl, timeoutId);
+  }
+
+  private async fallbackUnaryCommentary(
+    ctx: AudioContext,
+    spokenText: string,
+    hype: 'peak' | 'high' | 'normal',
+    cacheKey: string,
+    reqSeq: number,
+    signal: AbortSignal
+  ): Promise<boolean> {
+    const res = await fetch('/api/commentary-tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: spokenText, hype }),
+      signal,
+    });
+    if (!res.ok) {
+      throw new Error(`Unary TTS HTTP ${res.status}`);
+    }
+    const arr = await res.arrayBuffer();
+    if (this.muted || !this.voiceEnabled || reqSeq !== this.voiceReqSeq) return false;
+    const decoded = await ctx.decodeAudioData(arr.slice(0));
+    if (this.muted || !this.voiceEnabled || reqSeq !== this.voiceReqSeq) return false;
+
+    if (this.ttsCache.size >= 60) {
+      const oldest = this.ttsCache.keys().next().value;
+      if (oldest) this.ttsCache.delete(oldest);
+    }
+    this.ttsCache.set(cacheKey, decoded);
+    if (ctx.state === 'running') {
+      this.pendingCommentary = null;
+      this.playDecodedCommentary(decoded, hype);
+    } else {
+      this.pendingCommentary = { text: spokenText, hype };
+    }
+    return true;
   }
 
   private async streamCommentaryAudio(
@@ -498,15 +544,22 @@ class MatchAudioEngine {
     hype: 'peak' | 'high' | 'normal',
     cacheKey: string,
     reqSeq: number,
-    signal: AbortSignal,
+    ctrl: AbortController,
     timeoutId: number
   ): Promise<void> {
+    const clearInFlight = () => {
+      if (this.activeVoiceAbort === ctrl) {
+        this.activeVoiceAbort = null;
+        this.inFlightStartAt = 0;
+      }
+    };
+
     try {
       const res = await fetch('/api/commentary-tts-stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: spokenText, hype }),
-        signal,
+        signal: ctrl.signal,
       });
 
       if (!res.ok || !res.body) {
@@ -514,7 +567,7 @@ class MatchAudioEngine {
       }
 
       if (ctx.state === 'suspended') {
-        await ctx.resume().catch(() => {});
+        ctx.resume().catch(() => {});
       }
 
       const sampleRate = Number(res.headers.get('X-Audio-Sample-Rate') || '24000') || 24000;
@@ -524,7 +577,7 @@ class MatchAudioEngine {
       let startedStream = false;
       let nextPlayTime = ctx.currentTime + 0.04;
       let trailingByte: number | null = null;
-      const fullFloatChunks: Float32Array[] = [];
+      const fullFloatChunks: Float32Array<ArrayBuffer>[] = [];
       let totalSamples = 0;
 
       while (true) {
@@ -533,6 +586,7 @@ class MatchAudioEngine {
         if (this.muted || !this.voiceEnabled || reqSeq !== this.voiceReqSeq) {
           await reader.cancel().catch(() => {});
           window.clearTimeout(timeoutId);
+          clearInFlight();
           return;
         }
         if (!value || value.byteLength === 0) continue;
@@ -560,39 +614,51 @@ class MatchAudioEngine {
           floatSamples[i] = view.getInt16(i * 2, true) / 32768;
         }
 
-        if (!startedStream) {
-          startedStream = true;
-          this.stopActiveVoice();
-        }
-
-        const audioBuf = ctx.createBuffer(1, sampleCount, sampleRate);
-        audioBuf.copyToChannel(floatSamples, 0);
-
-        const src = ctx.createBufferSource();
-        src.buffer = audioBuf;
-        src.connect(chainInput);
-
-        const startAt = Math.max(ctx.currentTime + 0.03, nextPlayTime);
-        src.start(startAt);
-        nextPlayTime = startAt + audioBuf.duration;
-
-        this.activeVoiceNodes.add(src);
-        this.voicePlayingUntil = performance.now() + (nextPlayTime - ctx.currentTime) * 1000;
-        this.applyAmbienceLevels();
-
-        src.onended = () => {
-          this.activeVoiceNodes.delete(src);
-          if (this.activeVoiceNodes.size === 0) {
-            this.voicePlayingUntil = 0;
-            this.applyAmbienceLevels();
-          }
-        };
-
         fullFloatChunks.push(floatSamples);
         totalSamples += sampleCount;
+
+        const scheduleFloatChunk = (chunk: Float32Array<ArrayBuffer>) => {
+          const audioBuf = ctx.createBuffer(1, chunk.length, sampleRate);
+          audioBuf.copyToChannel(chunk, 0);
+
+          const src = ctx.createBufferSource();
+          src.buffer = audioBuf;
+          src.connect(chainInput);
+
+          const startAt = Math.max(ctx.currentTime + 0.03, nextPlayTime);
+          src.start(startAt);
+          nextPlayTime = startAt + audioBuf.duration;
+
+          this.activeVoiceNodes.add(src);
+          this.voicePlayingUntil = performance.now() + (nextPlayTime - ctx.currentTime) * 1000;
+          this.applyAmbienceLevels();
+
+          src.onended = () => {
+            this.activeVoiceNodes.delete(src);
+            if (this.activeVoiceNodes.size === 0) {
+              this.voicePlayingUntil = 0;
+              this.applyAmbienceLevels();
+            }
+          };
+        };
+
+        if (ctx.state === 'running') {
+          if (!startedStream) {
+            startedStream = true;
+            this.pendingCommentary = null;
+            this.stopActiveVoice();
+            nextPlayTime = ctx.currentTime + 0.03;
+            for (const bufferedChunk of fullFloatChunks) {
+              scheduleFloatChunk(bufferedChunk);
+            }
+          } else {
+            scheduleFloatChunk(floatSamples);
+          }
+        }
       }
 
       window.clearTimeout(timeoutId);
+      clearInFlight();
 
       if (totalSamples > 0) {
         const combined = ctx.createBuffer(1, totalSamples, sampleRate);
@@ -607,17 +673,42 @@ class MatchAudioEngine {
           if (oldest) this.ttsCache.delete(oldest);
         }
         this.ttsCache.set(cacheKey, combined);
+        if (!startedStream && ctx.state === 'running') {
+          this.pendingCommentary = null;
+          this.playDecodedCommentary(combined, hype);
+        }
       } else {
         throw new Error('EMPTY_STREAM');
       }
     } catch (err: unknown) {
       window.clearTimeout(timeoutId);
-      if (this.muted || !this.voiceEnabled) return;
+      clearInFlight();
+      if (this.muted || !this.voiceEnabled || reqSeq !== this.voiceReqSeq) return;
+
       const isAbort = err instanceof Error && err.name === 'AbortError';
-      if (reqSeq !== this.voiceReqSeq) {
-        return;
+      if (!isAbort) {
+        try {
+          const fallbackCtrl = new AbortController();
+          const fbTimeout = window.setTimeout(() => fallbackCtrl.abort(), 12000);
+          try {
+            const ok = await this.fallbackUnaryCommentary(
+              ctx,
+              spokenText,
+              hype,
+              cacheKey,
+              reqSeq,
+              fallbackCtrl.signal
+            );
+            if (ok) return;
+          } finally {
+            window.clearTimeout(fbTimeout);
+          }
+        } catch (fbErr) {
+          console.warn('Commentary stream + unary TTS fallback failed:', err, fbErr);
+        }
       }
-      this.ttsBackoffUntil = performance.now() + (isAbort ? 5000 : 8000);
+
+      this.ttsBackoffUntil = performance.now() + 2500;
       this.playStadiumFallback(hype);
     }
   }

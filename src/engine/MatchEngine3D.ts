@@ -4251,36 +4251,56 @@ export class MatchEngine3D {
     this.activeChargeType = 'none';
     this.chargeLevel = 0;
 
-    // Tactical Corner Box Setup: Attackers crowd box, defenders mark goal-side
+    // Tactical Corner Box Setup ordered by tactical role (restverdediging + box attackers):
+    // Sort attacking outfielders from deepest defender -> highest attacker along attack axis (signX).
+    const attSorted = outfield
+      .filter((p) => p !== taker)
+      .sort((a, b) => a.homeX * signX - b.homeX * signX);
+    const attTactic = team === 'home' ? this.homeTactic : this.awayTactic;
+    const restDepthBoost = attTactic === 'defensive' ? -3.0 : attTactic === 'attacking' ? 2.5 : 0;
+
+    // 0: Deepest defender stays firmly in own half as counter-sweeper
+    // 1: Second defender holds halfway line opposite channel (2-man restverdediging)
+    // 2: Holding midfielder/3rd defender screens edge of box for second balls
+    // 3..5: Attacking midfielders & strikers attack far post, near post & 6-yard box
     const attTargets = [
-      { x: signX * (PITCH_HALF_X - 4.2), z: -1.8 },
-      { x: signX * (PITCH_HALF_X - 5.4), z: 1.6 },
-      { x: signX * (PITCH_HALF_X - 7.8), z: 0.2 },
-      { x: signX * (PITCH_HALF_X - 9.4), z: -signZ * 3.8 },
-      { x: signX * (PITCH_HALF_X - 13.5), z: 0.0 },
-      { x: signX * 3.0, z: -3.0 },
-      { x: -signX * 4.5, z: 2.5 },
+      { x: -signX * (9.5 - restDepthBoost * 0.6), z: -signZ * 2.2 },
+      { x: -signX * (2.4 - restDepthBoost * 0.5), z: signZ * 4.6 },
+      {
+        x:
+          attTactic === 'defensive'
+            ? signX * 3.5
+            : signX * (PITCH_HALF_X - 13.8),
+        z: -signZ * 1.8,
+      },
+      { x: signX * (PITCH_HALF_X - 8.2), z: -signZ * 3.4 },
+      { x: signX * (PITCH_HALF_X - 5.8), z: -signZ * 1.1 },
+      { x: signX * (PITCH_HALF_X - 4.7), z: signZ * 2.1 },
     ];
-    let attIdx = 0;
-    for (const p of outfield) {
-      if (p === taker) continue;
-      const t = attTargets[Math.min(attIdx, attTargets.length - 1)];
+    attSorted.forEach((p, idx) => {
+      const t = attTargets[Math.min(idx, attTargets.length - 1)];
       p.x = t.x;
       p.z = t.z;
       p.vx = 0;
       p.vz = 0;
-      attIdx++;
-    }
+      p.facing = Math.atan2(signX * PITCH_HALF_X - p.x, -p.z);
+    });
 
-    const defOutfield = this.players.filter((p) => p.team !== team && !p.isGK);
+    // Defending team sorted from deepest defender -> highest striker along defAttackDir (-signX):
+    // Defenders protect near post/6-yard box, midfielders guard penalty spot/short option,
+    // and attackers stay upfield near midfield as counter-attack outlets.
+    const defAttackDir = -signX;
+    const defOutfield = this.players
+      .filter((p) => p.team !== team && !p.isGK)
+      .sort((a, b) => a.homeX * defAttackDir - b.homeX * defAttackDir);
     const defTargets = [
-      { x: signX * (PITCH_HALF_X - 2.6), z: signZ * 1.4 },
-      { x: signX * (PITCH_HALF_X - 4.4), z: 0.1 },
-      { x: signX * (PITCH_HALF_X - 6.2), z: -1.9 },
-      { x: signX * (PITCH_HALF_X - 7.6), z: 2.3 },
-      { x: signX * (PITCH_HALF_X - 11.0), z: -signZ * 2.0 },
-      { x: signX * (PITCH_HALF_X - 15.5), z: signZ * 2.2 },
-      { x: signX * (PITCH_HALF_X - 18.0), z: -signZ * 1.0 },
+      { x: signX * (PITCH_HALF_X - 2.6), z: signZ * 1.6 },
+      { x: signX * (PITCH_HALF_X - 4.4), z: -0.2 },
+      { x: signX * (PITCH_HALF_X - 6.2), z: -signZ * 2.4 },
+      { x: signX * (PITCH_HALF_X - 7.8), z: signZ * 2.2 },
+      { x: signX * (PITCH_HALF_X - 10.6), z: signZ * 4.2 },
+      { x: signX * 7.5, z: -signZ * 3.6 },
+      { x: signX * 1.5, z: signZ * 2.4 },
     ];
     defOutfield.forEach((p, idx) => {
       const t = defTargets[Math.min(idx, defTargets.length - 1)];
@@ -4288,6 +4308,7 @@ export class MatchEngine3D {
       p.z = t.z;
       p.vx = 0;
       p.vz = 0;
+      p.facing = Math.atan2(cX - p.x, cZ - p.z);
     });
 
     const defGk = this.players.find((p) => p.team !== team && p.isGK);

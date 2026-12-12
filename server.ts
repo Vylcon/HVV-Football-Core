@@ -71,7 +71,6 @@ const ttsAi = process.env.GEMINI_API_KEY
 
 const ttsPcmCache = new Map<string, Buffer>();
 const TTS_CACHE_MAX = 80;
-let flashTtsCooldownUntil = 0;
 
 interface CommentaryPackPayload {
   intro: string[];
@@ -419,29 +418,17 @@ async function startServer(): Promise<void> {
           ? 'Expressive, energetic Belgian Flemish live TV football commentator reacting quickly to a big chance or set piece with authentic Flemish cadence and rising excitement'
           : 'Warm, authoritative Belgian Flemish solo TV football commentator calling live match action with natural human phrasing and broadcast polish';
 
-    const spokenPrompt =
-      hype === 'peak' && !rawText.includes('<')
-        ? `<gasp> ${rawText}`
-        : rawText;
-
-    const nowMs = Date.now();
-    const canUseFlashTts = hype === 'peak' && nowMs > flashTtsCooldownUntil;
-    const attemptModels = canUseFlashTts
-      ? [
-          { model: 'gemini-3.8-flash-tts', voiceName: 'Charon', useCueText: true },
-          { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Charon', useCueText: false },
-          { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Kore', useCueText: false },
-        ]
-      : [
-          { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Charon', useCueText: false },
-          { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Kore', useCueText: false },
-        ];
+    const attemptModels = [
+      { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Charon' },
+      { model: 'gemini-3.8-flash-tts', voiceName: 'Charon' },
+    ];
 
     let clientClosed = false;
     res.on('close', () => {
       if (!res.writableEnded) clientClosed = true;
     });
 
+    let lastStatus = 502;
     for (const attempt of attemptModels) {
       try {
         const stream = await ttsAi.models.generateContentStream({
@@ -451,7 +438,7 @@ async function startServer(): Promise<void> {
               role: 'user',
               parts: [
                 {
-                  text: attempt.useCueText ? spokenPrompt : rawText,
+                  text: rawText,
                   speechMetadata: { style: styleDirection },
                 },
               ],
@@ -484,6 +471,7 @@ async function startServer(): Promise<void> {
               res.setHeader('Content-Type', 'application/octet-stream');
               res.setHeader('X-Audio-Sample-Rate', '24000');
               res.setHeader('Cache-Control', 'no-store');
+              res.flushHeaders?.();
               headersSent = true;
             }
             pcmChunks.push(rawChunk);
@@ -503,10 +491,10 @@ async function startServer(): Promise<void> {
           return;
         }
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (attempt.model === 'gemini-3.8-flash-tts' && (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED'))) {
-          flashTtsCooldownUntil = Date.now() + 35_000;
-        }
+        const errAny = err as { status?: number; code?: number; message?: string };
+        const code = Number(errAny?.status || errAny?.code || 502);
+        if (code >= 400 && code < 600) lastStatus = code;
+        const msg = errAny?.message || String(err);
         console.warn(`Streaming TTS attempt (${attempt.model}) failed:`, msg);
         if (res.headersSent) {
           res.end();
@@ -516,7 +504,7 @@ async function startServer(): Promise<void> {
     }
 
     if (!res.headersSent) {
-      res.status(502).json({ error: 'TTS_STREAM_FAILED' });
+      res.status(lastStatus).json({ error: 'TTS_STREAM_FAILED' });
     }
   });
 
@@ -560,17 +548,10 @@ async function startServer(): Promise<void> {
       return null;
     };
 
-    const attemptModels: Array<{ model: string; voiceName: string; useMetadata: boolean }> =
-      hype === 'peak' && Date.now() > flashTtsCooldownUntil
-        ? [
-            { model: 'gemini-3.8-flash-tts', voiceName: 'Charon', useMetadata: true },
-            { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Charon', useMetadata: true },
-            { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Kore', useMetadata: false },
-          ]
-        : [
-            { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Charon', useMetadata: true },
-            { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Kore', useMetadata: false },
-          ];
+    const attemptModels: Array<{ model: string; voiceName: string; useMetadata: boolean }> = [
+      { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Charon', useMetadata: true },
+      { model: 'gemini-3.8-flash-tts', voiceName: 'Charon', useMetadata: true },
+    ];
 
     let lastStatus = 502;
     let lastDetail = 'TTS_FAILED';
