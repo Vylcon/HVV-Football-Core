@@ -283,6 +283,10 @@ export const MatchView: React.FC<MatchViewProps> = ({
   isCutsceneActiveRef.current = isCutsceneActive;
   const isIntroActiveRef = useRef(false);
   isIntroActiveRef.current = Boolean(scoreboard.isIntro);
+  const loadingReadyRef = useRef(false);
+  loadingReadyRef.current = loadingReady;
+  const awaitingKickoffRef = useRef(false);
+  awaitingKickoffRef.current = awaitingKickoff;
   const penaltyStateRef = useRef(scoreboard.penaltyShootout);
   penaltyStateRef.current = scoreboard.penaltyShootout;
 
@@ -385,10 +389,12 @@ export const MatchView: React.FC<MatchViewProps> = ({
         if (multiplayerRole === 'host') {
           engine.emitMultiplayerSnapshotNow();
           setLoadingReady(true);
+          if (!initialPortrait) engine.armIntro();
         } else if (multiplayerRole === 'guest') {
           multiplayerSession.requestSync();
           if (engine.hasGuestSync()) {
             setLoadingReady(true);
+            engine.armIntro();
           } else {
             setLoadingProgress(96);
             setLoadingLabel(
@@ -405,6 +411,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
                 }
                 setLoadingProgress(100);
                 setLoadingReady(true);
+                engine.armIntro();
               } else {
                 multiplayerSession.requestSync();
               }
@@ -413,11 +420,13 @@ export const MatchView: React.FC<MatchViewProps> = ({
               if (!cancelled) {
                 setLoadingProgress(100);
                 setLoadingReady(true);
+                engine.armIntro();
               }
             }, 4200);
           }
         } else {
           setLoadingReady(true);
+          if (!initialPortrait) engine.armIntro();
         }
       });
 
@@ -487,6 +496,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
     if (multiplayerRole !== 'guest') {
       engineRef.current?.setPaused(false);
     }
+    engineRef.current?.armIntro();
   };
 
   const handleRequestLandscapeFullscreen = async () => {
@@ -579,12 +589,12 @@ export const MatchView: React.FC<MatchViewProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       matchAudio.unlock();
       if (e.repeat) return;
-      if (awaitingKickoff && !isPortraitView && (e.code === 'Space' || e.code === 'Enter')) {
+      if (awaitingKickoffRef.current && !isPortraitView && (e.code === 'Space' || e.code === 'Enter')) {
         e.preventDefault();
         handleStartFromReady();
         return;
       }
-      if (isIntroActiveRef.current) {
+      if (loadingReadyRef.current && !awaitingKickoffRef.current && isIntroActiveRef.current) {
         if (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Escape') {
           e.preventDefault();
           engineRef.current?.skipIntro();
@@ -1249,16 +1259,16 @@ export const MatchView: React.FC<MatchViewProps> = ({
         scoreboard.status === 'playing' &&
         scoreboard.isIntro &&
         !scoreboard.penaltyShootout?.active && (
-          <div className="absolute inset-x-0 bottom-3 sm:bottom-5 z-30 px-3 sm:px-6 pointer-events-none safe-pb flex justify-center">
-            <div className="pointer-events-auto w-full max-w-3xl rounded-2xl bg-[#070B12]/94 border border-[#F4C430]/75 shadow-2xl p-3.5 sm:p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/15 pb-2.5">
-                <div className="flex items-center gap-3">
-                  <ClubCrest size={30} />
+          <div className="absolute inset-x-0 bottom-2 sm:bottom-5 z-30 px-2.5 sm:px-6 pointer-events-none safe-pb flex justify-center">
+            <div className="pointer-events-auto w-full max-w-3xl max-h-[76dvh] overflow-y-auto rounded-2xl bg-[#070B12]/94 border border-[#F4C430]/80 shadow-2xl p-3 sm:p-5 space-y-2.5 sm:space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/15 pb-2">
+                <div className="flex items-center gap-2.5 sm:gap-3">
+                  <ClubCrest size={28} />
                   <div>
                     <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#F4C430]">
-                      Mijnstadion Live · {stageLabel}
+                      TV-Intro · Mijnstadion Live · {stageLabel}
                     </p>
-                    <h2 className="font-display text-lg sm:text-xl font-extrabold text-white leading-tight">
+                    <h2 className="font-display text-base sm:text-xl font-extrabold text-white leading-tight">
                       {HOUTHALEN_CLUB.shortName} vs {opponent.name}
                     </h2>
                   </div>
@@ -1266,7 +1276,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
                 <button
                   type="button"
                   onClick={() => engineRef.current?.skipIntro()}
-                  className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#00A859] hover:bg-emerald-500 text-white text-xs font-extrabold tracking-wide inline-flex items-center gap-1.5 shadow-lg cursor-pointer"
+                  className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#00A859] hover:bg-emerald-500 text-white text-xs font-extrabold tracking-wide inline-flex items-center gap-1.5 shadow-lg cursor-pointer"
                 >
                   <span>Aftrap Overslaan</span>
                   <span className="font-mono-num text-[#F4C430]">({scoreboard.introSecondsLeft}s)</span>
@@ -1278,7 +1288,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
                   return (
                     <div
                       key={p.id}
-                      className={`px-2 py-1.5 rounded-lg border text-left ${
+                      className={`px-2 py-1 sm:py-1.5 rounded-lg border text-left ${
                         isCap
                           ? 'bg-[#1D1808] border-[#F4C430]'
                           : 'bg-[#0B1018] border-white/15'

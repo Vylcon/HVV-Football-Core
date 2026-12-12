@@ -501,6 +501,7 @@ export class MatchEngine3D {
   private replayActive = false;
   private replayIndex = 0;
   private replaySampleTick = 0;
+  private replayNetRippleTriggered = false;
 
   // Stats
   private homePossessionTicks = 1;
@@ -594,8 +595,9 @@ export class MatchEngine3D {
 
   private homeTactic: TeamTactic = 'balanced';
   private awayTactic: TeamTactic = 'balanced';
-  private introTimer = 5.0;
+  private introTimer = 6.5;
   private introCompleted = false;
+  private introArmed = false;
 
   private penaltyShootout: PenaltyShootoutState | null = null;
   private penKickPlan: {
@@ -755,8 +757,9 @@ export class MatchEngine3D {
     this.initialized = true;
     this.status = this.initialStartPaused ? 'paused' : 'playing';
     this.kickoffWhistlePending = this.initialStartPaused;
-    this.introTimer = 5.0;
+    this.introTimer = 6.5;
     this.introCompleted = false;
+    this.introArmed = false;
     this.setupResizeHandling();
     this.emitHud(true);
 
@@ -1653,6 +1656,9 @@ export class MatchEngine3D {
     this.lastShotSpeedKmh = 0;
     this.lastAiCarrierId = null;
     this.cameraShake = 0;
+    this.replayRing = [];
+    this.replaySampleTick = 0;
+    this.replayNetRippleTriggered = false;
     this.stadiumCtrl?.setExcitement(0.18);
 
     for (const p of this.players) {
@@ -2022,6 +2028,9 @@ export class MatchEngine3D {
       this.goalScorerPlayer = null;
       this.goalCutscenePhase = 'none';
       if (prevCutscene) {
+        this.replayRing = [];
+        this.replaySampleTick = 0;
+        this.replayNetRippleTriggered = false;
         this.clearAllMatchActions(true);
       }
     }
@@ -2206,11 +2215,33 @@ export class MatchEngine3D {
     }
   }
 
+  public armIntro(): void {
+    if (!this.initialized || this.disposed || this.introCompleted) return;
+    if (!this.introArmed) {
+      this.introArmed = true;
+      if (this.introTimer > 0) {
+        this.introTimer = 6.5;
+        if (!this.initialStartPaused || this.status === 'playing') {
+          matchAudio.startStadiumAmbience();
+          matchAudio.prewarmCommentary();
+          const welcomeLine = matchAudio.pickCommentaryLine(
+            'intro',
+            `Welkom in het Mijnstadion! ${this.getCaptainName()} leidt Houthalen VV tegen ${this.opponent.name}!`
+          );
+          this.commentary = welcomeLine;
+          matchAudio.speakCommentary(welcomeLine, false);
+        }
+        this.emitHud(true);
+      }
+    }
+  }
+
   public skipIntro(): void {
     if (!this.initialized || this.disposed || this.introTimer <= 0) return;
     if (this.multiplayerRole === 'guest') {
       this.introTimer = 0;
       this.introCompleted = true;
+      this.introArmed = true;
       this.onSendEvent?.({ type: 'skip_intro' });
       this.emitHud(true);
       return;
@@ -2221,18 +2252,14 @@ export class MatchEngine3D {
   private finishIntro(): void {
     this.introTimer = 0;
     this.introCompleted = true;
+    this.introArmed = true;
     this.kickoffWhistlePending = false;
     matchAudio.startStadiumAmbience();
     matchAudio.prewarmCommentary();
     matchAudio.playWhistle(false);
     this.onSendEvent?.({ type: 'whistle', isLong: false });
     this.onSendEvent?.({ type: 'skip_intro' });
-    const introLine = matchAudio.pickCommentaryLine(
-      'intro',
-      `Welkom in het Mijnstadion! ${this.getCaptainName()} leidt Houthalen VV tegen ${this.opponent.name}!`
-    );
-    this.commentary = introLine;
-    matchAudio.speakCommentary(introLine, true);
+    this.commentary = `Aftrap! Houthalen VV U12 zet de bal aan het rollen tegen ${this.opponent.shortName}!`;
     this.emitMultiplayerSnapshotNow();
     this.emitHud(true);
   }
@@ -4872,9 +4899,10 @@ export class MatchEngine3D {
 
     // Keep recording 0.65s post-goal so the replay captures the ball hitting the back of the net!
     this.replayCapturePending = true;
-    this.replayPlaybackFrames = this.replayRing.slice(-210);
+    this.replayPlaybackFrames = this.replayRing.slice(-240);
     this.replayActive = false;
     this.replayIndex = 0;
+    this.replayNetRippleTriggered = false;
 
     this.emitMultiplayerSnapshotNow();
     this.emitHud(true);
@@ -4999,7 +5027,7 @@ export class MatchEngine3D {
 
     // Guest client in 1v1 Multiplayer: interpolate smoothly from Host's authoritative snapshots
     if (this.multiplayerRole === 'guest') {
-      if (this.introTimer > 0 && this.status === 'playing') {
+      if (this.introArmed && this.introTimer > 0 && this.status === 'playing') {
         this.introTimer = Math.max(0, this.introTimer - dt);
         if (this.introTimer <= 0) this.introCompleted = true;
       }
@@ -5011,7 +5039,7 @@ export class MatchEngine3D {
           this.recordReplaySnapshot();
         } else if (this.replayCapturePending) {
           this.replayCapturePending = false;
-          this.replayPlaybackFrames = this.replayRing.slice(-210);
+          this.replayPlaybackFrames = this.replayRing.length > 24 ? this.replayRing.slice(-240) : [];
         }
 
         if (prevTimer > 9.4 && this.goalResetTimer <= 9.4 && this.coachRig) {
@@ -5019,12 +5047,28 @@ export class MatchEngine3D {
         }
 
         if (this.goalResetTimer <= 4.8 && this.replayPlaybackFrames.length > 20) {
+          if (!this.replayActive) {
+            this.ballTrailPoints = [];
+            if (this.ballTrailMesh) this.ballTrailMesh.visible = false;
+            this.replayNetRippleTriggered = false;
+            this.clearAllMatchActions(true);
+          }
           this.replayActive = true;
           const progress = THREE.MathUtils.clamp((1 - this.goalResetTimer / 4.8) * 1.08, 0, 1);
           this.replayIndex = Math.min(
             this.replayPlaybackFrames.length - 1,
             progress * (this.replayPlaybackFrames.length - 1)
           );
+          const fCur = this.replayPlaybackFrames[Math.floor(this.replayIndex)];
+          if (fCur && !this.replayNetRippleTriggered && Math.abs(fCur.ballX) >= PITCH_HALF_X) {
+            this.replayNetRippleTriggered = true;
+            this.pitchCtrl?.triggerGoalNetRipple(
+              fCur.ballX > 0 ? 1 : -1,
+              fCur.ballZ,
+              fCur.ballY,
+              1.05
+            );
+          }
         }
 
         if (this.goalResetTimer <= 0) {
@@ -5034,10 +5078,12 @@ export class MatchEngine3D {
           this.goalCelebrationTeam = null;
           this.goalScorerPlayer = null;
           this.goalCutscenePhase = 'none';
+          this.replayRing = [];
+          this.replaySampleTick = 0;
           this.clearAllMatchActions(true);
           this.emitHud(true);
         }
-      } else if (this.status === 'playing') {
+      } else if (this.status === 'playing' && this.introTimer <= 0) {
         this.recordReplaySnapshot();
       }
       if (this.activeChargeType !== 'none') {
@@ -5065,9 +5111,11 @@ export class MatchEngine3D {
     this.updateReferee(dt);
 
     if (this.introTimer > 0) {
-      this.introTimer = Math.max(0, this.introTimer - dt);
-      if (this.introTimer <= 0) {
-        this.finishIntro();
+      if (this.introArmed) {
+        this.introTimer = Math.max(0, this.introTimer - dt);
+        if (this.introTimer <= 0) {
+          this.finishIntro();
+        }
       }
       return;
     }
@@ -5083,7 +5131,7 @@ export class MatchEngine3D {
       this.goalResetTimer -= dt;
 
       if (this.goalResetTimer > 12.35) {
-        // Continue ball-in-net physics & record frames so replay shows the full net ripple!
+        // Continue ball-in-net physics & coasting players so replay shows the shot follow-through & net ripple!
         this.ballVel.y -= 18.5 * dt;
         this.ballPos.addScaledVector(this.ballVel, dt);
         if (this.ballPos.y < BALL_RADIUS) {
@@ -5101,10 +5149,22 @@ export class MatchEngine3D {
         }
         this.ballVel.x *= Math.pow(0.28, dt);
         this.ballVel.z *= Math.pow(0.28, dt);
+        const netBallSpd = Math.hypot(this.ballVel.x, this.ballVel.z);
+        if (netBallSpd > 0.05) {
+          _rollAxis.set(this.ballVel.z / netBallSpd, 0, -this.ballVel.x / netBallSpd);
+          _rollQuat.setFromAxisAngle(_rollAxis, (netBallSpd * dt) / BALL_RADIUS);
+          this.ballQuat.premultiply(_rollQuat).normalize();
+        }
+        for (const pl of this.players) {
+          pl.vx *= Math.pow(0.18, dt);
+          pl.vz *= Math.pow(0.18, dt);
+          pl.x = THREE.MathUtils.clamp(pl.x + pl.vx * dt, -PITCH_HALF_X - 1.5, PITCH_HALF_X + 1.5);
+          pl.z = THREE.MathUtils.clamp(pl.z + pl.vz * dt, -PITCH_HALF_Z - 1.5, PITCH_HALF_Z + 1.5);
+        }
         this.recordReplaySnapshot();
       } else if (this.replayCapturePending) {
         this.replayCapturePending = false;
-        this.replayPlaybackFrames = this.replayRing.length > 24 ? this.replayRing.slice(-210) : [];
+        this.replayPlaybackFrames = this.replayRing.length > 24 ? this.replayRing.slice(-240) : [];
       }
 
       // Trigger Trainer Marniq's full 4.8s reaction right as the broadcast cuts to the touchline
@@ -5113,12 +5173,28 @@ export class MatchEngine3D {
       }
 
       if (this.goalResetTimer <= 4.8 && this.replayPlaybackFrames.length > 20) {
+        if (!this.replayActive) {
+          this.ballTrailPoints = [];
+          if (this.ballTrailMesh) this.ballTrailMesh.visible = false;
+          this.replayNetRippleTriggered = false;
+          this.clearAllMatchActions(true);
+        }
         this.replayActive = true;
         const progress = THREE.MathUtils.clamp((1 - this.goalResetTimer / 4.8) * 1.08, 0, 1);
         this.replayIndex = Math.min(
           this.replayPlaybackFrames.length - 1,
           progress * (this.replayPlaybackFrames.length - 1)
         );
+        const fCur = this.replayPlaybackFrames[Math.floor(this.replayIndex)];
+        if (fCur && !this.replayNetRippleTriggered && Math.abs(fCur.ballX) >= PITCH_HALF_X) {
+          this.replayNetRippleTriggered = true;
+          this.pitchCtrl?.triggerGoalNetRipple(
+            fCur.ballX > 0 ? 1 : -1,
+            fCur.ballZ,
+            fCur.ballY,
+            1.05
+          );
+        }
       } else {
         this.ballPos.addScaledVector(this.ballVel, dt);
         this.ballVel.multiplyScalar(Math.pow(0.25, dt));
@@ -6797,6 +6873,9 @@ export class MatchEngine3D {
       const takerTeam = this.lastTouchTeam === 'home' ? 'away' : 'home';
       this.startThrowIn(takerTeam, this.ballPos.x, this.ballPos.z);
     }
+
+    // Record open-play 60Hz snapshot for goal instant replay!
+    this.recordReplaySnapshot();
   }
 
   private renderVisualFrame(frameDt: number, alpha: number): void {
@@ -7287,9 +7366,14 @@ export class MatchEngine3D {
       nextPhase = 'replay';
       const i0 = Math.min(this.replayPlaybackFrames.length - 1, Math.max(0, Math.floor(this.replayIndex)));
       const frame = this.replayPlaybackFrames[i0] || this.replayPlaybackFrames[0];
-      const goalX = this.goalCelebrationTeam === 'home' ? PITCH_HALF_X + 5.2 : -PITCH_HALF_X - 5.2;
-      _camPos.set(goalX, 4.35, frame.ballZ * 0.45 + 7.8);
-      _camTarget.set(frame.ballX, Math.max(0.85, frame.ballY), frame.ballZ);
+      const goalSign = this.goalCelebrationTeam === 'home' ? 1 : -1;
+      const camX = goalSign * (PITCH_HALF_X - 8.2);
+      _camPos.set(camX, 4.65, 15.2);
+      _camTarget.set(
+        THREE.MathUtils.clamp(frame.ballX, -PITCH_HALF_X, PITCH_HALF_X),
+        Math.max(0.85, frame.ballY),
+        THREE.MathUtils.clamp(frame.ballZ, -PITCH_HALF_Z * 0.7, PITCH_HALF_Z * 0.7)
+      );
     } else if (this.goalResetTimer > 4.8 && this.goalResetTimer <= 9.4 && this.coachRig) {
       nextPhase = 'coach';
       const coachProgress = THREE.MathUtils.clamp((9.4 - this.goalResetTimer) / 4.6, 0, 1);
@@ -7310,7 +7394,7 @@ export class MatchEngine3D {
       _camTarget.set(focusX, 1.18, focusZ);
     } else if (this.introTimer > 0) {
       nextPhase = 'intro';
-      const p = THREE.MathUtils.clamp(1 - this.introTimer / 5.0, 0, 1);
+      const p = THREE.MathUtils.clamp(1 - this.introTimer / 6.5, 0, 1);
       const angle = THREE.MathUtils.lerp(-0.92, 0.0, p);
       const radius = THREE.MathUtils.lerp(31.0, 20.5, p);
       _camPos.set(
