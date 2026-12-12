@@ -1271,6 +1271,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
                     <h2 className="font-display text-base sm:text-xl font-extrabold text-white leading-tight">
                       {HOUTHALEN_CLUB.shortName} vs {opponent.name}
                     </h2>
+                    <p className="text-[10px] text-slate-400 mt-0.5">
+                      Uitzendpartner: <span className="text-sky-300/90 font-semibold">ITnMore.be</span>
+                    </p>
                   </div>
                 </div>
                 <button
@@ -2143,6 +2146,21 @@ export const MatchView: React.FC<MatchViewProps> = ({
                     Opslaan in Leaderboard & Doorgaan
                   </button>
                 )}
+            </div>
+
+            <div className="pt-2 border-t border-white/5 flex items-center justify-between text-[11px] text-slate-500">
+              <span>K. Houthalen VV U12</span>
+              <span>
+                Wedstrijdpartner:{' '}
+                <a
+                  href="https://itnmore.be"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-slate-400 hover:text-sky-400 font-medium transition-colors"
+                >
+                  ITnMore.be
+                </a>
+              </span>
             </div>
           </div>
         </div>

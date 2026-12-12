@@ -660,6 +660,18 @@ export default function App() {
                 />
               )}
             </main>
+
+            <footer className="border-t border-white/5 py-3 px-4 pb-20 md:pb-4 text-center text-[11px] text-slate-500">
+              <span>Koninklijke Houthalen VV U12 · Mijnstadion 8v8 · Partner: </span>
+              <a
+                href="https://itnmore.be"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-slate-400 hover:text-sky-400 font-medium transition-colors"
+              >
+                ITnMore.be
+              </a>
+            </footer>
           </>
         )}
 

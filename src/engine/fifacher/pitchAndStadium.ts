@@ -1520,15 +1520,15 @@ const CORNER_CHAMFER = 6.2;
 
 const AD_BRANDS = [
   'HOUTHALEN VV',
+  'ITnMore.be',
   'MIJNSTADION',
   'STAMNUMMER 2402',
   'LIMBURG CUP U12',
-  'JEUGDVOETBAL',
+  'ITnMore.be',
   'GROEN · GEEL · ROOD',
-  'HOUTHALEN-HELCHTEREN',
   'FAIR PLAY U12',
 ];
-const AD_HUES = [148, 44, 2, 206, 152, 48, 355, 165];
+const AD_HUES = [148, 206, 44, 2, 152, 206, 48, 355];
 
 function ledDirectional(mat: THREE.MeshBasicMaterial, power: number, floorAmt: number) {
   const P = power.toFixed(2);
@@ -1569,15 +1569,40 @@ function makeConcreteTexture(rng: () => number, size: number) {
 
 function makeAdTexture(brand: string, hue: number, accentHex: string) {
   return makeCanvasTexture(512, 64, (c, w, h) => {
+    const isPartner = brand === 'ITnMore.be';
     const gr = c.createLinearGradient(0, 0, w, 0);
-    gr.addColorStop(0, `hsl(${hue}, 62%, 14%)`);
-    gr.addColorStop(0.5, `hsl(${hue}, 68%, 20%)`);
-    gr.addColorStop(1, `hsl(${hue}, 62%, 14%)`);
+    if (isPartner) {
+      gr.addColorStop(0, '#071426');
+      gr.addColorStop(0.5, '#0f2b4e');
+      gr.addColorStop(1, '#071426');
+    } else {
+      gr.addColorStop(0, `hsl(${hue}, 62%, 14%)`);
+      gr.addColorStop(0.5, `hsl(${hue}, 68%, 20%)`);
+      gr.addColorStop(1, `hsl(${hue}, 62%, 14%)`);
+    }
     c.fillStyle = gr;
     c.fillRect(0, 0, w, h);
-    c.fillStyle = accentHex;
+    c.fillStyle = isPartner ? '#38bdf8' : accentHex;
     c.fillRect(0, 0, 10, h);
     c.fillRect(w - 10, 0, 10, h);
+    if (isPartner) {
+      c.fillRect(10, 0, w - 20, 3);
+      c.fillRect(10, h - 3, w - 20, 3);
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.font = '900 32px system-ui,sans-serif';
+      const prefix = 'ITnMore';
+      const suffix = '.be';
+      const prefixW = c.measureText(prefix).width;
+      const suffixW = c.measureText(suffix).width;
+      const startX = w / 2 - (prefixW + suffixW) / 2;
+      c.textAlign = 'left';
+      c.fillStyle = '#f8fafc';
+      c.fillText(prefix, startX, h / 2 + 1);
+      c.fillStyle = '#38bdf8';
+      c.fillText(suffix, startX + prefixW, h / 2 + 1);
+      return;
+    }
     c.fillStyle = '#f8fafc';
     c.font = '900 30px system-ui,sans-serif';
     c.textAlign = 'center';
