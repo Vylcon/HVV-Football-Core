@@ -258,7 +258,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
     controlledPlayerName: captainProfile.name,
     controlledPlayerNumber: captainProfile.number,
     controlledStamina: 100,
-    homeHasBall: true,
+    homeHasBall: multiplayerRole !== 'guest' || multiplayerMode === 'coop',
     canHeader: false,
     shotCharge: 0,
     chargeAction: 'none',

@@ -8,7 +8,12 @@ export type CommentaryCategory =
   | 'corner'
   | 'freekick'
   | 'tackle'
+  | 'foul'
+  | 'miss'
   | 'skill'
+  | 'buildup'
+  | 'halftime'
+  | 'fulltime'
   | 'penaltyGoal'
   | 'penaltySave';
 
@@ -328,6 +333,7 @@ class MatchAudioEngine {
           return this.pickVariantClip('goalHome', [
             '/audio/sporza/goal_home_1.wav',
             '/audio/sporza/goal_home_2.wav',
+            '/audio/sporza/goal_home_3.wav',
           ]);
         case 'goalAway':
           return '/audio/sporza/goal_away.wav';
@@ -339,6 +345,7 @@ class MatchAudioEngine {
           return this.pickVariantClip('save', [
             '/audio/sporza/save_1.wav',
             '/audio/sporza/save_2.wav',
+            '/audio/sporza/save_3.wav',
           ]);
         case 'post':
           return '/audio/sporza/post.wav';
@@ -357,10 +364,31 @@ class MatchAudioEngine {
           return this.pickVariantClip('shot', [
             '/audio/sporza/shot.wav',
             '/audio/sporza/shot_2.wav',
+            '/audio/sporza/shot_3.wav',
           ]);
         case 'tackle':
+          return this.pickVariantClip('tackle', [
+            '/audio/sporza/tackle.wav',
+            '/audio/sporza/tackle_2.wav',
+          ]);
+        case 'foul':
+          return '/audio/sporza/foul.wav';
+        case 'miss':
+          return this.pickVariantClip('miss', [
+            '/audio/sporza/miss_1.wav',
+            '/audio/sporza/miss_2.wav',
+          ]);
         case 'skill':
-          return null;
+          return '/audio/sporza/skill.wav';
+        case 'buildup':
+          return this.pickVariantClip('buildup', [
+            '/audio/sporza/buildup_1.wav',
+            '/audio/sporza/buildup_2.wav',
+          ]);
+        case 'halftime':
+          return '/audio/sporza/halftime.wav';
+        case 'fulltime':
+          return '/audio/sporza/fulltime.wav';
       }
     }
 
@@ -374,6 +402,12 @@ class MatchAudioEngine {
     if (/TEGENDOELPUNT|SCOORT TEGEN|TEGENPRIK/.test(upper)) {
       return '/audio/sporza/goal_away.wav';
     }
+    if (/RUSTSTAND|RUST IN HET/.test(upper)) {
+      return '/audio/sporza/halftime.wav';
+    }
+    if (/EINDSIGNAAL|ZIT EROP|AFFLUITEN/.test(upper)) {
+      return '/audio/sporza/fulltime.wav';
+    }
     if (/PAAL|LAT|ALUMINIUM/.test(upper)) {
       return '/audio/sporza/post.wav';
     }
@@ -381,6 +415,7 @@ class MatchAudioEngine {
       return this.pickVariantClip('save', [
         '/audio/sporza/save_1.wav',
         '/audio/sporza/save_2.wav',
+        '/audio/sporza/save_3.wav',
       ]);
     }
     if (/HOEKSCHOP|CORNER/.test(upper)) {
@@ -392,10 +427,34 @@ class MatchAudioEngine {
     if (/VRIJE SCHOP|VRIJE TRAP|MUURTJE|MUUR/.test(upper)) {
       return '/audio/sporza/freekick.wav';
     }
+    if (/OVERTREDING|FOUT GEFLOTEN|VOORDEEL|GELE KAART/.test(upper)) {
+      return '/audio/sporza/foul.wav';
+    }
+    if (/TACKLE|SLIDING|BAL VEROVERD|INGREEP/.test(upper)) {
+      return this.pickVariantClip('tackle', [
+        '/audio/sporza/tackle.wav',
+        '/audio/sporza/tackle_2.wav',
+      ]);
+    }
+    if (/STEEKPASS|BOOGPASS|COMBINATIE|SAMENSPEL/.test(upper)) {
+      return this.pickVariantClip('buildup', [
+        '/audio/sporza/buildup_1.wav',
+        '/audio/sporza/buildup_2.wav',
+      ]);
+    }
+    if (/PASSEERBEWEGING|VOETENWERK|DRIBBEL|TRUUK/.test(upper)) {
+      return '/audio/sporza/skill.wav';
+    }
+    if (/NAAST|OVER HET DOEL|DWARSLIGGER|VOORLANGS/.test(upper)) {
+      return this.pickVariantClip('miss', [
+        '/audio/sporza/miss_1.wav',
+        '/audio/sporza/miss_2.wav',
+      ]);
+    }
     if (/AFTRAP|VERTROKKEN|AAN HET ROLLEN/.test(upper)) {
       return '/audio/sporza/kickoff.wav';
     }
-    if (/WELKOM|MIJNSTADION|GOEDENDAG/.test(upper)) {
+    if (/WELKOM|MIJNSTADION|GOEDEDAG/.test(upper)) {
       return '/audio/sporza/intro.wav';
     }
     if (
@@ -405,12 +464,14 @@ class MatchAudioEngine {
       return this.pickVariantClip('goalHome', [
         '/audio/sporza/goal_home_1.wav',
         '/audio/sporza/goal_home_2.wav',
+        '/audio/sporza/goal_home_3.wav',
       ]);
     }
     if (/SCHOT|UITHAAL|POGING|KOPBAL|KANONSCHOT|PEGEL|STIFTBAL/.test(upper)) {
       return this.pickVariantClip('shot', [
         '/audio/sporza/shot.wav',
         '/audio/sporza/shot_2.wav',
+        '/audio/sporza/shot_3.wav',
       ]);
     }
     return null;
@@ -421,13 +482,18 @@ class MatchAudioEngine {
     if (clipPath.includes('/save_')) return 'save';
     if (clipPath.includes('/corner')) return 'corner';
     if (clipPath.includes('/goal_home')) return 'goalHome';
+    if (clipPath.includes('/tackle')) return 'tackle';
+    if (clipPath.includes('/miss_')) return 'miss';
+    if (clipPath.includes('/buildup_')) return 'buildup';
     return clipPath;
   }
 
   private getFallbackClipCooldownMs(cooldownKey: string): number {
-    if (cooldownKey === 'shot') return 14000;
-    if (cooldownKey === 'save') return 11000;
-    if (cooldownKey === 'corner' || cooldownKey.includes('/freekick.wav')) return 17000;
+    if (cooldownKey === 'shot') return 12000;
+    if (cooldownKey === 'save') return 10000;
+    if (cooldownKey === 'tackle' || cooldownKey === 'buildup' || cooldownKey === 'miss') return 12000;
+    if (cooldownKey.includes('/foul.wav') || cooldownKey.includes('/skill.wav')) return 14000;
+    if (cooldownKey === 'corner' || cooldownKey.includes('/freekick.wav')) return 15000;
     return 3000;
   }
 
@@ -477,7 +543,9 @@ class MatchAudioEngine {
       category === 'penaltyGoal' ||
       category === 'penaltySave' ||
       category === 'intro' ||
-      category === 'kickoff';
+      category === 'kickoff' ||
+      category === 'halftime' ||
+      category === 'fulltime';
 
     const cooldownKey = this.getFallbackClipCooldownKey(primaryPath);
     const clipBlockedUntil = this.clipCooldownUntil.get(cooldownKey) ?? 0;
@@ -630,12 +698,25 @@ class MatchAudioEngine {
       '/audio/sporza/kickoff.wav',
       '/audio/sporza/shot.wav',
       '/audio/sporza/shot_2.wav',
+      '/audio/sporza/shot_3.wav',
       '/audio/sporza/goal_home_1.wav',
       '/audio/sporza/goal_home_2.wav',
+      '/audio/sporza/goal_home_3.wav',
       '/audio/sporza/save_1.wav',
       '/audio/sporza/save_2.wav',
+      '/audio/sporza/save_3.wav',
       '/audio/sporza/corner.wav',
       '/audio/sporza/corner_2.wav',
+      '/audio/sporza/tackle.wav',
+      '/audio/sporza/tackle_2.wav',
+      '/audio/sporza/foul.wav',
+      '/audio/sporza/miss_1.wav',
+      '/audio/sporza/miss_2.wav',
+      '/audio/sporza/buildup_1.wav',
+      '/audio/sporza/buildup_2.wav',
+      '/audio/sporza/skill.wav',
+      '/audio/sporza/halftime.wav',
+      '/audio/sporza/fulltime.wav',
       '/audio/sporza/goal_away.wav',
     ]) {
       void this.loadSporzaClipBuffer(ctx, clipPath);
@@ -736,13 +817,23 @@ class MatchAudioEngine {
       category === 'goalHome' ||
       category === 'goalAway' ||
       category === 'penaltyGoal' ||
-      category === 'penaltySave'
+      category === 'penaltySave' ||
+      category === 'halftime' ||
+      category === 'fulltime'
     ) {
       return 4;
     }
-    if (category === 'post' || category === 'save') return 3;
+    if (category === 'post' || category === 'save' || category === 'miss') return 3;
     if (hype === 'peak') return 3;
-    if (category === 'corner' || category === 'freekick' || category === 'intro' || category === 'kickoff') return 2;
+    if (
+      category === 'corner' ||
+      category === 'freekick' ||
+      category === 'intro' ||
+      category === 'kickoff' ||
+      category === 'foul'
+    ) {
+      return 2;
+    }
     return 1;
   }
 

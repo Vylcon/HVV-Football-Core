@@ -125,7 +125,12 @@ interface CommentaryPackPayload {
   corner: string[];
   freekick: string[];
   tackle: string[];
+  foul: string[];
+  miss: string[];
   skill: string[];
+  buildup: string[];
+  halftime: string[];
+  fulltime: string[];
   penaltyGoal: string[];
   penaltySave: string[];
 }
@@ -166,78 +171,107 @@ function stripRiffHeaderIfPresent(buf: Buffer): Buffer {
 function buildFallbackCommentaryPack(opponentName: string, captainName: string): CommentaryPackPayload {
   return {
     intro: [
-      `Welkom in het Mijnstadion van Houthalen! Allee mannekes, met kapitein ${captainName} tegen ${opponentName} gaan we er een schone match van maken!`,
-      `Dag voetballiefhebbers in Houthalen! Alles staat klaar langs de lijn voor onze match tegen ${opponentName}!`,
-      `Amai, wat een sfeer in het Mijnstadion! ${captainName} en de ploegmaats zijn er helemaal klaar voor tegen ${opponentName}.`,
+      `Welkom in het Mijnstadion van Houthalen! Met kapitein ${captainName} tegen ${opponentName} belooft het een boeiende partij te worden.`,
+      `Goededag voetballiefhebbers! Alles staat klaar langs het veld voor dit duel tussen Houthalen en ${opponentName}.`,
+      `Wat een prachtige sfeer hier in het Mijnstadion! ${captainName} leidt zijn ploegmaats het veld op tegen ${opponentName}.`,
+      `We maken ons op voor een aantrekkelijke jeugdderby! Houthalen neemt het vandaag op tegen ${opponentName}.`,
     ],
     goalHome: [
-      `Amai, wat een schone goal voor Houthalen! Recht in het hoekje tegen ${opponentName}, mannekes!`,
-      `Allee gasten! Dienen bal zit erin, wat een knappe treffer voor Houthalen!`,
-      `Klets d'r in! Loepzuiver voorbij de keeper van ${opponentName}, kom aan Houthalen!`,
-      `Ja mannekes, daar is de treffer! Wat een schone afwerking in het Mijnstadion!`,
-      `Binnen jong! Houthalen scoort en het hele Mijnstadion springt recht!`,
+      `Ja, doelpunt voor Houthalen! Wat een heerlijke treffer in de verre hoek tegen ${opponentName}!`,
+      `Goal! Onhoudbaar binnengeschoten, het Mijnstadion ontploft van vreugde!`,
+      `Prachtig doelpunt voor Houthalen! Zo zuiver afgewerkt voorbij de doelman van ${opponentName}!`,
+      `Binnen! Een loepzuivere afwerking die de keeper van ${opponentName} kansloos laat!`,
+      `Wat een klassegoal voor Houthalen! De hele bank springt recht langs de zijlijn!`,
     ],
     goalAway: [
-      `Oei mannekes, ${opponentName} scoort toch aan de overkant. Koppen omhoog, we geven niet op!`,
-      `Jammer, dienen bal gaat er toch in voor ${opponentName}. Blijven gaan, Houthalen!`,
-      `Tegenprik van ${opponentName}. Allee gasten, meteen de schouders eronder en terugvechten!`,
-      `Even niet goed opgelet achterin en ${opponentName} profiteert. Koppen bij elkaar, mannen!`,
+      `Oei, tegendoelpunt aan de overkant. ${opponentName} profiteert, maar koppen omhoog want de wedstrijd is nog lang!`,
+      `Jammer, die bal verdwijnt toch in doel voor ${opponentName}. Houthalen moet meteen reageren.`,
+      `Tegenprik van ${opponentName}. Tijd om de rangen weer te sluiten en terug te vechten.`,
+      `Even ruimte gelaten achterin en ${opponentName} straft het af. Schouders eronder, het kan nog alle kanten uit!`,
     ],
     save: [
-      `Amai, wat een wereldredding van onze keeper! Die haalt hem er knap uit!`,
-      `Klemvast gepakt door de doelman! Wat een knappe reflex zeg!`,
-      `Ongelooflijk, dienen keeper staat als een huis en tikt hem uit de hoek!`,
-      `Sterk keeperswerk, mannekes! Hij maakt zich breed en houdt dienen bal tegen!`,
-      `Wat een zweefduik van de doelman, de nul blijft mooi op het bord!`,
+      `Wat een wereldredding van de doelman! Hij zweeft naar de hoek en houdt zijn netten schoon!`,
+      `Klemvast gepakt! De keeper staat uitstekend opgesteld en brengt rustig redding!`,
+      `Fenomenale reflex met de vingertoppen! Wat een knappe tussenkomst van de doelman!`,
+      `Uitstekend keeperswerk! Hij maakt zich breed in de één-op-één en keert het schot!`,
+      `Sublieme redding in de benedenhoek, de doelman houdt zijn elftal recht!`,
     ],
     post: [
-      `Amai, recht tegen de paal! Wat scheelde dat weinig zeg!`,
-      `Knak! Tegen het aluminium, mannekes! Het doel trilt nog na!`,
-      `Op de dwarsligger! De keeper stond aan de grond genageld!`,
-      `Wat een pech voor Houthalen, recht op de paal geschoten!`,
+      `Oh, knalhard op de doelpaal! Wat scheelde dat weinig zeg!`,
+      `Knak! Recht op het aluminium, het doelkader trilt nog na!`,
+      `Bovenop de dwarsligger! De doelman stond aan de grond genageld!`,
+      `Wat een pech, de bal spat uiteen op de buitenkant van de paal!`,
     ],
     shot: [
-      `Kijk eens aan, wat een schot richting doel!`,
-      `Allee, hij haalt eens goed uit op doel! Gevaarlijke poging!`,
-      `Knappe draai en meteen getrapt richting de keeper!`,
-      `Hij zoekt de ruimte en probeert het met een geplaatst schot!`,
-      `Stevige uithaal richting het kader, oppassen achterin!`,
+      `Hij haalt stevig uit richting doel! Wat een gevaarlijke poging!`,
+      `Kans voor de aanval, een scherp schot tussen de palen!`,
+      `Meteen uitgehaald vanaf de rand van de zestien, oppassen voor de doelman!`,
+      `Hij zoekt de vrije ruimte en probeert het met een geplaatst schot!`,
+      `Knappe draai rond zijn tegenstander en meteen gevuurd richting doel!`,
     ],
     corner: [
-      `Hoekschop, mannekes! Onze koppers trekken mee naar voren, kom aan Houthalen!`,
-      `Een schone hoekschop vanop de flank, koppen maar mannen!`,
-      `Goed verdedigd over de achterlijn, het wordt een hoekschop!`,
-      `Hoekschop! Alles en iedereen schuift mee de zestien in!`,
+      `Hoekschop! De koppers schuiven mee de zestien meter in, spanning voor doel!`,
+      `Goed verdedigd over de achterlijn, het wordt een gevaarlijke hoekschop!`,
+      `Nieuwe stilstaande fase vanaf de hoekvlag, wie kopt deze voorzet binnen?`,
+      `Hoekschop! Alles en iedereen zoekt positie bij de eerste en tweede paal!`,
     ],
     freekick: [
-      `Gevaarlijke vrije schop op een schone plek! Kijken wie hem over het muurtje krult.`,
-      `Fout gefloten! Een mooie vrije trap net buiten de zestien, mannekes!`,
-      `De scheids legt dienen bal stil, ideale plek voor een vrije schop!`,
-      `Muurtje wordt gezet, spanning in het Mijnstadion bij deze vrije trap!`,
+      `Gevaarlijke vrije trap net buiten de zestien! Kijken wie hem over de muur krult.`,
+      `Fout gefloten op een interessante plek! Een vrije trap die voor veel gevaar kan zorgen.`,
+      `De scheidsrechter legt de bal stil, ideale afstand voor een directe vrije schop!`,
+      `De muur wordt zorgvuldig neergezet, grote spanning bij deze vrije trap!`,
     ],
     tackle: [
-      `Propere ingreep langs de lijn! Zuiver op dienen bal gespeeld!`,
-      `Sterke tussenkomst, mannekes! Hij wint het duel en we zijn weer weg!`,
-      `Goe verdedigd! Meteen de omschakeling in voor Houthalen!`,
-      `Stevig duel op het middenveld en knap balbezit heroverd!`,
+      `Zuivere tackle! Hij verovert de bal feilloos en zet meteen de omschakeling in!`,
+      `Sterke verdedigende ingreep langs de zijlijn, propere sliding op de bal!`,
+      `Uitstekend getimed duel op het middenveld, hij wint het balbezit heel proper!`,
+      `Heel attent verdedigd! Met een scherpe tackle haalt hij het gevaar er meteen uit!`,
+    ],
+    foul: [
+      `Fout gefloten door de scheidsrechter! Een iets te late ingreep in het duel.`,
+      `Stevige overtreding, de scheidsrechter fluit resoluut voor een fout!`,
+      `Daar zat hij net naast de bal, terechte tussenkomst van de scheidsrechter.`,
+      `De scheidsrechter legt het spel stil na die stevige tackle in het duel.`,
+    ],
+    miss: [
+      `Net naast de paal geschoten! De doelman zag die bal al bijna voorbij vliegen.`,
+      `Over de dwarsligger! Hij krijgt de bal niet helemaal omlaag gedrukt.`,
+      `Voorlangs gemikt, dat was een erg gevaarlijke mogelijkheid!`,
+      `Scheert maar net naast de kruising! Het had niet veel gescheeld.`,
     ],
     skill: [
-      `Allee zeg, wat een fluwelen dribbel! Hij laat ze allemaal ter plaatse!`,
-      `Heerlijk voetenwerk tegen ${opponentName}, wat een schone beweging!`,
-      `Amai, wat een controle aan dienen bal op de flank!`,
-      `Snelle schijnbeweging en meteen ruimte gemaakt voor de ploeg!`,
+      `Heerlijk voetenwerk! Wat een sierlijke passeerbeweging op de flank!`,
+      `Fluwelen techniek tegen ${opponentName}, hij laat zijn directe tegenstander ter plaatse!`,
+      `Prachtige schijnbeweging aan de zijlijn en meteen ruimte voor de actie!`,
+      `Wat een balcontrole in volle sprint, technisch heel verfijnd opgelost!`,
+    ],
+    buildup: [
+      `Prachtige steekpass door het hart van de verdediging, heel knap gezien!`,
+      `Vlot combinatiespel van Houthalen, ze vinden elkaar blindelings op het middenveld!`,
+      `Scherpe opening over de vleugel, zo creëer je meteen diepgang!`,
+      `Verzorgde opbouw van achteruit met een knappe één-twee combinatie!`,
+    ],
+    halftime: [
+      `De scheidsrechter fluit voor de rust! Tijd om even op adem te komen en tactisch bij te sturen.`,
+      `Rust in het Mijnstadion! Beide ploegen trekken even naar de zijlijn voor advies van de trainer.`,
+      `We zijn halverwege! Een boeiende eerste helft ligt achter de rug tegen ${opponentName}.`,
+    ],
+    fulltime: [
+      `Eindsignaal in het Mijnstadion! Wat een boeiende voetbalwedstrijd hebben we gezien!`,
+      `Het zit erop! De scheidsrechter fluit een spannende wedstrijd tegen ${opponentName} af!`,
+      `Affluiten in het Mijnstadion! Bedankt voor dit mooie stukje jeugdvoetbal!`,
     ],
     penaltyGoal: [
-      `Ijskoud binnengeknald vanop elf meter! Recht in het hoekje!`,
-      `Wat een stalen zenuwen, mannekes! Loepzuivere strafschop in het net!`,
-      `De keeper naar de verkeerde hoek gestuurd, schone elfmeter!`,
-      `Zuiver naast de paal binnengetrapt vanop de stip!`,
+      `IJskoud binnengeknald vanop elf meter! De doelman zit er naast!`,
+      `Wat een stalen zenuwen vanaf de stip, feilloos in de hoek geschoten!`,
+      `De keeper naar de verkeerde kant gestuurd, een schoolvoorbeeld van een strafschop!`,
+      `Onhoudbaar hoog in doel getrapt vanop elf meter!`,
     ],
     penaltySave: [
-      `Amai, hij heeft hem! Wat een schone redding van onze keeper op die strafschop!`,
-      `Gepakt! De doelman kiest de juiste hoek en wordt de held van Houthalen!`,
-      `Met een geweldige zweefduik haalt hij dienen elfmeter uit het hoekje!`,
-      `Klemvast gestopt vanop elf meter, wat een reflex!`,
+      `Hij heeft hem! Wat een fantastische redding op die strafschop!`,
+      `Gepakt vanop elf meter! De doelman kiest precies de goede hoek!`,
+      `Geweldige reflex vanaf de penaltystip, de keeper wordt de held van het moment!`,
+      `Klemvast gestopt! Wat een zenuwslopende redding op deze strafschop!`,
     ],
   };
 }
@@ -384,7 +418,7 @@ async function startServer(): Promise<void> {
               role: 'user',
               parts: [
                 {
-                  text: `Je bent een warme, rasechte Belgisch-Limburgse voetbalcommentator uit Houthalen-Helchteren (Sporza met Limburgse tussentaal en Houthalens dialect). Schrijf 3 tot 4 korte, natuurlijke commentaarzinnen per categorie (maximaal 12-15 woorden per zin) voor K. Houthalen VV U12 (kapitein ${captainName}) tegen ${opponentName} in het Mijnstadion. Gebruik warme Vlaams-Limburgse en Houthalense uitdrukkingen zoals "amai", "allee", "mannekes", "dienen bal", "schone", "goe", "kom aan", maar hou alles vlot uitspreekbaar zonder gekke tekens of Engelse woorden. Belangrijk: schrijf bij categorie 'shot' NOOIT dat het een doelpunt is.`,
+                  text: `Je bent een enthousiaste, professionele Vlaamse Sporza tv-voetbalcommentator (stijl Peter Vandenbempt / Filip Joos). Schrijf 4 tot 5 gevarieerde, levendige commentaarzinnen per categorie (maximaal 14 woorden per zin) voor K. Houthalen VV U12 (kapitein ${captainName}) tegen ${opponentName} in het Mijnstadion. Gebruik verzorgd, meeslepend Belgisch Nederlands (VRT/Sporza-taal, géén regionaal Limburgs dialect en géén Hollands-Nederlands). Belangrijk: schrijf bij categorie 'shot', 'miss', 'save', 'post', 'tackle', 'foul', 'buildup' of 'skill' NOOIT dat het een goal of doelpunt is.`,
                 },
               ],
             },
@@ -403,7 +437,12 @@ async function startServer(): Promise<void> {
                 corner: { type: Type.ARRAY, items: { type: Type.STRING } },
                 freekick: { type: Type.ARRAY, items: { type: Type.STRING } },
                 tackle: { type: Type.ARRAY, items: { type: Type.STRING } },
+                foul: { type: Type.ARRAY, items: { type: Type.STRING } },
+                miss: { type: Type.ARRAY, items: { type: Type.STRING } },
                 skill: { type: Type.ARRAY, items: { type: Type.STRING } },
+                buildup: { type: Type.ARRAY, items: { type: Type.STRING } },
+                halftime: { type: Type.ARRAY, items: { type: Type.STRING } },
+                fulltime: { type: Type.ARRAY, items: { type: Type.STRING } },
                 penaltyGoal: { type: Type.ARRAY, items: { type: Type.STRING } },
                 penaltySave: { type: Type.ARRAY, items: { type: Type.STRING } },
               },
@@ -417,7 +456,12 @@ async function startServer(): Promise<void> {
                 'corner',
                 'freekick',
                 'tackle',
+                'foul',
+                'miss',
                 'skill',
+                'buildup',
+                'halftime',
+                'fulltime',
                 'penaltyGoal',
                 'penaltySave',
               ],
@@ -430,18 +474,23 @@ async function startServer(): Promise<void> {
       const rawJson = response.text || '';
       const parsed = JSON.parse(rawJson) as Partial<CommentaryPackPayload>;
       const pack: CommentaryPackPayload = {
-        intro: parsed.intro?.length ? parsed.intro.slice(0, 4) : fallback.intro,
+        intro: parsed.intro?.length ? parsed.intro.slice(0, 5) : fallback.intro,
         goalHome: parsed.goalHome?.length ? parsed.goalHome.slice(0, 5) : fallback.goalHome,
-        goalAway: parsed.goalAway?.length ? parsed.goalAway.slice(0, 4) : fallback.goalAway,
-        save: parsed.save?.length ? parsed.save.slice(0, 4) : fallback.save,
-        post: parsed.post?.length ? parsed.post.slice(0, 4) : fallback.post,
-        shot: parsed.shot?.length ? parsed.shot.slice(0, 4) : fallback.shot,
-        corner: parsed.corner?.length ? parsed.corner.slice(0, 4) : fallback.corner,
-        freekick: parsed.freekick?.length ? parsed.freekick.slice(0, 4) : fallback.freekick,
-        tackle: parsed.tackle?.length ? parsed.tackle.slice(0, 4) : fallback.tackle,
-        skill: parsed.skill?.length ? parsed.skill.slice(0, 4) : fallback.skill,
-        penaltyGoal: parsed.penaltyGoal?.length ? parsed.penaltyGoal.slice(0, 4) : fallback.penaltyGoal,
-        penaltySave: parsed.penaltySave?.length ? parsed.penaltySave.slice(0, 4) : fallback.penaltySave,
+        goalAway: parsed.goalAway?.length ? parsed.goalAway.slice(0, 5) : fallback.goalAway,
+        save: parsed.save?.length ? parsed.save.slice(0, 5) : fallback.save,
+        post: parsed.post?.length ? parsed.post.slice(0, 5) : fallback.post,
+        shot: parsed.shot?.length ? parsed.shot.slice(0, 5) : fallback.shot,
+        corner: parsed.corner?.length ? parsed.corner.slice(0, 5) : fallback.corner,
+        freekick: parsed.freekick?.length ? parsed.freekick.slice(0, 5) : fallback.freekick,
+        tackle: parsed.tackle?.length ? parsed.tackle.slice(0, 5) : fallback.tackle,
+        foul: parsed.foul?.length ? parsed.foul.slice(0, 5) : fallback.foul,
+        miss: parsed.miss?.length ? parsed.miss.slice(0, 5) : fallback.miss,
+        skill: parsed.skill?.length ? parsed.skill.slice(0, 5) : fallback.skill,
+        buildup: parsed.buildup?.length ? parsed.buildup.slice(0, 5) : fallback.buildup,
+        halftime: parsed.halftime?.length ? parsed.halftime.slice(0, 4) : fallback.halftime,
+        fulltime: parsed.fulltime?.length ? parsed.fulltime.slice(0, 4) : fallback.fulltime,
+        penaltyGoal: parsed.penaltyGoal?.length ? parsed.penaltyGoal.slice(0, 5) : fallback.penaltyGoal,
+        penaltySave: parsed.penaltySave?.length ? parsed.penaltySave.slice(0, 5) : fallback.penaltySave,
       };
       if (commentaryPackCache.size >= PACK_CACHE_MAX) {
         const oldest = commentaryPackCache.keys().next().value;
@@ -469,7 +518,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const cacheKey = `pcm-v6:${hype}:${rawText}`;
+    const cacheKey = `pcm-v7:${hype}:${rawText}`;
     const cachedPcm = getDiskCachedPcm(cacheKey);
     if (cachedPcm) {
       res.setHeader('Content-Type', 'application/octet-stream');
@@ -481,10 +530,10 @@ async function startServer(): Promise<void> {
 
     const styleDirection =
       hype === 'peak'
-        ? 'Enthousiaste Belgisch-Limburgse voetbalcommentator uit Houthalen, warme Vlaamse zachte g en zangerige Limburgse intonatie, nooit een harde Nederlandse g, zonder te schreeuwen'
+        ? 'Enthousiaste Vlaamse Sporza tv-voetbalcommentator (stijl Peter Vandenbempt), verzorgd Belgisch Nederlands met warme zachte g, nooit een harde Nederlandse g'
         : hype === 'high'
-          ? 'Vlaamse Limburger uit Houthalen als live tv-voetbalcommentator, duidelijke zachte g en Limburgse tongval, nooit een harde Nederlandse g'
-          : 'Warme Vlaams-Limburgse sportjournalist uit Houthalen, zachte g en vlotte natuurlijke praatstem, nooit Nederlands-Hollands';
+          ? 'Scherpe Vlaamse Sporza live sportcommentator, verzorgd Belgisch Nederlands met zachte g en Belgische intonatie, nooit Hollands'
+          : 'Warme Vlaamse VRT/Sporza voetbaljournalist, verzorgd Belgisch Nederlands met zachte g en vlotte natuurlijke tv-stem, nooit Hollands';
 
     const attemptModels = [
       { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Charon' },
@@ -602,7 +651,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const cacheKey = `pcm-v6:${hype}:${rawText}`;
+    const cacheKey = `pcm-v7:${hype}:${rawText}`;
     const cachedPcm = getDiskCachedPcm(cacheKey);
     if (cachedPcm) {
       res.setHeader('Content-Type', 'audio/wav');
@@ -613,10 +662,10 @@ async function startServer(): Promise<void> {
 
     const styleDirection =
       hype === 'peak'
-        ? 'Enthousiaste Belgisch-Limburgse voetbalcommentator uit Houthalen, warme Vlaamse zachte g en zangerige Limburgse intonatie, nooit een harde Nederlandse g, zonder te schreeuwen'
+        ? 'Enthousiaste Vlaamse Sporza tv-voetbalcommentator (stijl Peter Vandenbempt), verzorgd Belgisch Nederlands met warme zachte g, nooit een harde Nederlandse g'
         : hype === 'high'
-          ? 'Vlaamse Limburger uit Houthalen als live tv-voetbalcommentator, duidelijke zachte g en Limburgse tongval, nooit een harde Nederlandse g'
-          : 'Warme Vlaams-Limburgse sportjournalist uit Houthalen, zachte g en vlotte natuurlijke praatstem, nooit Nederlands-Hollands';
+          ? 'Scherpe Vlaamse Sporza live sportcommentator, verzorgd Belgisch Nederlands met zachte g en Belgische intonatie, nooit Hollands'
+          : 'Warme Vlaamse VRT/Sporza voetbaljournalist, verzorgd Belgisch Nederlands met zachte g en vlotte natuurlijke tv-stem, nooit Hollands';
 
     const extractAudioBase64 = (response: Awaited<ReturnType<typeof ttsAi.models.generateContent>>): string | null => {
       const parts = response.candidates?.[0]?.content?.parts || [];

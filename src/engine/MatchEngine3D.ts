@@ -2006,6 +2006,9 @@ export class MatchEngine3D {
     this.guestLastRecvTime = performance.now();
 
     const prevStatus = this.status;
+    const prevLastTouch = this.lastTouchTeam;
+    const prevGkHolder = this.gkHolder;
+    const prevSetPieceType = this.setPiece.type;
     const prevCutscene = this.goalResetTimer > 0 || this.replayActive || this.goalBanner !== null;
     this.status = snap.st;
     this.half = snap.h;
@@ -2145,7 +2148,14 @@ export class MatchEngine3D {
     }
 
     const nextCutscene = this.goalResetTimer > 0 || this.replayActive;
-    if (prevStatus !== this.status || prevCutscene !== nextCutscene || firstSync) {
+    if (
+      prevStatus !== this.status ||
+      prevCutscene !== nextCutscene ||
+      prevLastTouch !== this.lastTouchTeam ||
+      prevGkHolder !== this.gkHolder ||
+      prevSetPieceType !== this.setPiece.type ||
+      firstSync
+    ) {
       this.emitHud(true);
     }
   }
@@ -2696,6 +2706,11 @@ export class MatchEngine3D {
         this.is1v1Host() ? 'home' : undefined
       );
       this.commentary = `3x PASS COMBO! ${receiver.name} heeft een SUPERKNAL of MAGISCHE TRUUK klaar!`;
+      matchAudio.speakCommentary(
+        matchAudio.pickCommentaryLine('buildup', `Knap samenspel van Houthalen, drie passes op een rij!`),
+        false,
+        'buildup'
+      );
     } else {
       this.showHighlightToast(
         `PASS COMBO ${this.homePassStreak}/3`,
@@ -3652,25 +3667,79 @@ export class MatchEngine3D {
     matchAudio.playKick(powerSound);
   }
 
-  private performSlidingTackle(actor: SimPlayer): void {
-    if (actor.tackleCooldown > 0 || actor.stumbleTimer > 0) return;
-    const dx = this.ballPos.x - actor.x;
-    const dz = this.ballPos.z - actor.z;
-    const dist = Math.hypot(dx, dz);
-    if (dist > 0.2 && dist < 8.5) {
-      actor.facing = Math.atan2(dx, dz);
+  private isOpponentControllingBall(team: 'home' | 'away'): boolean {
+    if (this.gkHolder) return this.gkHolder.team !== team;
+    if (this.setPiece.type !== 'none') return this.setPiece.team !== team;
+    if (this.ballPos.y >= 1.55) return false;
+    let closestOpp = Infinity;
+    let closestOwn = Infinity;
+    for (const pl of this.players) {
+      if (pl.isGK) continue;
+      const d = Math.hypot(pl.x - this.ballPos.x, pl.z - this.ballPos.z);
+      if (pl.team === team) {
+        if (d < closestOwn) closestOwn = d;
+      } else {
+        if (d < closestOpp) closestOpp = d;
+      }
     }
-    actor.tackleTimer = 0.52;
-    actor.tackleCooldown = 1.15;
+    return (
+      closestOpp < 1.52 &&
+      (this.lastTouchTeam !== team || closestOpp + 0.14 < closestOwn)
+    );
+  }
+
+  private performSlidingTackle(actor: SimPlayer): void {
+    if (
+      actor.isGK ||
+      this.setPiece.type !== 'none' ||
+      this.gkHolder ||
+      actor.tackleTimer > 0.14 ||
+      actor.tackleCooldown > 0 ||
+      actor.stumbleTimer > 0
+    ) {
+      return;
+    }
+    const leadT = this.ballVel.lengthSq() > 2.0 ? 0.10 : 0;
+    const targetX = this.ballPos.x + this.ballVel.x * leadT;
+    const targetZ = this.ballPos.z + this.ballVel.z * leadT;
+    const dx = targetX - actor.x;
+    const dz = targetZ - actor.z;
+    const dist = Math.hypot(dx, dz);
+    const rawIn = this.getInputForActor(actor);
+    const inMag = Math.hypot(rawIn.x, rawIn.z);
+    if (dist > 0.18 && dist < 8.5) {
+      let aimX = dx / dist;
+      let aimZ = dz / dist;
+      if (inMag > 0.25 && dist > 2.8) {
+        const ix = rawIn.x / inMag;
+        const iz = rawIn.z / inMag;
+        if (aimX * ix + aimZ * iz > 0.45) {
+          aimX = aimX * 0.72 + ix * 0.28;
+          aimZ = aimZ * 0.72 + iz * 0.28;
+        }
+      }
+      actor.facing = Math.atan2(aimX, aimZ);
+    } else if (inMag > 0.25) {
+      actor.facing = Math.atan2(rawIn.x, rawIn.z);
+    }
+    actor.tackleTimer = 0.54;
+    actor.tackleCooldown = 0.72;
     actor.tackleWonBall = false;
     actor.tackleHitVictim = false;
-    actor.vx = Math.sin(actor.facing) * (actor.speedBase * 1.48);
-    actor.vz = Math.cos(actor.facing) * (actor.speedBase * 1.48);
+    actor.touchCooldown = 0;
+    actor.vx = Math.sin(actor.facing) * (actor.speedBase * 1.58);
+    actor.vz = Math.cos(actor.facing) * (actor.speedBase * 1.58);
     actor.rig.playAction('tackle');
+    this.onSendEvent?.({ type: 'action', playerIdx: this.players.indexOf(actor), anim: 'tackle' });
+    this.onSendEvent?.({ type: 'kick', power: 0.48 });
     this.spawnDust(actor.x, 0, actor.z, 12, 4.0);
     this.spawnTurfScuff(actor.x, actor.z, actor.facing, 1.35);
     matchAudio.playKick(0.5);
-    this.commentary = `Felle sliding van ${actor.name}!`;
+    this.commentary = this.nextLine('slide_attempt', [
+      `Felle sliding van ${actor.name}!`,
+      `${actor.name} zet de sliding in!`,
+      `Daar gaat ${actor.name} naar de grond voor de bal!`,
+    ]);
   }
 
   private executePass(actor: SimPlayer, isThrough: boolean, avoidMarked = false): void {
@@ -3898,6 +3967,10 @@ export class MatchEngine3D {
       this.executeHeaderPass(p, power, isThrough);
       return;
     }
+    if (isThrough && this.isOpponentControllingBall(team)) {
+      this.performSlidingTackle(p);
+      return;
+    }
     if (distBall > 3.05 || this.ballPos.y >= 1.95) {
       if (isThrough) {
         this.performSlidingTackle(p);
@@ -3997,6 +4070,13 @@ export class MatchEngine3D {
     }
     const passSpin = isLob ? { topSpin: -5.5, spinY: (rawIn.z || 0) * 3.2 } : { topSpin: 1.8 };
     this.kickBall(p, dirX * speed, vy, dirZ * speed, 0.65, 'pass', passSpin);
+    if (target && !target.isGK && (isThrough || isLob)) {
+      matchAudio.speakCommentary(
+        matchAudio.pickCommentaryLine('buildup', this.commentary),
+        false,
+        'buildup'
+      );
+    }
     if (team === 'home') {
       this.homePasses++;
       this.awaitingComboPassReceipt = true;
@@ -4035,6 +4115,11 @@ export class MatchEngine3D {
 
     if (this.isBallInHeaderRange(distBall, p)) {
       this.executeHeaderShot(p, power);
+      return;
+    }
+
+    if (this.isOpponentControllingBall(team)) {
+      this.performSlidingTackle(p);
       return;
     }
 
@@ -4719,12 +4804,16 @@ export class MatchEngine3D {
         : `Vrije schop voor Houthalen · ${taker.name} zet het spel voort.`;
       if (needWall) {
         matchAudio.speakCommentary(matchAudio.pickCommentaryLine('freekick', this.commentary), false, 'freekick');
+      } else {
+        matchAudio.speakCommentary(matchAudio.pickCommentaryLine('foul', this.commentary), false, 'foul');
       }
     } else {
       if (this.is1v1Host()) this.awayControlledPlayer = taker;
       this.commentary = `Overtreding! Vrije schop voor ${this.opponent.shortName}.`;
       if (needWall) {
         matchAudio.speakCommentary(`Gevaarlijke vrije schop voor ${this.opponent.shortName}!`, false, 'freekick');
+      } else {
+        matchAudio.speakCommentary(matchAudio.pickCommentaryLine('foul', this.commentary), false, 'foul');
       }
     }
 
@@ -5431,9 +5520,15 @@ export class MatchEngine3D {
     if (this.half === 1 && this.elapsedSeconds >= halfTimeThreshold) {
       this.elapsedSeconds = halfTimeThreshold;
       this.status = 'halftime';
+      this.commentary = `Ruststand in het Mijnstadion: ${this.homeScore}-${this.awayScore}!`;
       matchAudio.setCrowdTension(0.20);
       matchAudio.stopStadiumAmbience();
       matchAudio.playWhistle(true);
+      matchAudio.speakCommentary(
+        matchAudio.pickCommentaryLine('halftime', this.commentary),
+        true,
+        'halftime'
+      );
       this.onSendEvent?.({ type: 'whistle', isLong: true });
       this.emitMultiplayerSnapshotNow();
       this.emitHud(true);
@@ -5442,8 +5537,14 @@ export class MatchEngine3D {
     if (this.half === 2 && this.elapsedSeconds >= this.totalMatchSeconds) {
       this.elapsedSeconds = this.totalMatchSeconds;
       this.status = 'fulltime';
+      this.commentary = `Eindsignaal in het Mijnstadion: ${this.homeScore}-${this.awayScore}!`;
       matchAudio.setCrowdTension(0.25);
       matchAudio.playWhistle(true);
+      matchAudio.speakCommentary(
+        matchAudio.pickCommentaryLine('fulltime', this.commentary),
+        true,
+        'fulltime'
+      );
       this.onSendEvent?.({ type: 'whistle', isLong: true });
       this.emitMultiplayerSnapshotNow();
       this.emitHud(true);
@@ -6757,6 +6858,101 @@ export class MatchEngine3D {
       }
     }
 
+    // Clean sliding tackle ball interception BEFORE body-foul collision checks
+    if (!this.gkHolder && this.setPiece.type === 'none' && this.ballPos.y < 1.38) {
+      for (const tackler of this.players) {
+        if (
+          tackler.isGK ||
+          tackler.tackleTimer <= 0 ||
+          tackler.tackleWonBall ||
+          tackler.tackleHitVictim ||
+          tackler.stumbleTimer > 0.15
+        ) {
+          continue;
+        }
+        const sinF = Math.sin(tackler.facing);
+        const cosF = Math.cos(tackler.facing);
+        const footX = tackler.x + sinF * 0.58;
+        const footZ = tackler.z + cosF * 0.58;
+        const dBody = Math.hypot(tackler.x - this.ballPos.x, tackler.z - this.ballPos.z);
+        const dFoot = Math.hypot(footX - this.ballPos.x, footZ - this.ballPos.z);
+        if (dBody >= 1.68 && dFoot >= 1.30) continue;
+
+        let shieldedFromBehind = false;
+        for (const opp of this.players) {
+          if (opp.team === tackler.team || opp.isGK) continue;
+          const dOppPlayer = Math.hypot(opp.x - tackler.x, opp.z - tackler.z);
+          if (dOppPlayer > 1.25) continue;
+          const dOppBall = Math.hypot(opp.x - this.ballPos.x, opp.z - this.ballPos.z);
+          const dotFacing = sinF * Math.sin(opp.facing) + cosF * Math.cos(opp.facing);
+          if (dotFacing > 0.45 && dBody > dOppBall + 0.65 && dFoot > 1.05) {
+            shieldedFromBehind = true;
+            break;
+          }
+        }
+        if (shieldedFromBehind) continue;
+
+        tackler.tackleWonBall = true;
+        tackler.touchCooldown = 0.24;
+        const wasOppBall = this.lastTouchTeam !== tackler.team;
+        this.passTargetPlayer = null;
+        this.passTargetTimer = 0;
+
+        for (const opp of this.players) {
+          if (opp.team !== tackler.team && !opp.isGK) {
+            const dOppBall = Math.hypot(opp.x - this.ballPos.x, opp.z - this.ballPos.z);
+            if (dOppBall < 2.15) {
+              opp.touchCooldown = Math.max(opp.touchCooldown, 0.48);
+              opp.stumbleTimer = Math.max(opp.stumbleTimer, 0.22);
+            }
+          }
+        }
+
+        this.ballPos.x = tackler.x + sinF * 0.92;
+        this.ballPos.z = tackler.z + cosF * 0.92;
+        this.ballPos.y = Math.max(BALL_RADIUS, Math.min(this.ballPos.y, 0.42));
+        this.ballVel.set(sinF * 7.6, 0.34, cosF * 7.6);
+        this.ballSpin.set(0, 0, 0);
+
+        if (tackler.team === 'home') {
+          this.registerHomePassReceipt(tackler);
+          this.resetAwayPassStreak();
+        } else {
+          this.registerAwayPassReceipt(tackler);
+          this.resetHomePassStreak();
+        }
+        this.activateBallCarrierForTeam(tackler);
+
+        if (wasOppBall) {
+          if (tackler.team === 'home') {
+            this.homeTackles++;
+            const st = this.playerStatsMap.get(tackler.id);
+            if (st) st.tackles++;
+            this.addPlayerRating(tackler.id, 0.28);
+          } else {
+            this.awayTackles++;
+          }
+          this.commentary = this.nextLine('clean_tackle', [
+            `Zuivere tackle van ${tackler.name}! Bal veroverd!`,
+            `Sterke ingreep van ${tackler.name}, propere tackle op de bal!`,
+            `${tackler.name} wint het duel feilloos en zet de omschakeling in!`,
+          ]);
+          matchAudio.speakCommentary(
+            matchAudio.pickCommentaryLine('tackle', this.commentary),
+            false,
+            'tackle'
+          );
+        }
+
+        this.spawnDust(this.ballPos.x, 0, this.ballPos.z, 9, 3.4);
+        matchAudio.playKick(0.65);
+        this.onSendEvent?.({ type: 'kick', power: 0.65 });
+        this.lastTouchTeam = tackler.team;
+        this.lastTouchPlayer = tackler;
+        break;
+      }
+    }
+
     // Physical body separation, shoulder-to-shoulder duels, and sliding-tackle foul evaluation
     const minSep = 0.72;
     for (let i = 0; i < this.players.length; i++) {
@@ -6768,7 +6964,7 @@ export class MatchEngine3D {
         const dSq = dx * dx + dz * dz;
         const d = Math.sqrt(Math.max(1e-6, dSq));
 
-        // Sliding tackle foul evaluation (tackle hits opponent without winning the ball first)
+        // Sliding tackle foul evaluation (tackle hits opponent without winning or cleanly reaching the ball)
         if (a.team !== b.team && d < 0.88) {
           let tackler: SimPlayer | null = null;
           let victim: SimPlayer | null = null;
@@ -6786,9 +6982,15 @@ export class MatchEngine3D {
               Math.sin(tackler.facing) * Math.sin(victim.facing) +
               Math.cos(tackler.facing) * Math.cos(victim.facing);
             const fromBehind = dotFacing > 0.36;
-            const victimHadBall = distBallVictim < 1.85 && distBallVictim + 0.30 < distBallTackler;
+            const frontBallDot =
+              Math.sin(tackler.facing) * (this.ballPos.x - tackler.x) +
+              Math.cos(tackler.facing) * (this.ballPos.z - tackler.z);
+            const reachedBallFront = distBallTackler < 1.50 && frontBallDot > -0.25;
+            const recklessFoul =
+              (fromBehind && distBallTackler > 1.05) ||
+              (!reachedBallFront && distBallVictim < 1.60 && distBallTackler > 1.48);
 
-            if (victimHadBall || (fromBehind && distBallTackler > 1.25)) {
+            if (recklessFoul) {
               tackler.tackleHitVictim = true;
               tackler.touchCooldown = 0.45;
               victim.stumbleTimer = 0.72;
@@ -6828,6 +7030,11 @@ export class MatchEngine3D {
                   'sky'
                 );
                 this.commentary = `Overtreding op ${victim.name}, maar de scheids geeft VOORDEEL!`;
+                matchAudio.speakCommentary(
+                  matchAudio.pickCommentaryLine('foul', this.commentary),
+                  false,
+                  'foul'
+                );
               } else {
                 this.startFreeKick(victim.team, victim.x, victim.z, tackler, fromBehind);
                 return;
@@ -6888,28 +7095,33 @@ export class MatchEngine3D {
     let closestDribbler: SimPlayer | null = null;
     let closestDribbleScore = Infinity;
     for (const p of this.players) {
-      if (p.isGK || p.touchCooldown > 0 || p.kickAnim > 0.02 || p.stumbleTimer > 0.15) continue;
+      const isActiveTackler = p.tackleTimer > 0 && !p.tackleWonBall && !p.tackleHitVictim;
+      if (
+        p.isGK ||
+        p.stumbleTimer > 0.15 ||
+        (!isActiveTackler && (p.touchCooldown > 0 || p.kickAnim > 0.02))
+      ) {
+        continue;
+      }
       const d = Math.hypot(p.x - this.ballPos.x, p.z - this.ballPos.z);
       const isPassTarget = this.passTargetTimer > 0 && p === this.passTargetPlayer;
       const isCurrentCarrier = p === this.lastTouchPlayer;
-      const range =
-        p.tackleTimer > 0
-          ? 1.65
-          : isPassTarget
-            ? 1.44
-            : isCurrentCarrier
-              ? 1.32
-              : 0.96;
-      const maxY = isPassTarget ? 1.55 : 1.25;
+      const range = isActiveTackler
+        ? 1.76
+        : isPassTarget
+          ? 1.44
+          : isCurrentCarrier
+            ? 1.32
+            : 0.96;
+      const maxY = isPassTarget ? 1.55 : 1.32;
       if (d < range && this.ballPos.y < maxY) {
-        const score =
-          p.tackleTimer > 0
-            ? d * 0.72
-            : isPassTarget
-              ? d * 0.78
-              : isCurrentCarrier
-                ? d * 0.90
-                : d;
+        const score = isActiveTackler
+          ? d * 0.45
+          : isPassTarget
+            ? d * 0.78
+            : isCurrentCarrier
+              ? d * 0.90
+              : d;
         if (score < closestDribbleScore) {
           closestDribbleScore = score;
           closestDribbler = p;
@@ -7152,6 +7364,9 @@ export class MatchEngine3D {
                 `Voorlangs gemikt, het blijft een doelschop.`,
               ])
             : `Bal achter de doellijn — doelschop voor ${this.opponent.shortName}.`;
+        if (!isCorner && recentShot) {
+          matchAudio.speakCommentary(matchAudio.pickCommentaryLine('miss', this.commentary), false, 'miss');
+        }
         this.emitHud(true);
       }
     } else if (this.ballPos.x < -PITCH_HALF_X - BALL_RADIUS * 0.4) {
@@ -7180,6 +7395,9 @@ export class MatchEngine3D {
                 'Voorlangs! Doelschop voor Houthalen.',
               ])
             : 'Bal over de doellijn — doelschop voor Houthalen!';
+        if (!isCorner && recentShot) {
+          matchAudio.speakCommentary(matchAudio.pickCommentaryLine('miss', this.commentary), false, 'miss');
+        }
         this.emitHud(true);
       }
     } else if (Math.abs(this.ballPos.z) > PITCH_HALF_Z + BALL_RADIUS * 0.35 && !this.pendingRestart && this.outOfBoundsCooldown <= 0) {
@@ -7925,12 +8143,34 @@ export class MatchEngine3D {
       (myPlayer?.x || 0) - this.ballPos.x,
       (myPlayer?.z || 0) - this.ballPos.z
     );
-    const homeHasBall =
-      (distBall < 1.9 && this.ballPos.y < 1.45) ||
+    let closestOppDist = Infinity;
+    for (const pl of this.players) {
+      if (pl.isGK || pl.team === myTeam) continue;
+      const d = Math.hypot(pl.x - this.ballPos.x, pl.z - this.ballPos.z);
+      if (d < closestOppDist) closestOppDist = d;
+    }
+    const oppInBallControl =
+      this.gkHolder !== null
+        ? this.gkHolder.team !== myTeam
+        : this.setPiece.type !== 'none'
+          ? this.setPiece.team !== myTeam
+          : closestOppDist < 1.65 &&
+            this.ballPos.y < 1.45 &&
+            (this.lastTouchTeam !== myTeam || closestOppDist + 0.12 < distBall);
+
+    const myTeamSetPieceOrGk =
       (this.gkHolder?.team === myTeam && (!isCoop || this.gkHolder === myPlayer)) ||
       (this.setPiece.type !== 'none' &&
         this.setPiece.team === myTeam &&
         (!isCoop || !this.setPiece.taker || this.setPiece.taker === myPlayer));
+
+    const homeHasBall =
+      myTeamSetPieceOrGk ||
+      (!oppInBallControl &&
+        this.gkHolder === null &&
+        this.setPiece.type === 'none' &&
+        ((distBall < 1.55 && this.ballPos.y < 1.45) ||
+          (distBall < 1.95 && this.ballPos.y < 1.45 && this.lastTouchTeam === myTeam)));
     const canHeader =
       this.setPiece.type === 'none' &&
       !this.gkHolder &&
