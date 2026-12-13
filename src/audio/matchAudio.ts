@@ -32,12 +32,10 @@ class MatchAudioEngine {
   private voicePlayingUntil = 0;
   private ttsBackoffUntil = 0;
 
-  // Browser SpeechSynthesis fallback (activates seamlessly if Gemini TTS quota/network is unavailable)
-  private cachedSpeechVoice: SpeechSynthesisVoice | null = null;
-  private speechVoicesLoaded = false;
-  private activeUtterance: SpeechSynthesisUtterance | null = null;
-  private speechSpeakTimer: number | null = null;
-  private speechVoicesListenerAttached = false;
+  // Bundled real Gemini Sporza voice clips (used seamlessly during 429/503 rate windows — zero robot speech)
+  private sporzaBufferCache = new Map<string, AudioBuffer>();
+  private sporzaInFlight = new Map<string, Promise<AudioBuffer | null>>();
+  private sporzaPrewarmStarted = false;
 
   // Dynamic AI-generated Belgian Flemish commentary line bank
   private commentaryPack: CommentaryPack | null = null;
@@ -270,11 +268,15 @@ class MatchAudioEngine {
       isPeak || /SCHOT|KOPBAL|HOEKSCHOP|STEEKPASS|DIEPTEBAL|VANGBAL|REDDING|TRUUK|COMBO|AFTRAP|VRIJE TRAP|!/.test(upper);
 
     let spoken = clean
-      .replace(/^Goal!!?/i, 'Jaa, doelpunt!')
-      .replace(/^DOELPUNT!!?/i, 'Jaa! Goooaaal!')
-      .replace(/GOOOAAAL!!?/gi, 'Goooaaal! Wat een knal!')
-      .replace(/Wat een knal van/i, 'Wat een onwaarschijnlijke pegel van')
-      .replace(/OP DE PAAL!/i, 'Ooooh! Recht op de paal!');
+      .replace(/^Goal!!?/i, 'Ja, doelpunt!')
+      .replace(/^DOELPUNT!!?/i, 'Ja, doelpunt!')
+      .replace(/GOOOAAAL!!?/gi, 'Goal! Wat een treffer!')
+      .replace(/OOOOH!/gi, 'Oh!')
+      .replace(/JAAA+!/gi, 'Ja!')
+      .replace(/SUPERKNAL/gi, 'Superknal')
+      .replace(/WAT EEN/gi, 'Wat een')
+      .replace(/HOEKSCHOP/gi, 'Hoekschop')
+      .replace(/!!+/g, '!');
 
     if (isPeak && !spoken.includes('!')) {
       spoken += '!';
@@ -282,141 +284,94 @@ class MatchAudioEngine {
     return { text: spoken, hype: isPeak ? 'peak' : isHigh ? 'high' : 'normal' };
   }
 
-  private preloadSpeechVoices(): void {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    const pickBest = () => {
-      const voices = window.speechSynthesis.getVoices();
-      if (!voices || voices.length === 0) return;
-      this.speechVoicesLoaded = true;
-      const isNlBe = (v: SpeechSynthesisVoice) => /^nl[-_]be$/i.test(v.lang);
-      const isNlNl = (v: SpeechSynthesisVoice) => /^nl[-_]nl$/i.test(v.lang);
-      const isNlAny = (v: SpeechSynthesisVoice) => /^nl/i.test(v.lang);
-      const rankVoice = (v: SpeechSynthesisVoice) => {
-        let s = 0;
-        if (isNlBe(v)) s += 40;
-        else if (isNlNl(v)) s += 25;
-        else if (isNlAny(v)) s += 15;
-        else return -999;
-        const n = v.name.toLowerCase();
-        if (/google|natural|neural|online|wavenet|microsoft/.test(n)) s += 12;
-        if (/bart|ruben|daan|xander|arnaud|nederlands|belgi/.test(n)) s += 6;
-        if (v.localService) s += 2;
-        return s;
-      };
-      let best: SpeechSynthesisVoice | null = null;
-      let bestScore = -100;
-      for (const v of voices) {
-        const sc = rankVoice(v);
-        if (sc > bestScore) {
-          bestScore = sc;
-          best = v;
+  private inferSporzaClipPath(spokenText: string, hype: 'peak' | 'high' | 'normal'): string {
+    const upper = spokenText.toUpperCase();
+    if (/STRAFSCHOP.*(RAKT|BINNEN|GOAL|SCOORT|ONHOUDBAAR|IJZKOUD|ELF METER)/.test(upper)) {
+      return '/audio/sporza/pen_goal.wav';
+    }
+    if (/STRAFSCHOP.*(REDDING|GEPAKT|GERED|STOPT|HEEFT HEM|MIST|OVER)/.test(upper)) {
+      return '/audio/sporza/pen_save.wav';
+    }
+    if (/STRAFSCHOPPENREEKS/.test(upper)) {
+      return '/audio/sporza/pen_goal.wav';
+    }
+    if (/TEGENDOELPUNT|SCOORT TEGEN|TEGENPRIK/.test(upper)) {
+      return '/audio/sporza/goal_away.wav';
+    }
+    if (/GOAL|DOELPUNT|TREFFER|BOVENHOEK|KRUISING/.test(upper) && hype === 'peak') {
+      return '/audio/sporza/goal_home_1.wav';
+    }
+    if (/PAAL|LAT|ALUMINIUM/.test(upper)) {
+      return '/audio/sporza/post.wav';
+    }
+    if (/WERELDREDDING|REDDING|KLEMVAST|REFLEX|VINGERTPPEN|DOELMAN/.test(upper)) {
+      return '/audio/sporza/save_1.wav';
+    }
+    if (/HOEKSCHOP|CORNER/.test(upper)) {
+      return '/audio/sporza/corner.wav';
+    }
+    if (/VRIJE SCHOP|VRIJE TRAP|MUURTJE|MUUR/.test(upper)) {
+      return '/audio/sporza/freekick.wav';
+    }
+    if (/AFTRAP|VERTROKKEN|AAN HET ROLLEN/.test(upper)) {
+      return '/audio/sporza/kickoff.wav';
+    }
+    if (/WELKOM|MIJNSTADION|GOEDENDAG/.test(upper)) {
+      return '/audio/sporza/intro.wav';
+    }
+    if (hype === 'peak') return '/audio/sporza/goal_home_1.wav';
+    return '/audio/sporza/shot.wav';
+  }
+
+  private async loadSporzaClipBuffer(ctx: AudioContext, clipPath: string): Promise<AudioBuffer | null> {
+    const existing = this.sporzaBufferCache.get(clipPath);
+    if (existing) return existing;
+
+    let inflight = this.sporzaInFlight.get(clipPath);
+    if (!inflight) {
+      inflight = (async () => {
+        try {
+          const res = await fetch(clipPath);
+          if (!res.ok) return null;
+          const arr = await res.arrayBuffer();
+          const decoded = await ctx.decodeAudioData(arr.slice(0));
+          this.sporzaBufferCache.set(clipPath, decoded);
+          return decoded;
+        } catch {
+          return null;
+        } finally {
+          this.sporzaInFlight.delete(clipPath);
         }
-      }
-      if (best) this.cachedSpeechVoice = best;
-    };
-
-    pickBest();
-    if (!this.speechVoicesListenerAttached) {
-      this.speechVoicesListenerAttached = true;
-      try {
-        window.speechSynthesis.addEventListener('voiceschanged', pickBest);
-      } catch {
-        // Older browsers ignore addEventListener on speechSynthesis
-      }
+      })();
+      this.sporzaInFlight.set(clipPath, inflight);
     }
+    return inflight;
   }
 
-  private stopWebSpeech(): void {
-    if (this.speechSpeakTimer !== null && typeof window !== 'undefined') {
-      window.clearTimeout(this.speechSpeakTimer);
-      this.speechSpeakTimer = null;
-    }
-    this.activeUtterance = null;
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // ignore speechSynthesis cancel errors
-      }
-    }
-  }
-
-  private speakViaWebSpeech(
+  private playSporzaClipFallback(
+    ctx: AudioContext,
     spokenText: string,
     hype: 'peak' | 'high' | 'normal',
     reqSeq: number
-  ): boolean {
-    if (
-      this.muted ||
-      !this.voiceEnabled ||
-      typeof window === 'undefined' ||
-      !('speechSynthesis' in window) ||
-      typeof SpeechSynthesisUtterance === 'undefined'
-    ) {
-      return false;
-    }
-    if (reqSeq !== this.voiceReqSeq) return false;
-
-    this.preloadSpeechVoices();
-    const synth = window.speechSynthesis;
-    const wasBusy = synth.speaking || synth.pending;
-
-    this.stopActiveVoice();
-
-    const startSpeech = () => {
-      if (this.muted || !this.voiceEnabled || reqSeq !== this.voiceReqSeq) return;
-      try {
-        if (synth.paused) synth.resume();
-        const utter = new SpeechSynthesisUtterance(spokenText);
-        if (this.cachedSpeechVoice) {
-          utter.voice = this.cachedSpeechVoice;
-          utter.lang = this.cachedSpeechVoice.lang;
-        } else {
-          utter.lang = 'nl-BE';
-        }
-        utter.rate = hype === 'peak' ? 1.12 : hype === 'high' ? 1.07 : 1.02;
-        utter.pitch = hype === 'peak' ? 1.08 : hype === 'high' ? 1.03 : 0.98;
-        utter.volume = 1.0;
-
-        const estMs = Math.max(1500, Math.min(6200, spokenText.length * 68));
-        this.activeUtterance = utter;
-        this.voicePlayingUntil = performance.now() + estMs;
-        this.applyAmbienceLevels();
-
-        utter.onstart = () => {
-          if (this.activeUtterance === utter) {
-            this.voicePlayingUntil = performance.now() + estMs;
-            this.applyAmbienceLevels();
-          }
-        };
-        const finish = () => {
-          if (this.activeUtterance === utter) {
-            this.activeUtterance = null;
-            if (this.activeVoiceNodes.size === 0) {
-              this.voicePlayingUntil = 0;
-              this.applyAmbienceLevels();
-            }
-          }
-        };
-        utter.onend = finish;
-        utter.onerror = finish;
-        synth.speak(utter);
-      } catch {
-        this.activeUtterance = null;
-        this.voicePlayingUntil = 0;
-        this.applyAmbienceLevels();
+  ): void {
+    const primaryPath = this.inferSporzaClipPath(spokenText, hype);
+    void (async () => {
+      let decoded = await this.loadSporzaClipBuffer(ctx, primaryPath);
+      if (!decoded && primaryPath !== '/audio/sporza/kickoff.wav') {
+        decoded = await this.loadSporzaClipBuffer(ctx, '/audio/sporza/kickoff.wav');
       }
-    };
-
-    if (wasBusy) {
-      this.speechSpeakTimer = window.setTimeout(() => {
-        this.speechSpeakTimer = null;
-        startSpeech();
-      }, 24);
-    } else {
-      startSpeech();
-    }
-    return true;
+      if (!decoded || this.muted || !this.voiceEnabled || reqSeq !== this.voiceReqSeq) {
+        if (!decoded) this.playStadiumFallback(hype);
+        return;
+      }
+      if (ctx.state === 'running') {
+        this.pendingCommentary = null;
+        this.pendingBuffer = null;
+        this.playDecodedCommentary(decoded, hype);
+      } else {
+        this.pendingBuffer = { buffer: decoded, hype };
+      }
+    })();
   }
 
   private stopActiveVoice(): void {
@@ -429,7 +384,6 @@ class MatchAudioEngine {
       }
     }
     this.activeVoiceNodes.clear();
-    this.stopWebSpeech();
     this.voicePlayingUntil = 0;
     this.applyAmbienceLevels();
   }
@@ -437,29 +391,33 @@ class MatchAudioEngine {
   private createBroadcastVoiceChain(ctx: AudioContext, hype: 'peak' | 'high' | 'normal'): AudioNode {
     const warmth = ctx.createBiquadFilter();
     warmth.type = 'lowshelf';
-    warmth.frequency.setValueAtTime(210, ctx.currentTime);
-    warmth.gain.setValueAtTime(3.0, ctx.currentTime);
+    warmth.frequency.setValueAtTime(200, ctx.currentTime);
+    warmth.gain.setValueAtTime(2.4, ctx.currentTime);
 
     const clarity = ctx.createBiquadFilter();
     clarity.type = 'peaking';
-    clarity.frequency.setValueAtTime(2650, ctx.currentTime);
-    clarity.Q.setValueAtTime(1.0, ctx.currentTime);
-    clarity.gain.setValueAtTime(2.0, ctx.currentTime);
+    clarity.frequency.setValueAtTime(2550, ctx.currentTime);
+    clarity.Q.setValueAtTime(0.9, ctx.currentTime);
+    clarity.gain.setValueAtTime(1.6, ctx.currentTime);
+
+    const preGain = ctx.createGain();
+    preGain.gain.setValueAtTime(hype === 'peak' ? 1.24 : hype === 'high' ? 1.18 : 1.12, ctx.currentTime);
 
     const comp = ctx.createDynamicsCompressor();
-    comp.threshold.setValueAtTime(-14, ctx.currentTime);
-    comp.ratio.setValueAtTime(3.2, ctx.currentTime);
+    comp.threshold.setValueAtTime(-15, ctx.currentTime);
+    comp.knee.setValueAtTime(8, ctx.currentTime);
+    comp.ratio.setValueAtTime(3.6, ctx.currentTime);
     comp.attack.setValueAtTime(0.004, ctx.currentTime);
     comp.release.setValueAtTime(0.14, ctx.currentTime);
 
-    const gain = ctx.createGain();
-    const voiceGain = hype === 'peak' ? 1.9 : hype === 'high' ? 1.7 : 1.5;
-    gain.gain.setValueAtTime(voiceGain, ctx.currentTime);
+    const outTrim = ctx.createGain();
+    outTrim.gain.setValueAtTime(0.92, ctx.currentTime);
 
     warmth.connect(clarity);
-    clarity.connect(comp);
-    comp.connect(gain);
-    gain.connect(ctx.destination);
+    clarity.connect(preGain);
+    preGain.connect(comp);
+    comp.connect(outTrim);
+    outTrim.connect(ctx.destination);
     return warmth;
   }
 
@@ -528,7 +486,20 @@ class MatchAudioEngine {
   }
 
   public prewarmCommentary(): void {
-    this.preloadSpeechVoices();
+    if (this.sporzaPrewarmStarted || typeof window === 'undefined') return;
+    const ctx = this.ctx;
+    if (!ctx) return;
+    this.sporzaPrewarmStarted = true;
+    for (const clipPath of [
+      '/audio/sporza/intro.wav',
+      '/audio/sporza/kickoff.wav',
+      '/audio/sporza/goal_home_1.wav',
+      '/audio/sporza/save_1.wav',
+      '/audio/sporza/corner.wav',
+      '/audio/sporza/goal_away.wav',
+    ]) {
+      void this.loadSporzaClipBuffer(ctx, clipPath);
+    }
   }
 
   private flushPendingVoice(): void {
@@ -559,18 +530,9 @@ class MatchAudioEngine {
   }
 
   public unlock(): void {
-    this.preloadSpeechVoices();
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        if (window.speechSynthesis.paused) {
-          window.speechSynthesis.resume();
-        }
-      } catch {
-        // ignore
-      }
-    }
     const ctx = this.ensureContext();
     if (!ctx) return;
+    this.prewarmCommentary();
 
     if (ctx.state === 'suspended') {
       ctx
@@ -652,10 +614,7 @@ class MatchAudioEngine {
 
     const ctx = this.ensureContext();
     if (!ctx) {
-      const reqSeq = ++this.voiceReqSeq;
-      if (!this.speakViaWebSpeech(spokenText, hype, reqSeq)) {
-        this.playStadiumFallback(hype);
-      }
+      this.playStadiumFallback(hype);
       return;
     }
 
@@ -687,11 +646,7 @@ class MatchAudioEngine {
 
     if (now < this.ttsBackoffUntil) {
       this.pendingBuffer = null;
-      if (!this.speakViaWebSpeech(spokenText, hype, reqSeq)) {
-        this.playStadiumFallback(hype);
-      } else {
-        this.pendingCommentary = null;
-      }
+      this.playSporzaClipFallback(ctx, spokenText, hype, reqSeq);
       return;
     }
 
@@ -835,7 +790,7 @@ class MatchAudioEngine {
           src.buffer = audioBuf;
           src.connect(chainInput);
 
-          const startAt = Math.max(ctx.currentTime + 0.03, nextPlayTime);
+          const startAt = Math.max(ctx.currentTime + 0.006, nextPlayTime);
           src.start(startAt);
           nextPlayTime = startAt + audioBuf.duration;
 
@@ -845,7 +800,7 @@ class MatchAudioEngine {
 
           src.onended = () => {
             this.activeVoiceNodes.delete(src);
-            if (this.activeVoiceNodes.size === 0 && !this.activeUtterance) {
+            if (this.activeVoiceNodes.size === 0) {
               this.voicePlayingUntil = 0;
               this.applyAmbienceLevels();
             }
@@ -858,7 +813,7 @@ class MatchAudioEngine {
             this.pendingCommentary = null;
             this.pendingBuffer = null;
             this.stopActiveVoice();
-            nextPlayTime = ctx.currentTime + 0.03;
+            nextPlayTime = ctx.currentTime + 0.025;
             for (const bufferedChunk of fullFloatChunks) {
               scheduleFloatChunk(bufferedChunk);
             }
@@ -926,19 +881,19 @@ class MatchAudioEngine {
         } catch (fbErr: unknown) {
           const fbStatus = Number((fbErr as { status?: number })?.status || 0);
           if (fbStatus === 429 || fbStatus === 503) httpStatus = fbStatus;
-          console.warn('Commentary stream + unary TTS fallback failed:', err, fbErr);
+          if (httpStatus !== 429 && httpStatus !== 503) {
+            console.warn('Commentary stream + unary TTS fallback failed:', err, fbErr);
+          }
         }
       }
 
       if (isAbort) return;
 
       this.ttsBackoffUntil =
-        performance.now() + (httpStatus === 429 || httpStatus === 503 ? 60000 : 6000);
+        performance.now() + (httpStatus === 429 ? 35000 : httpStatus === 503 ? 12000 : 6000);
       this.pendingCommentary = null;
       this.pendingBuffer = null;
-      if (!this.speakViaWebSpeech(spokenText, hype, reqSeq)) {
-        this.playStadiumFallback(hype);
-      }
+      this.playSporzaClipFallback(ctx, spokenText, hype, reqSeq);
     }
   }
 

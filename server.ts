@@ -1,4 +1,6 @@
 import http from 'node:http';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -70,7 +72,48 @@ const ttsAi = process.env.GEMINI_API_KEY
   : null;
 
 const ttsPcmCache = new Map<string, Buffer>();
-const TTS_CACHE_MAX = 80;
+const TTS_CACHE_MAX = 140;
+const TTS_DISK_CACHE_DIR = path.resolve(__dirname, '.tts-cache');
+const ttsModelCooldownUntil: Record<string, number> = {};
+
+function getDiskCachedPcm(cacheKey: string): Buffer | null {
+  const mem = ttsPcmCache.get(cacheKey);
+  if (mem) return mem;
+  try {
+    const hash = crypto.createHash('sha256').update(cacheKey).digest('hex').slice(0, 24);
+    const filePath = path.join(TTS_DISK_CACHE_DIR, `${hash}.pcm`);
+    if (fs.existsSync(filePath)) {
+      const diskBuf = fs.readFileSync(filePath);
+      if (diskBuf.length > 0) {
+        if (ttsPcmCache.size >= TTS_CACHE_MAX) {
+          const oldest = ttsPcmCache.keys().next().value;
+          if (oldest) ttsPcmCache.delete(oldest);
+        }
+        ttsPcmCache.set(cacheKey, diskBuf);
+        return diskBuf;
+      }
+    }
+  } catch {
+    // ignore disk cache read errors
+  }
+  return null;
+}
+
+function saveDiskCachedPcm(cacheKey: string, pcmBuf: Buffer): void {
+  if (pcmBuf.length === 0) return;
+  if (ttsPcmCache.size >= TTS_CACHE_MAX) {
+    const oldest = ttsPcmCache.keys().next().value;
+    if (oldest) ttsPcmCache.delete(oldest);
+  }
+  ttsPcmCache.set(cacheKey, pcmBuf);
+  try {
+    fs.mkdirSync(TTS_DISK_CACHE_DIR, { recursive: true });
+    const hash = crypto.createHash('sha256').update(cacheKey).digest('hex').slice(0, 24);
+    fs.writeFileSync(path.join(TTS_DISK_CACHE_DIR, `${hash}.pcm`), pcmBuf);
+  } catch {
+    // ignore disk cache write errors (e.g. read-only prod fs)
+  }
+}
 
 interface CommentaryPackPayload {
   intro: string[];
@@ -401,8 +444,8 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const cacheKey = `pcm-v4:${hype}:${rawText}`;
-    const cachedPcm = ttsPcmCache.get(cacheKey);
+    const cacheKey = `pcm-v5:${hype}:${rawText}`;
+    const cachedPcm = getDiskCachedPcm(cacheKey);
     if (cachedPcm) {
       res.setHeader('Content-Type', 'application/octet-stream');
       res.setHeader('X-Audio-Sample-Rate', '24000');
@@ -413,10 +456,10 @@ async function startServer(): Promise<void> {
 
     const styleDirection =
       hype === 'peak'
-        ? 'Passionate solo Belgian Flemish television football commentator (Sporza style) erupting with pure stadium euphoria, rich chest voice, crisp Flemish Dutch accent, exhilarating dynamic range'
+        ? 'Vurige Vlaamse Sporza sportcommentator op televisie, enthousiast en meeslepend Belgisch Nederlands zonder te schreeuwen of te lachen, heldere radio-articulatie'
         : hype === 'high'
-          ? 'Expressive, energetic Belgian Flemish live TV football commentator reacting quickly to a big chance or set piece with authentic Flemish cadence and rising excitement'
-          : 'Warm, authoritative Belgian Flemish solo TV football commentator calling live match action with natural human phrasing and broadcast polish';
+          ? 'Enthousiaste Vlaamse Sporza live tv-voetbalcommentator vol spanning bij een kans, warme mannelijke praatstem, authentiek Belgisch Nederlands'
+          : 'Belgische Vlaamse sportjournalist op televisie, natuurlijke warme praatstem, heldere articulatie, vlot en professioneel';
 
     const attemptModels = [
       { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Charon' },
@@ -429,7 +472,12 @@ async function startServer(): Promise<void> {
     });
 
     let lastStatus = 502;
+    const nowTs = Date.now();
     for (const attempt of attemptModels) {
+      if ((ttsModelCooldownUntil[attempt.model] || 0) > nowTs) {
+        lastStatus = 429;
+        continue;
+      }
       try {
         const stream = await ttsAi.models.generateContentStream({
           model: attempt.model,
@@ -482,11 +530,7 @@ async function startServer(): Promise<void> {
         if (headersSent) {
           res.end();
           if (pcmChunks.length > 0 && !clientClosed) {
-            if (ttsPcmCache.size >= TTS_CACHE_MAX) {
-              const oldest = ttsPcmCache.keys().next().value;
-              if (oldest) ttsPcmCache.delete(oldest);
-            }
-            ttsPcmCache.set(cacheKey, Buffer.concat(pcmChunks));
+            saveDiskCachedPcm(cacheKey, Buffer.concat(pcmChunks));
           }
           return;
         }
@@ -501,7 +545,12 @@ async function startServer(): Promise<void> {
               ? 429
               : 502;
         lastStatus = code;
-        console.warn(`Streaming TTS attempt (${attempt.model}) failed:`, msg);
+        if (code === 429) {
+          ttsModelCooldownUntil[attempt.model] = Date.now() + 25000;
+          console.info(`TTS stream ${attempt.model} rate-limited (429), failing over.`);
+        } else {
+          console.warn(`Streaming TTS attempt (${attempt.model}) failed (${code}):`, msg.slice(0, 180));
+        }
         if (res.headersSent) {
           res.end();
           return;
@@ -528,8 +577,8 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const cacheKey = `pcm-v4:${hype}:${rawText}`;
-    const cachedPcm = ttsPcmCache.get(cacheKey);
+    const cacheKey = `pcm-v5:${hype}:${rawText}`;
+    const cachedPcm = getDiskCachedPcm(cacheKey);
     if (cachedPcm) {
       res.setHeader('Content-Type', 'audio/wav');
       res.setHeader('Cache-Control', 'public, max-age=3600');
@@ -539,10 +588,10 @@ async function startServer(): Promise<void> {
 
     const styleDirection =
       hype === 'peak'
-        ? 'Passionate solo Belgian Flemish television football commentator (Sporza style) erupting with pure stadium euphoria, rich chest voice, crisp Flemish Dutch accent'
+        ? 'Vurige Vlaamse Sporza sportcommentator op televisie, enthousiast en meeslepend Belgisch Nederlands zonder te schreeuwen of te lachen, heldere radio-articulatie'
         : hype === 'high'
-          ? 'Expressive, energetic Belgian Flemish live TV football commentator reacting quickly to a big chance or set piece'
-          : 'Warm, authoritative Belgian Flemish solo TV football commentator calling live match action';
+          ? 'Enthousiaste Vlaamse Sporza live tv-voetbalcommentator vol spanning bij een kans, warme mannelijke praatstem, authentiek Belgisch Nederlands'
+          : 'Belgische Vlaamse sportjournalist op televisie, natuurlijke warme praatstem, heldere articulatie, vlot en professioneel';
 
     const extractAudioBase64 = (response: Awaited<ReturnType<typeof ttsAi.models.generateContent>>): string | null => {
       const parts = response.candidates?.[0]?.content?.parts || [];
@@ -561,8 +610,13 @@ async function startServer(): Promise<void> {
 
     let lastStatus = 502;
     let lastDetail = 'TTS_FAILED';
+    const nowTs = Date.now();
 
     for (const attempt of attemptModels) {
+      if ((ttsModelCooldownUntil[attempt.model] || 0) > nowTs) {
+        lastStatus = 429;
+        continue;
+      }
       try {
         const promptPart = attempt.useMetadata
           ? {
@@ -606,11 +660,7 @@ async function startServer(): Promise<void> {
 
         const rawBuf = Buffer.from(base64Audio, 'base64');
         const pcmOnly = stripRiffHeaderIfPresent(rawBuf);
-        if (ttsPcmCache.size >= TTS_CACHE_MAX) {
-          const oldestKey = ttsPcmCache.keys().next().value;
-          if (oldestKey) ttsPcmCache.delete(oldestKey);
-        }
-        ttsPcmCache.set(cacheKey, pcmOnly);
+        saveDiskCachedPcm(cacheKey, pcmOnly);
 
         res.setHeader('Content-Type', 'audio/wav');
         res.setHeader('Cache-Control', 'public, max-age=3600');
@@ -626,8 +676,13 @@ async function startServer(): Promise<void> {
             : /429|RESOURCE_EXHAUSTED/i.test(msg)
               ? 429
               : 502;
-        lastDetail = `${attempt.model}: ${msg}`;
-        console.warn('Gemini TTS commentary attempt failed:', lastDetail);
+        lastDetail = `${attempt.model}: ${msg.slice(0, 180)}`;
+        if (lastStatus === 429) {
+          ttsModelCooldownUntil[attempt.model] = Date.now() + 25000;
+          console.info(`Unary TTS ${attempt.model} rate-limited (429).`);
+        } else {
+          console.warn('Gemini TTS commentary attempt failed:', lastDetail);
+        }
       }
     }
 
