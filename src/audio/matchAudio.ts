@@ -25,10 +25,19 @@ class MatchAudioEngine {
   private activeVoiceNodes = new Set<AudioBufferSourceNode>();
   private activeVoiceAbort: AbortController | null = null;
   private inFlightStartAt = 0;
+  private inFlightText = '';
   private pendingCommentary: { text: string; hype: 'peak' | 'high' | 'normal' } | null = null;
+  private pendingBuffer: { buffer: AudioBuffer; hype: 'peak' | 'high' | 'normal' } | null = null;
   private voiceReqSeq = 0;
   private voicePlayingUntil = 0;
   private ttsBackoffUntil = 0;
+
+  // Browser SpeechSynthesis fallback (activates seamlessly if Gemini TTS quota/network is unavailable)
+  private cachedSpeechVoice: SpeechSynthesisVoice | null = null;
+  private speechVoicesLoaded = false;
+  private activeUtterance: SpeechSynthesisUtterance | null = null;
+  private speechSpeakTimer: number | null = null;
+  private speechVoicesListenerAttached = false;
 
   // Dynamic AI-generated Belgian Flemish commentary line bank
   private commentaryPack: CommentaryPack | null = null;
@@ -53,6 +62,11 @@ class MatchAudioEngine {
     if (!AudioCtx) return null;
     if (!this.ctx) {
       this.ctx = new AudioCtx();
+      this.ctx.onstatechange = () => {
+        if (this.ctx?.state === 'running') {
+          this.flushPendingVoice();
+        }
+      };
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -268,6 +282,143 @@ class MatchAudioEngine {
     return { text: spoken, hype: isPeak ? 'peak' : isHigh ? 'high' : 'normal' };
   }
 
+  private preloadSpeechVoices(): void {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const pickBest = () => {
+      const voices = window.speechSynthesis.getVoices();
+      if (!voices || voices.length === 0) return;
+      this.speechVoicesLoaded = true;
+      const isNlBe = (v: SpeechSynthesisVoice) => /^nl[-_]be$/i.test(v.lang);
+      const isNlNl = (v: SpeechSynthesisVoice) => /^nl[-_]nl$/i.test(v.lang);
+      const isNlAny = (v: SpeechSynthesisVoice) => /^nl/i.test(v.lang);
+      const rankVoice = (v: SpeechSynthesisVoice) => {
+        let s = 0;
+        if (isNlBe(v)) s += 40;
+        else if (isNlNl(v)) s += 25;
+        else if (isNlAny(v)) s += 15;
+        else return -999;
+        const n = v.name.toLowerCase();
+        if (/google|natural|neural|online|wavenet|microsoft/.test(n)) s += 12;
+        if (/bart|ruben|daan|xander|arnaud|nederlands|belgi/.test(n)) s += 6;
+        if (v.localService) s += 2;
+        return s;
+      };
+      let best: SpeechSynthesisVoice | null = null;
+      let bestScore = -100;
+      for (const v of voices) {
+        const sc = rankVoice(v);
+        if (sc > bestScore) {
+          bestScore = sc;
+          best = v;
+        }
+      }
+      if (best) this.cachedSpeechVoice = best;
+    };
+
+    pickBest();
+    if (!this.speechVoicesListenerAttached) {
+      this.speechVoicesListenerAttached = true;
+      try {
+        window.speechSynthesis.addEventListener('voiceschanged', pickBest);
+      } catch {
+        // Older browsers ignore addEventListener on speechSynthesis
+      }
+    }
+  }
+
+  private stopWebSpeech(): void {
+    if (this.speechSpeakTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.speechSpeakTimer);
+      this.speechSpeakTimer = null;
+    }
+    this.activeUtterance = null;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore speechSynthesis cancel errors
+      }
+    }
+  }
+
+  private speakViaWebSpeech(
+    spokenText: string,
+    hype: 'peak' | 'high' | 'normal',
+    reqSeq: number
+  ): boolean {
+    if (
+      this.muted ||
+      !this.voiceEnabled ||
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window) ||
+      typeof SpeechSynthesisUtterance === 'undefined'
+    ) {
+      return false;
+    }
+    if (reqSeq !== this.voiceReqSeq) return false;
+
+    this.preloadSpeechVoices();
+    const synth = window.speechSynthesis;
+    const wasBusy = synth.speaking || synth.pending;
+
+    this.stopActiveVoice();
+
+    const startSpeech = () => {
+      if (this.muted || !this.voiceEnabled || reqSeq !== this.voiceReqSeq) return;
+      try {
+        if (synth.paused) synth.resume();
+        const utter = new SpeechSynthesisUtterance(spokenText);
+        if (this.cachedSpeechVoice) {
+          utter.voice = this.cachedSpeechVoice;
+          utter.lang = this.cachedSpeechVoice.lang;
+        } else {
+          utter.lang = 'nl-BE';
+        }
+        utter.rate = hype === 'peak' ? 1.12 : hype === 'high' ? 1.07 : 1.02;
+        utter.pitch = hype === 'peak' ? 1.08 : hype === 'high' ? 1.03 : 0.98;
+        utter.volume = 1.0;
+
+        const estMs = Math.max(1500, Math.min(6200, spokenText.length * 68));
+        this.activeUtterance = utter;
+        this.voicePlayingUntil = performance.now() + estMs;
+        this.applyAmbienceLevels();
+
+        utter.onstart = () => {
+          if (this.activeUtterance === utter) {
+            this.voicePlayingUntil = performance.now() + estMs;
+            this.applyAmbienceLevels();
+          }
+        };
+        const finish = () => {
+          if (this.activeUtterance === utter) {
+            this.activeUtterance = null;
+            if (this.activeVoiceNodes.size === 0) {
+              this.voicePlayingUntil = 0;
+              this.applyAmbienceLevels();
+            }
+          }
+        };
+        utter.onend = finish;
+        utter.onerror = finish;
+        synth.speak(utter);
+      } catch {
+        this.activeUtterance = null;
+        this.voicePlayingUntil = 0;
+        this.applyAmbienceLevels();
+      }
+    };
+
+    if (wasBusy) {
+      this.speechSpeakTimer = window.setTimeout(() => {
+        this.speechSpeakTimer = null;
+        startSpeech();
+      }, 24);
+    } else {
+      startSpeech();
+    }
+    return true;
+  }
+
   private stopActiveVoice(): void {
     for (const node of this.activeVoiceNodes) {
       try {
@@ -278,6 +429,7 @@ class MatchAudioEngine {
       }
     }
     this.activeVoiceNodes.clear();
+    this.stopWebSpeech();
     this.voicePlayingUntil = 0;
     this.applyAmbienceLevels();
   }
@@ -371,30 +523,64 @@ class MatchAudioEngine {
     }
   }
 
+  public isAudioRunning(): boolean {
+    return Boolean(this.ctx && this.ctx.state === 'running');
+  }
+
   public prewarmCommentary(): void {
-    // Live streaming + unary fallback on demand avoids wasting pre-kickoff TTS quota
+    this.preloadSpeechVoices();
+  }
+
+  private flushPendingVoice(): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running' || this.muted || !this.voiceEnabled) return;
+
+    const bufPending = this.pendingBuffer;
+    if (bufPending) {
+      this.pendingBuffer = null;
+      this.pendingCommentary = null;
+      this.playDecodedCommentary(bufPending.buffer, bufPending.hype);
+      return;
+    }
+
+    const pending = this.pendingCommentary;
+    if (!pending) return;
+    // If Gemini TTS is currently fetching this exact pending line, let it deliver directly on completion.
+    if (
+      this.activeVoiceAbort &&
+      this.inFlightText === pending.text &&
+      performance.now() - this.inFlightStartAt < 5000
+    ) {
+      return;
+    }
+    this.pendingCommentary = null;
+    this.lastSpokenAt = 0;
+    this.speakCommentary(pending.text, true);
   }
 
   public unlock(): void {
+    this.preloadSpeechVoices();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
+      } catch {
+        // ignore
+      }
+    }
     const ctx = this.ensureContext();
     if (!ctx) return;
-
-    const flushPending = () => {
-      const pending = this.pendingCommentary;
-      if (!pending || this.muted || !this.voiceEnabled || ctx.state !== 'running') return;
-      this.pendingCommentary = null;
-      this.speakCommentary(pending.text, true);
-    };
 
     if (ctx.state === 'suspended') {
       ctx
         .resume()
         .then(() => {
-          flushPending();
+          this.flushPendingVoice();
         })
         .catch(() => {});
     } else {
-      flushPending();
+      this.flushPendingVoice();
     }
 
     try {
@@ -414,7 +600,9 @@ class MatchAudioEngine {
       this.voiceReqSeq++;
       this.activeVoiceAbort?.abort();
       this.activeVoiceAbort = null;
+      this.inFlightText = '';
       this.pendingCommentary = null;
+      this.pendingBuffer = null;
       this.stopActiveVoice();
       this.stopStadiumAmbience();
     }
@@ -430,7 +618,9 @@ class MatchAudioEngine {
       this.voiceReqSeq++;
       this.activeVoiceAbort?.abort();
       this.activeVoiceAbort = null;
+      this.inFlightText = '';
       this.pendingCommentary = null;
+      this.pendingBuffer = null;
       this.stopActiveVoice();
     }
   }
@@ -454,18 +644,21 @@ class MatchAudioEngine {
       if (!urgent || hype !== 'peak') return;
     }
     if (isFetching) {
-      if (hype !== 'peak' || now - this.inFlightStartAt < 350) return;
+      const ageMs = now - this.inFlightStartAt;
+      const canPreempt = hype === 'peak' ? ageMs >= 260 : urgent && ageMs >= 750;
+      if (!canPreempt) return;
     }
-    if (!urgent && now - this.lastSpokenAt < 5800) return;
+    if (!urgent && now - this.lastSpokenAt < 3400) return;
 
     const ctx = this.ensureContext();
     if (!ctx) {
-      this.playStadiumFallback(hype);
+      const reqSeq = ++this.voiceReqSeq;
+      if (!this.speakViaWebSpeech(spokenText, hype, reqSeq)) {
+        this.playStadiumFallback(hype);
+      }
       return;
     }
 
-    // If AudioContext is still locked before first user gesture, queue for unlock()
-    // while still warming the cache if unlocked soon, or speak immediately on gesture.
     if (ctx.state === 'suspended') {
       ctx.resume().catch(() => {});
       this.pendingCommentary = { text: spokenText, hype };
@@ -481,15 +674,24 @@ class MatchAudioEngine {
       this.activeVoiceAbort?.abort();
       this.activeVoiceAbort = null;
       this.inFlightStartAt = 0;
+      this.inFlightText = '';
       if (ctx.state === 'running') {
         this.pendingCommentary = null;
+        this.pendingBuffer = null;
         this.playDecodedCommentary(cachedBuf, hype);
+      } else {
+        this.pendingBuffer = { buffer: cachedBuf, hype };
       }
       return;
     }
 
     if (now < this.ttsBackoffUntil) {
-      this.playStadiumFallback(hype);
+      this.pendingBuffer = null;
+      if (!this.speakViaWebSpeech(spokenText, hype, reqSeq)) {
+        this.playStadiumFallback(hype);
+      } else {
+        this.pendingCommentary = null;
+      }
       return;
     }
 
@@ -497,6 +699,7 @@ class MatchAudioEngine {
     const ctrl = new AbortController();
     this.activeVoiceAbort = ctrl;
     this.inFlightStartAt = now;
+    this.inFlightText = spokenText;
     const timeoutId = window.setTimeout(() => ctrl.abort(), 14000);
 
     void this.streamCommentaryAudio(ctx, spokenText, hype, cacheKey, reqSeq, ctrl, timeoutId);
@@ -517,7 +720,9 @@ class MatchAudioEngine {
       signal,
     });
     if (!res.ok) {
-      throw new Error(`Unary TTS HTTP ${res.status}`);
+      const err = new Error(`Unary TTS HTTP ${res.status}`) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
     }
     const arr = await res.arrayBuffer();
     if (this.muted || !this.voiceEnabled || reqSeq !== this.voiceReqSeq) return false;
@@ -531,8 +736,10 @@ class MatchAudioEngine {
     this.ttsCache.set(cacheKey, decoded);
     if (ctx.state === 'running') {
       this.pendingCommentary = null;
+      this.pendingBuffer = null;
       this.playDecodedCommentary(decoded, hype);
     } else {
+      this.pendingBuffer = { buffer: decoded, hype };
       this.pendingCommentary = { text: spokenText, hype };
     }
     return true;
@@ -551,6 +758,7 @@ class MatchAudioEngine {
       if (this.activeVoiceAbort === ctrl) {
         this.activeVoiceAbort = null;
         this.inFlightStartAt = 0;
+        this.inFlightText = '';
       }
     };
 
@@ -563,7 +771,9 @@ class MatchAudioEngine {
       });
 
       if (!res.ok || !res.body) {
-        throw new Error(`TTS Stream HTTP ${res.status}`);
+        const err = new Error(`TTS Stream HTTP ${res.status}`) as Error & { status?: number };
+        err.status = res.status;
+        throw err;
       }
 
       if (ctx.state === 'suspended') {
@@ -635,7 +845,7 @@ class MatchAudioEngine {
 
           src.onended = () => {
             this.activeVoiceNodes.delete(src);
-            if (this.activeVoiceNodes.size === 0) {
+            if (this.activeVoiceNodes.size === 0 && !this.activeUtterance) {
               this.voicePlayingUntil = 0;
               this.applyAmbienceLevels();
             }
@@ -646,6 +856,7 @@ class MatchAudioEngine {
           if (!startedStream) {
             startedStream = true;
             this.pendingCommentary = null;
+            this.pendingBuffer = null;
             this.stopActiveVoice();
             nextPlayTime = ctx.currentTime + 0.03;
             for (const bufferedChunk of fullFloatChunks) {
@@ -673,9 +884,14 @@ class MatchAudioEngine {
           if (oldest) this.ttsCache.delete(oldest);
         }
         this.ttsCache.set(cacheKey, combined);
-        if (!startedStream && ctx.state === 'running') {
-          this.pendingCommentary = null;
-          this.playDecodedCommentary(combined, hype);
+        if (!startedStream) {
+          if (ctx.state === 'running') {
+            this.pendingCommentary = null;
+            this.pendingBuffer = null;
+            this.playDecodedCommentary(combined, hype);
+          } else {
+            this.pendingBuffer = { buffer: combined, hype };
+          }
         }
       } else {
         throw new Error('EMPTY_STREAM');
@@ -685,8 +901,12 @@ class MatchAudioEngine {
       clearInFlight();
       if (this.muted || !this.voiceEnabled || reqSeq !== this.voiceReqSeq) return;
 
+      const errWithStatus = err as Error & { status?: number };
       const isAbort = err instanceof Error && err.name === 'AbortError';
-      if (!isAbort) {
+      let httpStatus = Number(errWithStatus?.status || 0);
+
+      // Avoid hammering unary TTS when quota/service is clearly exhausted (429 / 503)
+      if (!isAbort && httpStatus !== 429 && httpStatus !== 503) {
         try {
           const fallbackCtrl = new AbortController();
           const fbTimeout = window.setTimeout(() => fallbackCtrl.abort(), 12000);
@@ -703,13 +923,22 @@ class MatchAudioEngine {
           } finally {
             window.clearTimeout(fbTimeout);
           }
-        } catch (fbErr) {
+        } catch (fbErr: unknown) {
+          const fbStatus = Number((fbErr as { status?: number })?.status || 0);
+          if (fbStatus === 429 || fbStatus === 503) httpStatus = fbStatus;
           console.warn('Commentary stream + unary TTS fallback failed:', err, fbErr);
         }
       }
 
-      this.ttsBackoffUntil = performance.now() + 2500;
-      this.playStadiumFallback(hype);
+      if (isAbort) return;
+
+      this.ttsBackoffUntil =
+        performance.now() + (httpStatus === 429 || httpStatus === 503 ? 60000 : 6000);
+      this.pendingCommentary = null;
+      this.pendingBuffer = null;
+      if (!this.speakViaWebSpeech(spokenText, hype, reqSeq)) {
+        this.playStadiumFallback(hype);
+      }
     }
   }
 

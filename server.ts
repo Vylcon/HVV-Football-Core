@@ -492,9 +492,15 @@ async function startServer(): Promise<void> {
         }
       } catch (err: unknown) {
         const errAny = err as { status?: number; code?: number; message?: string };
-        const code = Number(errAny?.status || errAny?.code || 502);
-        if (code >= 400 && code < 600) lastStatus = code;
         const msg = errAny?.message || String(err);
+        const rawCode = Number(errAny?.status || errAny?.code || 0);
+        const code =
+          rawCode >= 400 && rawCode < 600
+            ? rawCode
+            : /429|RESOURCE_EXHAUSTED/i.test(msg)
+              ? 429
+              : 502;
+        lastStatus = code;
         console.warn(`Streaming TTS attempt (${attempt.model}) failed:`, msg);
         if (res.headersSent) {
           res.end();
@@ -504,7 +510,7 @@ async function startServer(): Promise<void> {
     }
 
     if (!res.headersSent) {
-      res.status(lastStatus).json({ error: 'TTS_STREAM_FAILED' });
+      res.status(lastStatus).json({ error: 'TTS_STREAM_FAILED', status: lastStatus });
     }
   });
 
@@ -613,14 +619,19 @@ async function startServer(): Promise<void> {
       } catch (err: unknown) {
         const errAny = err as { status?: number; code?: number; message?: string };
         const msg = errAny?.message || String(err);
-        const code = Number(errAny?.status || errAny?.code || 502);
-        lastStatus = code >= 400 && code < 600 ? code : 502;
+        const rawCode = Number(errAny?.status || errAny?.code || 0);
+        lastStatus =
+          rawCode >= 400 && rawCode < 600
+            ? rawCode
+            : /429|RESOURCE_EXHAUSTED/i.test(msg)
+              ? 429
+              : 502;
         lastDetail = `${attempt.model}: ${msg}`;
         console.warn('Gemini TTS commentary attempt failed:', lastDetail);
       }
     }
 
-    res.status(lastStatus).json({ error: 'TTS_FAILED', detail: lastDetail });
+    res.status(lastStatus).json({ error: 'TTS_FAILED', status: lastStatus, detail: lastDetail });
   });
 
   if (!IS_PROD) {

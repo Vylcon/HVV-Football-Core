@@ -124,6 +124,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
   const moveStateRef = useRef<{ mx: number; mz: number }>({ mx: 0, mz: 0 });
   const sprintStateRef = useRef<boolean>(false);
   const lastInputSentRef = useRef<number>(0);
+  const pendingInputFlushTimerRef = useRef<number | null>(null);
 
   const sendMoveInput = (mx: number, mz: number) => {
     const prev = moveStateRef.current;
@@ -133,9 +134,25 @@ export const MatchView: React.FC<MatchViewProps> = ({
       const now = performance.now();
       const stopped = mx === 0 && mz === 0 && (prev.mx !== 0 || prev.mz !== 0);
       const changed = Math.abs(mx - prev.mx) > 0.04 || Math.abs(mz - prev.mz) > 0.04;
-      if (stopped || (changed && now - lastInputSentRef.current >= 32) || now - lastInputSentRef.current >= 90) {
+      const elapsed = now - lastInputSentRef.current;
+      if (stopped || (changed && elapsed >= 28) || elapsed >= 85) {
+        if (pendingInputFlushTimerRef.current !== null) {
+          window.clearTimeout(pendingInputFlushTimerRef.current);
+          pendingInputFlushTimerRef.current = null;
+        }
         lastInputSentRef.current = now;
         multiplayerSession.sendInput({ mx, mz, sp: sprintStateRef.current });
+      } else if (changed && pendingInputFlushTimerRef.current === null) {
+        const waitMs = Math.max(8, 28 - elapsed);
+        pendingInputFlushTimerRef.current = window.setTimeout(() => {
+          pendingInputFlushTimerRef.current = null;
+          lastInputSentRef.current = performance.now();
+          multiplayerSession.sendInput({
+            mx: moveStateRef.current.mx,
+            mz: moveStateRef.current.mz,
+            sp: sprintStateRef.current,
+          });
+        }, waitMs);
       }
     }
   };
@@ -145,6 +162,11 @@ export const MatchView: React.FC<MatchViewProps> = ({
     sprintStateRef.current = sprinting;
     engineRef.current?.setSprint(sprinting);
     if (multiplayerRole === 'guest' && changed) {
+      if (pendingInputFlushTimerRef.current !== null) {
+        window.clearTimeout(pendingInputFlushTimerRef.current);
+        pendingInputFlushTimerRef.current = null;
+      }
+      lastInputSentRef.current = performance.now();
       multiplayerSession.sendInput({
         mx: moveStateRef.current.mx,
         mz: moveStateRef.current.mz,
@@ -287,6 +309,10 @@ export const MatchView: React.FC<MatchViewProps> = ({
   loadingReadyRef.current = loadingReady;
   const awaitingKickoffRef = useRef(false);
   awaitingKickoffRef.current = awaitingKickoff;
+  const isPortraitViewRef = useRef(false);
+  isPortraitViewRef.current = isPortraitView;
+  const scoreboardStatusRef = useRef(scoreboard.status);
+  scoreboardStatusRef.current = scoreboard.status;
   const penaltyStateRef = useRef(scoreboard.penaltyShootout);
   penaltyStateRef.current = scoreboard.penaltyShootout;
 
@@ -431,11 +457,13 @@ export const MatchView: React.FC<MatchViewProps> = ({
       });
 
     const unlockOnGesture = () => {
-      matchAudio.unlock();
-      matchAudio.prewarmCommentary();
+      if (!matchAudio.isAudioRunning()) {
+        matchAudio.unlock();
+        matchAudio.prewarmCommentary();
+      }
     };
-    window.addEventListener('pointerdown', unlockOnGesture, { once: true, passive: true });
-    window.addEventListener('keydown', unlockOnGesture, { once: true, passive: true });
+    window.addEventListener('pointerdown', unlockOnGesture, { passive: true });
+    window.addEventListener('keydown', unlockOnGesture, { passive: true });
 
     const orientationApi = screen?.orientation as unknown as {
       lock?: (mode: string) => Promise<void>;
@@ -447,6 +475,10 @@ export const MatchView: React.FC<MatchViewProps> = ({
       cancelled = true;
       if (guestSyncInterval !== null) window.clearInterval(guestSyncInterval);
       if (guestFallbackTimer !== null) window.clearTimeout(guestFallbackTimer);
+      if (pendingInputFlushTimerRef.current !== null) {
+        window.clearTimeout(pendingInputFlushTimerRef.current);
+        pendingInputFlushTimerRef.current = null;
+      }
       window.removeEventListener('pointerdown', unlockOnGesture);
       window.removeEventListener('keydown', unlockOnGesture);
       orientationApi?.unlock?.();
@@ -589,7 +621,11 @@ export const MatchView: React.FC<MatchViewProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       matchAudio.unlock();
       if (e.repeat) return;
-      if (awaitingKickoffRef.current && !isPortraitView && (e.code === 'Space' || e.code === 'Enter')) {
+      if (
+        awaitingKickoffRef.current &&
+        !isPortraitViewRef.current &&
+        (e.code === 'Space' || e.code === 'Enter')
+      ) {
         e.preventDefault();
         handleStartFromReady();
         return;
@@ -631,8 +667,8 @@ export const MatchView: React.FC<MatchViewProps> = ({
         }
       }
       if (e.code === 'Escape') {
-        if (awaitingKickoff) return;
-        engineRef.current?.setPaused(scoreboard.status === 'playing');
+        if (awaitingKickoffRef.current) return;
+        engineRef.current?.setPaused(scoreboardStatusRef.current === 'playing');
         return;
       }
       if (e.code === 'Digit1') {
@@ -652,7 +688,8 @@ export const MatchView: React.FC<MatchViewProps> = ({
       } else if (e.code === 'KeyL') {
         triggerStartCharge('through', isLobKeyHeld());
       } else if (e.code === 'KeyQ' || e.code === 'KeyU') {
-        if (scoreboard.chargeAction !== 'none') {
+        const curCharge = engineRef.current?.getActiveChargeType() || 'none';
+        if (curCharge !== 'none') {
           triggerSetChargeLob(true);
         } else {
           triggerStartCharge('lob', true);
@@ -675,8 +712,12 @@ export const MatchView: React.FC<MatchViewProps> = ({
       } else if (e.code === 'KeyL') {
         triggerReleaseCharge('through');
       } else if (e.code === 'KeyQ' || e.code === 'KeyU') {
-        triggerReleaseCharge('lob');
-        triggerSetChargeLob(isLobKeyHeld());
+        const curCharge = engineRef.current?.getActiveChargeType() || 'none';
+        if (curCharge === 'lob') {
+          triggerReleaseCharge('lob');
+        } else {
+          triggerSetChargeLob(isLobKeyHeld());
+        }
       } else if (e.code === 'Space') {
         triggerReleaseCharge('shot');
       }
@@ -705,15 +746,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
       window.removeEventListener('blur', clearHeldInputs);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [
-    scoreboard.status,
-    scoreboard.chargeAction,
-    isCutsceneActive,
-    awaitingKickoff,
-    isPortraitView,
-    multiplayerRole,
-    multiplayerMode,
-  ]);
+  }, [multiplayerRole, multiplayerMode]);
 
   // Standard Gamepad API support (Xbox / PlayStation / Nintendo) like FIFAcher
   useEffect(() => {
@@ -1437,7 +1470,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
                       ? 'WERELDREDDING VAN DE KEEPER!!'
                       : scoreboard.penaltyShootout.lastOutcome === 'missed'
                         ? 'OVER HET DOEL!'
-                        : scoreboard.commentary}
+                        : scoreboard.penaltyShootout.phase === 'aiming'
+                          ? 'Wachten op keuze van tegenstander...'
+                          : scoreboard.commentary}
                 </p>
               )}
             </div>
