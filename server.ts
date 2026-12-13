@@ -166,78 +166,78 @@ function stripRiffHeaderIfPresent(buf: Buffer): Buffer {
 function buildFallbackCommentaryPack(opponentName: string, captainName: string): CommentaryPackPayload {
   return {
     intro: [
-      `Welkom in het Mijnstadion! K. Houthalen VV U12 met kapitein ${captainName} neemt het vandaag op tegen ${opponentName}!`,
-      `Goedendag voetballiefhebbers! Alles is klaar voor de kraker tussen Houthalen VV en ${opponentName}!`,
-      `Een heerlijke voetbalavond in het Mijnstadion! ${captainName} en zijn ploegmaats zijn er klaar voor tegen ${opponentName}.`,
+      `Welkom in het Mijnstadion van Houthalen! Allee mannekes, met kapitein ${captainName} tegen ${opponentName} gaan we er een schone match van maken!`,
+      `Dag voetballiefhebbers in Houthalen! Alles staat klaar langs de lijn voor onze match tegen ${opponentName}!`,
+      `Amai, wat een sfeer in het Mijnstadion! ${captainName} en de ploegmaats zijn er helemaal klaar voor tegen ${opponentName}.`,
     ],
     goalHome: [
-      `Ja! Doelpunt voor Houthalen! Wat een heerlijke treffer tegen ${opponentName}!`,
-      `Goal! Het Mijnstadion ontploft! Houthalen scoort weergaloos!`,
-      `Binnen! Hij schiet hem loepzuiver voorbij de keeper van ${opponentName}!`,
-      `Daar is de bevrijdende treffer voor Houthalen! Een schot als een streep in het net!`,
-      `Kassa voor Houthalen! Wat een koelbloedige afwerking voor eigen publiek!`,
+      `Amai, wat een schone goal voor Houthalen! Recht in het hoekje tegen ${opponentName}, mannekes!`,
+      `Allee gasten! Dienen bal zit erin, wat een knappe treffer voor Houthalen!`,
+      `Klets d'r in! Loepzuiver voorbij de keeper van ${opponentName}, kom aan Houthalen!`,
+      `Ja mannekes, daar is de treffer! Wat een schone afwerking in het Mijnstadion!`,
+      `Binnen jong! Houthalen scoort en het hele Mijnstadion springt recht!`,
     ],
     goalAway: [
-      `Oei, ${opponentName} vindt toch een gaatje en scoort. Koppen omhoog, Houthalen!`,
-      `Tegenprik van ${opponentName}. De doelman was kansloos op die poging.`,
-      `Het staat in de touwen aan de overkant, ${opponentName} pakt een doelpunt mee.`,
-      `Even een slippertje achterin en ${opponentName} profiteert meteen.`,
+      `Oei mannekes, ${opponentName} scoort toch aan de overkant. Koppen omhoog, we geven niet op!`,
+      `Jammer, dienen bal gaat er toch in voor ${opponentName}. Blijven gaan, Houthalen!`,
+      `Tegenprik van ${opponentName}. Allee gasten, meteen de schouders eronder en terugvechten!`,
+      `Even niet goed opgelet achterin en ${opponentName} profiteert. Koppen bij elkaar, mannen!`,
     ],
     save: [
-      `Wat een wereldredding! Met de vingertoppen houdt hij de bal uit de hoek!`,
-      `Ongelooflijke reflex van de keeper! Hij ranselt dat leer van de lijn!`,
-      `De doelman staat als een huis en zweeft die poging knap uit de benedenhoek!`,
-      `Klemvast! De keeper laat zich niet verrassen en brengt meteen rust achterin.`,
-      `Sterk keeperswerk! Hij maakt zich breed en keert de poging vakkundig.`,
+      `Amai, wat een wereldredding van onze keeper! Die haalt hem er knap uit!`,
+      `Klemvast gepakt door de doelman! Wat een knappe reflex zeg!`,
+      `Ongelooflijk, dienen keeper staat als een huis en tikt hem uit de hoek!`,
+      `Sterk keeperswerk, mannekes! Hij maakt zich breed en houdt dienen bal tegen!`,
+      `Wat een zweefduik van de doelman, de nul blijft mooi op het bord!`,
     ],
     post: [
-      `Oh, tegen het aluminium! Wat scheelde dat weinig!`,
-      `Knak! Recht op de paal! Het doel trilt nog na!`,
-      `Op de dwarsligger! De doelman stond aan de grond genageld!`,
-      `Wat een pech, de paal staat een zeker doelpunt in de weg!`,
+      `Amai, recht tegen de paal! Wat scheelde dat weinig zeg!`,
+      `Knak! Tegen het aluminium, mannekes! Het doel trilt nog na!`,
+      `Op de dwarsligger! De keeper stond aan de grond genageld!`,
+      `Wat een pech voor Houthalen, recht op de paal geschoten!`,
     ],
     shot: [
-      `Daar is de uithaal richting doel! Een scherpe poging tussen de palen.`,
-      `Hij haalt uit van buiten de zestien, kijken wat de doelman doet!`,
-      `Snelle draaibeweging en meteen geschoten op het kader!`,
+      `Kijk eens aan, wat een schot richting doel!`,
+      `Allee, hij haalt eens goed uit op doel! Gevaarlijke poging!`,
+      `Knappe draai en meteen getrapt richting de keeper!`,
       `Hij zoekt de ruimte en probeert het met een geplaatst schot!`,
-      `Krachtige trap richting doelgebied, dreiging voor de achterlijn!`,
+      `Stevige uithaal richting het kader, oppassen achterin!`,
     ],
     corner: [
-      `Hoekschop! De koppers van Houthalen schuiven mee in de zestien!`,
-      `Corner! Een uitgelezen kans om gevaar te stichten voor doel!`,
-      `Bal over de achterlijn, hoekschop vanop de flank!`,
-      `Goed verdedigd naar de achterlijn, het wordt een hoekschop!`,
+      `Hoekschop, mannekes! Onze koppers trekken mee naar voren, kom aan Houthalen!`,
+      `Een schone hoekschop vanop de flank, koppen maar mannen!`,
+      `Goed verdedigd over de achterlijn, het wordt een hoekschop!`,
+      `Hoekschop! Alles en iedereen schuift mee de zestien in!`,
     ],
     freekick: [
-      `Vrije trap op een mooie plek! Kijken wie de curve erin legt!`,
-      `Overtreding gefloten! Een gevaarlijke vrijschop net buiten de zestien!`,
-      `De scheidsrechter legt de bal stil, ideale afstand voor een vrije schop!`,
-      `Muurtje wordt gezet, spanning stijgt bij deze vrije trap!`,
+      `Gevaarlijke vrije schop op een schone plek! Kijken wie hem over het muurtje krult.`,
+      `Fout gefloten! Een mooie vrije trap net buiten de zestien, mannekes!`,
+      `De scheids legt dienen bal stil, ideale plek voor een vrije schop!`,
+      `Muurtje wordt gezet, spanning in het Mijnstadion bij deze vrije trap!`,
     ],
     tackle: [
-      `Propere verdedigende ingreep! Perfect getimed op de bal!`,
-      `Sterke tussenkomst! Hij leest het spel uitstekend en wint het duel!`,
-      `Zuivere tackle langs de lijn, meteen de omschakeling in!`,
-      `Stevig duel op het middenveld en de bal is heroverd!`,
+      `Propere ingreep langs de lijn! Zuiver op dienen bal gespeeld!`,
+      `Sterke tussenkomst, mannekes! Hij wint het duel en we zijn weer weg!`,
+      `Goe verdedigd! Meteen de omschakeling in voor Houthalen!`,
+      `Stevig duel op het middenveld en knap balbezit heroverd!`,
     ],
     skill: [
-      `Oh la la! Wat een fluwelen dribbel en passeerbeweging!`,
-      `Heerlijk voetenwerk! Hij laat de verdediger van ${opponentName} ter plaatse!`,
-      `Technisch hoogstandje op de flank, wat een controle aan de bal!`,
-      `Snelle schijnbeweging en meteen ruimte gecreëerd!`,
+      `Allee zeg, wat een fluwelen dribbel! Hij laat ze allemaal ter plaatse!`,
+      `Heerlijk voetenwerk tegen ${opponentName}, wat een schone beweging!`,
+      `Amai, wat een controle aan dienen bal op de flank!`,
+      `Snelle schijnbeweging en meteen ruimte gemaakt voor de ploeg!`,
     ],
     penaltyGoal: [
-      `Ijskoud binnengetrapt vanop elf meter! Onhoudbaar in de hoek!`,
-      `Wat een stalen zenuwen! Loepzuivere strafschop in het net!`,
-      `De doelman naar de verkeerde hoek gestuurd, knappe elfmeter!`,
-      `Zuiver in het zijnet geplaatst vanop de stip, geen houden aan!`,
+      `Ijskoud binnengeknald vanop elf meter! Recht in het hoekje!`,
+      `Wat een stalen zenuwen, mannekes! Loepzuivere strafschop in het net!`,
+      `De keeper naar de verkeerde hoek gestuurd, schone elfmeter!`,
+      `Zuiver naast de paal binnengetrapt vanop de stip!`,
     ],
     penaltySave: [
-      `Hij heeft hem! Wat een fenomenale redding op de strafschop!`,
-      `Gepakt! De keeper kiest de juiste hoek en wordt de held van het Mijnstadion!`,
-      `Met een geweldige zweefduik houdt de doelman de bal uit het doel!`,
-      `Klemvast gestopt vanop elf meter, geweldige reflex!`,
+      `Amai, hij heeft hem! Wat een schone redding van onze keeper op die strafschop!`,
+      `Gepakt! De doelman kiest de juiste hoek en wordt de held van Houthalen!`,
+      `Met een geweldige zweefduik haalt hij dienen elfmeter uit het hoekje!`,
+      `Klemvast gestopt vanop elf meter, wat een reflex!`,
     ],
   };
 }
@@ -384,7 +384,7 @@ async function startServer(): Promise<void> {
               role: 'user',
               parts: [
                 {
-                  text: `Je bent de beste Vlaamse live tv-voetbalcommentator (Sporza / Peter Vandenbempt stijl). Schrijf 2 tot 3 korte, vurige, natuurlijke Vlaamse commentaarzinnen per categorie (maximaal 12-16 woorden per zin) voor de jeugdtopper K. Houthalen VV U12 (met kapitein ${captainName}) tegen ${opponentName} in het Mijnstadion. Gebruik af en toe echte Vlaamse voetbaltermen zoals "pekel", "bovenhoek", "zestien", "tegenvoets", "fenomenaal", maar blijf vlot uitspreekbaar zonder rare tekens of afkortingen.`,
+                  text: `Je bent een warme, rasechte Belgisch-Limburgse voetbalcommentator uit Houthalen-Helchteren (Sporza met Limburgse tussentaal en Houthalens dialect). Schrijf 3 tot 4 korte, natuurlijke commentaarzinnen per categorie (maximaal 12-15 woorden per zin) voor K. Houthalen VV U12 (kapitein ${captainName}) tegen ${opponentName} in het Mijnstadion. Gebruik warme Vlaams-Limburgse en Houthalense uitdrukkingen zoals "amai", "allee", "mannekes", "dienen bal", "schone", "goe", "kom aan", maar hou alles vlot uitspreekbaar zonder gekke tekens of Engelse woorden. Belangrijk: schrijf bij categorie 'shot' NOOIT dat het een doelpunt is.`,
                 },
               ],
             },
@@ -469,7 +469,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const cacheKey = `pcm-v5:${hype}:${rawText}`;
+    const cacheKey = `pcm-v6:${hype}:${rawText}`;
     const cachedPcm = getDiskCachedPcm(cacheKey);
     if (cachedPcm) {
       res.setHeader('Content-Type', 'application/octet-stream');
@@ -481,10 +481,10 @@ async function startServer(): Promise<void> {
 
     const styleDirection =
       hype === 'peak'
-        ? 'Vurige Vlaamse Sporza sportcommentator op televisie, enthousiast en meeslepend Belgisch Nederlands zonder te schreeuwen of te lachen, heldere radio-articulatie'
+        ? 'Enthousiaste Belgisch-Limburgse voetbalcommentator uit Houthalen, warme Vlaamse zachte g en zangerige Limburgse intonatie, nooit een harde Nederlandse g, zonder te schreeuwen'
         : hype === 'high'
-          ? 'Enthousiaste Vlaamse Sporza live tv-voetbalcommentator vol spanning bij een kans, warme mannelijke praatstem, authentiek Belgisch Nederlands'
-          : 'Belgische Vlaamse sportjournalist op televisie, natuurlijke warme praatstem, heldere articulatie, vlot en professioneel';
+          ? 'Vlaamse Limburger uit Houthalen als live tv-voetbalcommentator, duidelijke zachte g en Limburgse tongval, nooit een harde Nederlandse g'
+          : 'Warme Vlaams-Limburgse sportjournalist uit Houthalen, zachte g en vlotte natuurlijke praatstem, nooit Nederlands-Hollands';
 
     const attemptModels = [
       { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Charon' },
@@ -602,7 +602,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const cacheKey = `pcm-v5:${hype}:${rawText}`;
+    const cacheKey = `pcm-v6:${hype}:${rawText}`;
     const cachedPcm = getDiskCachedPcm(cacheKey);
     if (cachedPcm) {
       res.setHeader('Content-Type', 'audio/wav');
@@ -613,10 +613,10 @@ async function startServer(): Promise<void> {
 
     const styleDirection =
       hype === 'peak'
-        ? 'Vurige Vlaamse Sporza sportcommentator op televisie, enthousiast en meeslepend Belgisch Nederlands zonder te schreeuwen of te lachen, heldere radio-articulatie'
+        ? 'Enthousiaste Belgisch-Limburgse voetbalcommentator uit Houthalen, warme Vlaamse zachte g en zangerige Limburgse intonatie, nooit een harde Nederlandse g, zonder te schreeuwen'
         : hype === 'high'
-          ? 'Enthousiaste Vlaamse Sporza live tv-voetbalcommentator vol spanning bij een kans, warme mannelijke praatstem, authentiek Belgisch Nederlands'
-          : 'Belgische Vlaamse sportjournalist op televisie, natuurlijke warme praatstem, heldere articulatie, vlot en professioneel';
+          ? 'Vlaamse Limburger uit Houthalen als live tv-voetbalcommentator, duidelijke zachte g en Limburgse tongval, nooit een harde Nederlandse g'
+          : 'Warme Vlaams-Limburgse sportjournalist uit Houthalen, zachte g en vlotte natuurlijke praatstem, nooit Nederlands-Hollands';
 
     const extractAudioBase64 = (response: Awaited<ReturnType<typeof ttsAi.models.generateContent>>): string | null => {
       const parts = response.candidates?.[0]?.content?.parts || [];

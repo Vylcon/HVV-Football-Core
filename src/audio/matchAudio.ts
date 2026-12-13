@@ -45,6 +45,13 @@ class MatchAudioEngine {
   private sporzaPrewarmStarted = false;
   private lastFallbackClip = '';
   private clipCooldownUntil = new Map<string, number>();
+  private clipVariantCursors = new Map<string, number>();
+
+  private pickVariantClip(key: string, paths: string[]): string {
+    const next = ((this.clipVariantCursors.get(key) ?? -1) + 1) % paths.length;
+    this.clipVariantCursors.set(key, next);
+    return paths[next];
+  }
 
   // Dynamic AI-generated Belgian Flemish commentary line bank
   private commentaryPack: CommentaryPack | null = null;
@@ -318,7 +325,10 @@ class MatchAudioEngine {
     if (category) {
       switch (category) {
         case 'goalHome':
-          return '/audio/sporza/goal_home_1.wav';
+          return this.pickVariantClip('goalHome', [
+            '/audio/sporza/goal_home_1.wav',
+            '/audio/sporza/goal_home_2.wav',
+          ]);
         case 'goalAway':
           return '/audio/sporza/goal_away.wav';
         case 'penaltyGoal':
@@ -326,11 +336,17 @@ class MatchAudioEngine {
         case 'penaltySave':
           return '/audio/sporza/pen_save.wav';
         case 'save':
-          return '/audio/sporza/save_1.wav';
+          return this.pickVariantClip('save', [
+            '/audio/sporza/save_1.wav',
+            '/audio/sporza/save_2.wav',
+          ]);
         case 'post':
           return '/audio/sporza/post.wav';
         case 'corner':
-          return '/audio/sporza/corner.wav';
+          return this.pickVariantClip('corner', [
+            '/audio/sporza/corner.wav',
+            '/audio/sporza/corner_2.wav',
+          ]);
         case 'freekick':
           return '/audio/sporza/freekick.wav';
         case 'intro':
@@ -338,7 +354,10 @@ class MatchAudioEngine {
         case 'kickoff':
           return '/audio/sporza/kickoff.wav';
         case 'shot':
-          return '/audio/sporza/shot.wav';
+          return this.pickVariantClip('shot', [
+            '/audio/sporza/shot.wav',
+            '/audio/sporza/shot_2.wav',
+          ]);
         case 'tackle':
         case 'skill':
           return null;
@@ -359,10 +378,16 @@ class MatchAudioEngine {
       return '/audio/sporza/post.wav';
     }
     if (/WERELDREDDING|REDDING|KLEMVAST|REFLEX|VINGERTPPEN|DOELMAN|KEEPER/.test(upper)) {
-      return '/audio/sporza/save_1.wav';
+      return this.pickVariantClip('save', [
+        '/audio/sporza/save_1.wav',
+        '/audio/sporza/save_2.wav',
+      ]);
     }
     if (/HOEKSCHOP|CORNER/.test(upper)) {
-      return '/audio/sporza/corner.wav';
+      return this.pickVariantClip('corner', [
+        '/audio/sporza/corner.wav',
+        '/audio/sporza/corner_2.wav',
+      ]);
     }
     if (/VRIJE SCHOP|VRIJE TRAP|MUURTJE|MUUR/.test(upper)) {
       return '/audio/sporza/freekick.wav';
@@ -377,19 +402,33 @@ class MatchAudioEngine {
       /\b(DOELPUNT|GOAL|TREFFER)\b/.test(upper) &&
       !/\b(SCHOT|KOPBAL|STIFT|PAAL|LAT|REDDING|HOEKSCHOP|VRIJE|OVER|NAAST|MIS)\b/.test(upper)
     ) {
-      return '/audio/sporza/goal_home_1.wav';
+      return this.pickVariantClip('goalHome', [
+        '/audio/sporza/goal_home_1.wav',
+        '/audio/sporza/goal_home_2.wav',
+      ]);
     }
     if (/SCHOT|UITHAAL|POGING|KOPBAL|KANONSCHOT|PEGEL|STIFTBAL/.test(upper)) {
-      return '/audio/sporza/shot.wav';
+      return this.pickVariantClip('shot', [
+        '/audio/sporza/shot.wav',
+        '/audio/sporza/shot_2.wav',
+      ]);
     }
     return null;
   }
 
-  private getFallbackClipCooldownMs(clipPath: string): number {
-    if (clipPath.endsWith('/shot.wav')) return 17000;
-    if (clipPath.endsWith('/save_1.wav')) return 14000;
-    if (clipPath.endsWith('/corner.wav') || clipPath.endsWith('/freekick.wav')) return 20000;
-    return 3200;
+  private getFallbackClipCooldownKey(clipPath: string): string {
+    if (clipPath.includes('/shot')) return 'shot';
+    if (clipPath.includes('/save_')) return 'save';
+    if (clipPath.includes('/corner')) return 'corner';
+    if (clipPath.includes('/goal_home')) return 'goalHome';
+    return clipPath;
+  }
+
+  private getFallbackClipCooldownMs(cooldownKey: string): number {
+    if (cooldownKey === 'shot') return 14000;
+    if (cooldownKey === 'save') return 11000;
+    if (cooldownKey === 'corner' || cooldownKey.includes('/freekick.wav')) return 17000;
+    return 3000;
   }
 
   private async loadSporzaClipBuffer(ctx: AudioContext, clipPath: string): Promise<AudioBuffer | null> {
@@ -440,8 +479,9 @@ class MatchAudioEngine {
       category === 'intro' ||
       category === 'kickoff';
 
-    const clipBlockedUntil = this.clipCooldownUntil.get(primaryPath) ?? 0;
-    const isExactRepeat = !isDecisiveEvent && this.lastFallbackClip === primaryPath;
+    const cooldownKey = this.getFallbackClipCooldownKey(primaryPath);
+    const clipBlockedUntil = this.clipCooldownUntil.get(cooldownKey) ?? 0;
+    const isExactRepeat = !isDecisiveEvent && this.lastFallbackClip === cooldownKey;
     if (now < clipBlockedUntil || isExactRepeat) {
       this.playStadiumFallback(hype);
       return;
@@ -453,8 +493,11 @@ class MatchAudioEngine {
         if (!decoded) this.playStadiumFallback(hype);
         return;
       }
-      this.lastFallbackClip = primaryPath;
-      this.clipCooldownUntil.set(primaryPath, performance.now() + this.getFallbackClipCooldownMs(primaryPath));
+      this.lastFallbackClip = cooldownKey;
+      this.clipCooldownUntil.set(
+        cooldownKey,
+        performance.now() + this.getFallbackClipCooldownMs(cooldownKey)
+      );
       if (ctx.state === 'running') {
         this.pendingCommentary = null;
         this.pendingBuffer = null;
@@ -585,9 +628,14 @@ class MatchAudioEngine {
     for (const clipPath of [
       '/audio/sporza/intro.wav',
       '/audio/sporza/kickoff.wav',
+      '/audio/sporza/shot.wav',
+      '/audio/sporza/shot_2.wav',
       '/audio/sporza/goal_home_1.wav',
+      '/audio/sporza/goal_home_2.wav',
       '/audio/sporza/save_1.wav',
+      '/audio/sporza/save_2.wav',
       '/audio/sporza/corner.wav',
+      '/audio/sporza/corner_2.wav',
       '/audio/sporza/goal_away.wav',
     ]) {
       void this.loadSporzaClipBuffer(ctx, clipPath);
