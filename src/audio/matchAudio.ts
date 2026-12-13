@@ -13,6 +13,7 @@ export type CommentaryCategory =
   | 'penaltySave';
 
 export type CommentaryPack = Record<CommentaryCategory, string[]>;
+export type VoiceCommentaryCategory = CommentaryCategory | 'kickoff';
 
 class MatchAudioEngine {
   private ctx: AudioContext | null = null;
@@ -26,7 +27,13 @@ class MatchAudioEngine {
   private activeVoiceAbort: AbortController | null = null;
   private inFlightStartAt = 0;
   private inFlightText = '';
-  private pendingCommentary: { text: string; hype: 'peak' | 'high' | 'normal' } | null = null;
+  private inFlightCategory: VoiceCommentaryCategory | null = null;
+  private activeVoiceCategory: VoiceCommentaryCategory | null = null;
+  private pendingCommentary: {
+    text: string;
+    hype: 'peak' | 'high' | 'normal';
+    category?: VoiceCommentaryCategory;
+  } | null = null;
   private pendingBuffer: { buffer: AudioBuffer; hype: 'peak' | 'high' | 'normal' } | null = null;
   private voiceReqSeq = 0;
   private voicePlayingUntil = 0;
@@ -36,6 +43,8 @@ class MatchAudioEngine {
   private sporzaBufferCache = new Map<string, AudioBuffer>();
   private sporzaInFlight = new Map<string, Promise<AudioBuffer | null>>();
   private sporzaPrewarmStarted = false;
+  private lastFallbackClip = '';
+  private clipCooldownUntil = new Map<string, number>();
 
   // Dynamic AI-generated Belgian Flemish commentary line bank
   private commentaryPack: CommentaryPack | null = null;
@@ -259,13 +268,30 @@ class MatchAudioEngine {
     this.ambienceMidFilter?.frequency.setTargetAtTime(520 + t * 540, now, 0.38);
   }
 
-  private energizeCommentaryText(raw: string): { text: string; hype: 'peak' | 'high' | 'normal' } {
+  private energizeCommentaryText(
+    raw: string,
+    category?: VoiceCommentaryCategory
+  ): { text: string; hype: 'peak' | 'high' | 'normal' } {
     const clean = raw.replace(/\s*·\s*/g, ', ').trim();
     const upper = clean.toUpperCase();
-    const isPeak =
-      /GOAL|DOELPUNT|KRUISING|WERELD|FENOMENAAL|STIFT|PAAL|LAT|OH+!|JUICHT|SUPERKNAL|RAKET|STRAFSCHOP|GEPAKT/.test(upper);
+    const isPeakByCategory =
+      category === 'goalHome' ||
+      category === 'goalAway' ||
+      category === 'post' ||
+      category === 'penaltyGoal' ||
+      category === 'penaltySave';
+    const isPeakByText =
+      !category &&
+      /(?:DOELPUNT|GOOO?AA+L|PAAL|LAT|GEPAKT|WERELDREDDING)/.test(upper) &&
+      !/SCHOT|KOPBAL|STIFT|KRUISING|HOEKSCHOP|VRIJE/.test(upper);
+    const isPeak = isPeakByCategory || isPeakByText;
     const isHigh =
-      isPeak || /SCHOT|KOPBAL|HOEKSCHOP|STEEKPASS|DIEPTEBAL|VANGBAL|REDDING|TRUUK|COMBO|AFTRAP|VRIJE TRAP|!/.test(upper);
+      isPeak ||
+      category === 'shot' ||
+      category === 'save' ||
+      category === 'corner' ||
+      category === 'freekick' ||
+      /SCHOT|KOPBAL|HOEKSCHOP|STEEKPASS|DIEPTEBAL|VANGBAL|REDDING|TRUUK|COMBO|AFTRAP|VRIJE TRAP|!/.test(upper);
 
     let spoken = clean
       .replace(/^Goal!!?/i, 'Ja, doelpunt!')
@@ -284,7 +310,41 @@ class MatchAudioEngine {
     return { text: spoken, hype: isPeak ? 'peak' : isHigh ? 'high' : 'normal' };
   }
 
-  private inferSporzaClipPath(spokenText: string, hype: 'peak' | 'high' | 'normal'): string {
+  private inferSporzaClipPath(
+    spokenText: string,
+    _hype: 'peak' | 'high' | 'normal',
+    category?: VoiceCommentaryCategory
+  ): string | null {
+    if (category) {
+      switch (category) {
+        case 'goalHome':
+          return '/audio/sporza/goal_home_1.wav';
+        case 'goalAway':
+          return '/audio/sporza/goal_away.wav';
+        case 'penaltyGoal':
+          return '/audio/sporza/pen_goal.wav';
+        case 'penaltySave':
+          return '/audio/sporza/pen_save.wav';
+        case 'save':
+          return '/audio/sporza/save_1.wav';
+        case 'post':
+          return '/audio/sporza/post.wav';
+        case 'corner':
+          return '/audio/sporza/corner.wav';
+        case 'freekick':
+          return '/audio/sporza/freekick.wav';
+        case 'intro':
+          return '/audio/sporza/intro.wav';
+        case 'kickoff':
+          return '/audio/sporza/kickoff.wav';
+        case 'shot':
+          return '/audio/sporza/shot.wav';
+        case 'tackle':
+        case 'skill':
+          return null;
+      }
+    }
+
     const upper = spokenText.toUpperCase();
     if (/STRAFSCHOP.*(RAKT|BINNEN|GOAL|SCOORT|ONHOUDBAAR|IJZKOUD|ELF METER)/.test(upper)) {
       return '/audio/sporza/pen_goal.wav';
@@ -292,19 +352,13 @@ class MatchAudioEngine {
     if (/STRAFSCHOP.*(REDDING|GEPAKT|GERED|STOPT|HEEFT HEM|MIST|OVER)/.test(upper)) {
       return '/audio/sporza/pen_save.wav';
     }
-    if (/STRAFSCHOPPENREEKS/.test(upper)) {
-      return '/audio/sporza/pen_goal.wav';
-    }
     if (/TEGENDOELPUNT|SCOORT TEGEN|TEGENPRIK/.test(upper)) {
       return '/audio/sporza/goal_away.wav';
-    }
-    if (/GOAL|DOELPUNT|TREFFER|BOVENHOEK|KRUISING/.test(upper) && hype === 'peak') {
-      return '/audio/sporza/goal_home_1.wav';
     }
     if (/PAAL|LAT|ALUMINIUM/.test(upper)) {
       return '/audio/sporza/post.wav';
     }
-    if (/WERELDREDDING|REDDING|KLEMVAST|REFLEX|VINGERTPPEN|DOELMAN/.test(upper)) {
+    if (/WERELDREDDING|REDDING|KLEMVAST|REFLEX|VINGERTPPEN|DOELMAN|KEEPER/.test(upper)) {
       return '/audio/sporza/save_1.wav';
     }
     if (/HOEKSCHOP|CORNER/.test(upper)) {
@@ -319,8 +373,23 @@ class MatchAudioEngine {
     if (/WELKOM|MIJNSTADION|GOEDENDAG/.test(upper)) {
       return '/audio/sporza/intro.wav';
     }
-    if (hype === 'peak') return '/audio/sporza/goal_home_1.wav';
-    return '/audio/sporza/shot.wav';
+    if (
+      /\b(DOELPUNT|GOAL|TREFFER)\b/.test(upper) &&
+      !/\b(SCHOT|KOPBAL|STIFT|PAAL|LAT|REDDING|HOEKSCHOP|VRIJE|OVER|NAAST|MIS)\b/.test(upper)
+    ) {
+      return '/audio/sporza/goal_home_1.wav';
+    }
+    if (/SCHOT|UITHAAL|POGING|KOPBAL|KANONSCHOT|PEGEL|STIFTBAL/.test(upper)) {
+      return '/audio/sporza/shot.wav';
+    }
+    return null;
+  }
+
+  private getFallbackClipCooldownMs(clipPath: string): number {
+    if (clipPath.endsWith('/shot.wav')) return 17000;
+    if (clipPath.endsWith('/save_1.wav')) return 14000;
+    if (clipPath.endsWith('/corner.wav') || clipPath.endsWith('/freekick.wav')) return 20000;
+    return 3200;
   }
 
   private async loadSporzaClipBuffer(ctx: AudioContext, clipPath: string): Promise<AudioBuffer | null> {
@@ -352,18 +421,40 @@ class MatchAudioEngine {
     ctx: AudioContext,
     spokenText: string,
     hype: 'peak' | 'high' | 'normal',
-    reqSeq: number
+    reqSeq: number,
+    category?: VoiceCommentaryCategory
   ): void {
-    const primaryPath = this.inferSporzaClipPath(spokenText, hype);
+    const primaryPath = this.inferSporzaClipPath(spokenText, hype, category);
+    if (!primaryPath) {
+      this.playStadiumFallback(hype);
+      return;
+    }
+
+    const now = performance.now();
+    const isDecisiveEvent =
+      category === 'goalHome' ||
+      category === 'goalAway' ||
+      category === 'post' ||
+      category === 'penaltyGoal' ||
+      category === 'penaltySave' ||
+      category === 'intro' ||
+      category === 'kickoff';
+
+    const clipBlockedUntil = this.clipCooldownUntil.get(primaryPath) ?? 0;
+    const isExactRepeat = !isDecisiveEvent && this.lastFallbackClip === primaryPath;
+    if (now < clipBlockedUntil || isExactRepeat) {
+      this.playStadiumFallback(hype);
+      return;
+    }
+
     void (async () => {
-      let decoded = await this.loadSporzaClipBuffer(ctx, primaryPath);
-      if (!decoded && primaryPath !== '/audio/sporza/kickoff.wav') {
-        decoded = await this.loadSporzaClipBuffer(ctx, '/audio/sporza/kickoff.wav');
-      }
+      const decoded = await this.loadSporzaClipBuffer(ctx, primaryPath);
       if (!decoded || this.muted || !this.voiceEnabled || reqSeq !== this.voiceReqSeq) {
         if (!decoded) this.playStadiumFallback(hype);
         return;
       }
+      this.lastFallbackClip = primaryPath;
+      this.clipCooldownUntil.set(primaryPath, performance.now() + this.getFallbackClipCooldownMs(primaryPath));
       if (ctx.state === 'running') {
         this.pendingCommentary = null;
         this.pendingBuffer = null;
@@ -385,6 +476,7 @@ class MatchAudioEngine {
     }
     this.activeVoiceNodes.clear();
     this.voicePlayingUntil = 0;
+    this.activeVoiceCategory = null;
     this.applyAmbienceLevels();
   }
 
@@ -526,7 +618,7 @@ class MatchAudioEngine {
     }
     this.pendingCommentary = null;
     this.lastSpokenAt = 0;
-    this.speakCommentary(pending.text, true);
+    this.speakCommentary(pending.text, true, pending.category);
   }
 
   public unlock(): void {
@@ -591,26 +683,47 @@ class MatchAudioEngine {
     return this.voiceEnabled;
   }
 
-  public speakCommentary(text: string, urgent = false): void {
+  private getCategoryPriority(category?: VoiceCommentaryCategory | null, hype?: 'peak' | 'high' | 'normal'): number {
+    if (
+      category === 'goalHome' ||
+      category === 'goalAway' ||
+      category === 'penaltyGoal' ||
+      category === 'penaltySave'
+    ) {
+      return 4;
+    }
+    if (category === 'post' || category === 'save') return 3;
+    if (hype === 'peak') return 3;
+    if (category === 'corner' || category === 'freekick' || category === 'intro' || category === 'kickoff') return 2;
+    return 1;
+  }
+
+  public speakCommentary(text: string, urgent = false, category?: VoiceCommentaryCategory): void {
     if (this.muted || !this.voiceEnabled || !text.trim() || typeof window === 'undefined') {
       return;
     }
 
     const now = performance.now();
-    const { text: spokenText, hype } = this.energizeCommentaryText(text);
+    const { text: spokenText, hype } = this.energizeCommentaryText(text, category);
+    const reqPriority = this.getCategoryPriority(category, hype);
     const isPlaying = now < this.voicePlayingUntil;
     const isFetching = this.activeVoiceAbort !== null;
 
-    // Never starve active or in-flight commentary with rapid lower-priority updates
+    // Never starve active or in-flight commentary with rapid lower-priority updates;
+    // decisive outcomes (goal/post/save) cleanly pre-empt routine shot/set-piece lines.
     if (isPlaying) {
-      if (!urgent || hype !== 'peak') return;
+      const activePriority = this.getCategoryPriority(this.activeVoiceCategory, 'normal');
+      if (!urgent || (reqPriority <= activePriority && hype !== 'peak')) return;
     }
     if (isFetching) {
+      const inFlightPriority = this.getCategoryPriority(this.inFlightCategory, 'normal');
       const ageMs = now - this.inFlightStartAt;
-      const canPreempt = hype === 'peak' ? ageMs >= 260 : urgent && ageMs >= 750;
+      const canPreempt =
+        reqPriority > inFlightPriority ||
+        (hype === 'peak' ? ageMs >= 220 : urgent && ageMs >= 850);
       if (!canPreempt) return;
     }
-    if (!urgent && now - this.lastSpokenAt < 3400) return;
+    if (!urgent && now - this.lastSpokenAt < 4600) return;
 
     const ctx = this.ensureContext();
     if (!ctx) {
@@ -620,20 +733,22 @@ class MatchAudioEngine {
 
     if (ctx.state === 'suspended') {
       ctx.resume().catch(() => {});
-      this.pendingCommentary = { text: spokenText, hype };
+      this.pendingCommentary = { text: spokenText, hype, category };
     } else {
       this.pendingCommentary = null;
     }
 
     this.lastSpokenAt = now;
     const reqSeq = ++this.voiceReqSeq;
-    const cacheKey = `${hype}:${spokenText}`;
+    const cacheKey = `${category || 'auto'}:${hype}:${spokenText}`;
     const cachedBuf = this.ttsCache.get(cacheKey);
     if (cachedBuf) {
       this.activeVoiceAbort?.abort();
       this.activeVoiceAbort = null;
       this.inFlightStartAt = 0;
       this.inFlightText = '';
+      this.inFlightCategory = null;
+      this.activeVoiceCategory = category ?? null;
       if (ctx.state === 'running') {
         this.pendingCommentary = null;
         this.pendingBuffer = null;
@@ -646,7 +761,8 @@ class MatchAudioEngine {
 
     if (now < this.ttsBackoffUntil) {
       this.pendingBuffer = null;
-      this.playSporzaClipFallback(ctx, spokenText, hype, reqSeq);
+      this.activeVoiceCategory = category ?? null;
+      this.playSporzaClipFallback(ctx, spokenText, hype, reqSeq, category);
       return;
     }
 
@@ -655,9 +771,11 @@ class MatchAudioEngine {
     this.activeVoiceAbort = ctrl;
     this.inFlightStartAt = now;
     this.inFlightText = spokenText;
+    this.inFlightCategory = category ?? null;
+    this.activeVoiceCategory = category ?? null;
     const timeoutId = window.setTimeout(() => ctrl.abort(), 14000);
 
-    void this.streamCommentaryAudio(ctx, spokenText, hype, cacheKey, reqSeq, ctrl, timeoutId);
+    void this.streamCommentaryAudio(ctx, spokenText, hype, cacheKey, reqSeq, ctrl, timeoutId, category);
   }
 
   private async fallbackUnaryCommentary(
@@ -707,13 +825,15 @@ class MatchAudioEngine {
     cacheKey: string,
     reqSeq: number,
     ctrl: AbortController,
-    timeoutId: number
+    timeoutId: number,
+    category?: VoiceCommentaryCategory
   ): Promise<void> {
     const clearInFlight = () => {
       if (this.activeVoiceAbort === ctrl) {
         this.activeVoiceAbort = null;
         this.inFlightStartAt = 0;
         this.inFlightText = '';
+        this.inFlightCategory = null;
       }
     };
 
@@ -893,7 +1013,7 @@ class MatchAudioEngine {
         performance.now() + (httpStatus === 429 ? 35000 : httpStatus === 503 ? 12000 : 6000);
       this.pendingCommentary = null;
       this.pendingBuffer = null;
-      this.playSporzaClipFallback(ctx, spokenText, hype, reqSeq);
+      this.playSporzaClipFallback(ctx, spokenText, hype, reqSeq, category);
     }
   }
 

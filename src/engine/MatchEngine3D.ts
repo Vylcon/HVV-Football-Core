@@ -600,7 +600,16 @@ export class MatchEngine3D {
   private lastAiCarrierId: string | null = null;
   private cameraShake = 0;
   private lastShotSpeedKmh = 0;
+  private lastShotTimestamp = 0;
   private crowdTensionTimer = 0;
+  private commentaryCursors = new Map<string, number>();
+
+  private nextLine(key: string, options: string[]): string {
+    if (options.length === 0) return '';
+    const next = ((this.commentaryCursors.get(key) ?? -1) + 1) % options.length;
+    this.commentaryCursors.set(key, next);
+    return options[next];
+  }
 
   private homeTactic: TeamTactic = 'balanced';
   private awayTactic: TeamTactic = 'balanced';
@@ -2151,7 +2160,15 @@ export class MatchEngine3D {
       this.cameraShake = 0.18;
       matchAudio.playPostHit();
       matchAudio.playCrowdOoh();
-      matchAudio.speakCommentary('Ooooh! Op de paal! Ongelooflijk!', true);
+      matchAudio.speakCommentary(
+        this.nextLine('post_evt', [
+          'Oh, tegen de paal! Ongelooflijk!',
+          'Knak! Recht op het aluminium!',
+          'Wat een pech, tegen de doelpaal!',
+        ]),
+        true,
+        'post'
+      );
     } else if (evt.type === 'catch') {
       matchAudio.playGkCatch();
     } else if (evt.type === 'action' && typeof evt.playerIdx === 'number' && evt.anim) {
@@ -2170,9 +2187,16 @@ export class MatchEngine3D {
       const isMyGoal = this.isCoop() ? evt.team === 'home' : evt.team === 'away';
       matchAudio.speakCommentary(
         isMyGoal
-          ? `GOOOAAAL!! Wat een fenomenale treffer van ${evt.scorerName || 'de spits'}!`
-          : `Doelpunt voor ${evt.scorerName || 'Houthalen'}!`,
-        true
+          ? matchAudio.pickCommentaryLine(
+              'goalHome',
+              `Ja! Doelpunt voor ${evt.scorerName || 'Houthalen'}!`
+            )
+          : matchAudio.pickCommentaryLine(
+              'goalAway',
+              `Tegendoelpunt van ${this.opponent.shortName}!`
+            ),
+        true,
+        evt.team === 'home' ? 'goalHome' : 'goalAway'
       );
       for (const p of this.players) {
         if (p.team === evt.team && !p.isGK) {
@@ -2268,7 +2292,7 @@ export class MatchEngine3D {
             `Welkom in het Mijnstadion! ${this.getCaptainName()} leidt Houthalen VV tegen ${this.opponent.name}!`
           );
           this.commentary = welcomeLine;
-          matchAudio.speakCommentary(welcomeLine, true);
+          matchAudio.speakCommentary(welcomeLine, true, 'intro');
         }
         this.emitHud(true);
       }
@@ -2299,7 +2323,7 @@ export class MatchEngine3D {
     this.onSendEvent?.({ type: 'whistle', isLong: false });
     this.onSendEvent?.({ type: 'skip_intro' });
     this.commentary = `Aftrap! Houthalen VV U12 zet de bal aan het rollen tegen ${this.opponent.shortName}!`;
-    matchAudio.speakCommentary(this.commentary, false);
+    matchAudio.speakCommentary(this.commentary, false, 'kickoff');
     this.emitMultiplayerSnapshotNow();
     this.emitHud(true);
   }
@@ -2826,10 +2850,15 @@ export class MatchEngine3D {
       'sky',
       toastTeam
     );
-    this.commentary = `MAGISCHE TRUUK van ${p.name}! Hij laat de verdediging ter plaatse!`;
+    this.commentary = this.nextLine('skill', [
+      `Magische actie van ${p.name}! Hij laat de verdediger ter plaatse!`,
+      `Fluwelen voetenwerk van ${p.name} op de flank!`,
+      `Heerlijke passeerbeweging van ${p.name}, meteen ruimte voor zich!`,
+    ]);
     matchAudio.speakCommentary(
-      matchAudio.pickCommentaryLine('skill', `Wat een magische beweging van ${p.name}! Pure klasse!`),
-      true
+      matchAudio.pickCommentaryLine('skill', this.commentary),
+      false,
+      'skill'
     );
     this.emitHud(true);
   }
@@ -2927,12 +2956,9 @@ export class MatchEngine3D {
     matchAudio.playWhistle(false);
     this.onSendEvent?.({ type: 'whistle', isLong: false });
     this.prepareNextPenaltyKick();
-    const introPen = matchAudio.pickCommentaryLine(
-      'penaltyGoal',
-      'Zenuwslopende strafschoppenreeks in het Mijnstadion! Wie houdt het hoofd koel?'
-    );
-    this.commentary = 'STRAFSCHOPPENREEKS! Kies een hoek en knal raak!';
-    matchAudio.speakCommentary(introPen, true);
+    const introPen = 'Zenuwslopende strafschoppenreeks in het Mijnstadion! Wie houdt het hoofd koel?';
+    this.commentary = 'STRAFSCHOPPENREEKS! Kies een hoek en trap raak!';
+    matchAudio.speakCommentary(introPen, true, 'intro');
     this.emitMultiplayerSnapshotNow();
     this.emitHud(true);
   }
@@ -3261,10 +3287,18 @@ export class MatchEngine3D {
             this.showHighlightToast('STRAFSCHOPPEN GEWONNEN!', '+25 Bonus Munten!', 'gold');
             this.commentary = `HOUTHALEN WINT DE STRAFSCHOPPEN (${pen.homePenScore}-${pen.awayPenScore})!!`;
             matchAudio.playGoalCelebration();
-            matchAudio.speakCommentary(`Houthalen wint de strafschoppenreeks! Wat een ontknoping!`, true);
+            matchAudio.speakCommentary(
+              `Houthalen wint de strafschoppenreeks! Wat een ontknoping!`,
+              true,
+              plan.outcome === 'saved' ? 'penaltySave' : 'goalHome'
+            );
           } else {
             this.commentary = `${this.opponent.shortName} wint de strafschoppen (${pen.homePenScore}-${pen.awayPenScore}).`;
-            matchAudio.speakCommentary(`${this.opponent.name} trekt aan het langste eind in de strafschoppen.`, true);
+            matchAudio.speakCommentary(
+              `${this.opponent.name} trekt aan het langste eind in de strafschoppen.`,
+              true,
+              'goalAway'
+            );
           }
           matchAudio.playWhistle(true);
           this.onSendEvent?.({ type: 'whistle', isLong: true });
@@ -3302,20 +3336,20 @@ export class MatchEngine3D {
       plan.shooter?.rig.playAction('celebrate');
       const line = matchAudio.pickCommentaryLine(
         'penaltyGoal',
-        `RAAK! ${pen.shooterName} schiet de strafschop ijskoud binnen!`
+        `Raak! ${pen.shooterName} schiet de strafschop ijskoud binnen!`
       );
       this.commentary = line;
-      matchAudio.speakCommentary(line, true);
+      matchAudio.speakCommentary(line, true, 'penaltyGoal');
     } else if (plan.outcome === 'saved') {
       const line = matchAudio.pickCommentaryLine(
         'penaltySave',
-        `GEPAKT! ${pen.keeperName} ranselt die strafschop uit de hoek!`
+        `Gepakt! ${pen.keeperName} ranselt die strafschop uit de hoek!`
       );
       this.commentary = line;
-      matchAudio.speakCommentary(line, true);
+      matchAudio.speakCommentary(line, true, 'penaltySave');
     } else {
-      this.commentary = `MIS! ${pen.shooterName} mikt over het doel!`;
-      matchAudio.speakCommentary(`Oei! Over het doel geschoten!`, true);
+      this.commentary = `MIS! ${pen.shooterName} mikt naast of over het doel!`;
+      matchAudio.speakCommentary(`Oei, naast het doel geschoten!`, true, 'post');
     }
     this.emitMultiplayerSnapshotNow();
     this.emitHud(true);
@@ -3351,7 +3385,7 @@ export class MatchEngine3D {
         matchAudio.playWhistle(false);
         this.onSendEvent?.({ type: 'whistle', isLong: false });
         const line = matchAudio.pickCommentaryLine('intro', `Welkom in het Mijnstadion! ${this.commentary}`);
-        matchAudio.speakCommentary(line, true);
+        matchAudio.speakCommentary(line, true, 'intro');
       }
     }
     this.emitMultiplayerSnapshotNow();
@@ -3547,22 +3581,35 @@ export class MatchEngine3D {
     const loft = 1.2 + Math.random() * 1.75;
 
     this.kickBall(actor, (sdx / sd) * shotSpd, loft, (sdz / sd) * shotSpd, 0.88, 'shoot');
+    this.lastShotTimestamp = performance.now();
     if (actor.team === 'home') {
       this.homeShots++;
       if (Math.abs(aimZ) <= GOAL_HALF_Z) this.homeShotsOnTarget++;
       const st = this.playerStatsMap.get(actor.id);
       if (st) st.shots++;
       this.addPlayerRating(actor.id, 0.12);
-      this.commentary = `${actor.name} haalt uit richting de kruising!`;
+      this.commentary = this.nextLine('ai_home_shot', [
+        `${actor.name} haalt uit richting doel!`,
+        `Geplaatst schot van ${actor.name}!`,
+        `${actor.name} zoekt de ruimte en trapt op het kader!`,
+      ]);
       if (Math.abs(aimZ) <= GOAL_HALF_Z) {
-        matchAudio.speakCommentary(`${actor.name} haalt uit op doel!`);
+        matchAudio.speakCommentary(
+          matchAudio.pickCommentaryLine('shot', this.commentary),
+          false,
+          'shot'
+        );
       }
     } else {
       this.awayShots++;
       if (Math.abs(aimZ) <= GOAL_HALF_Z) this.awayShotsOnTarget++;
-      this.commentary = `Gevaarlijk schot van ${this.opponent.shortName}!`;
+      this.commentary = this.nextLine('ai_away_shot', [
+        `Gevaarlijk schot van ${this.opponent.shortName}!`,
+        `Opletten! Poging op doel van ${this.opponent.shortName}.`,
+        `${this.opponent.shortName} probeert het vanuit de tweede lijn!`,
+      ]);
       if (Math.abs(aimZ) <= GOAL_HALF_Z) {
-        matchAudio.speakCommentary(`Pas op, gevaarlijk schot van ${this.opponent.shortName}!`);
+        matchAudio.speakCommentary(this.commentary, false, 'shot');
       }
     }
   }
@@ -3811,23 +3858,28 @@ export class MatchEngine3D {
       if (!overcharged && Math.abs(aimZ) <= GOAL_HALF_Z) this.awayShotsOnTarget++;
     }
     matchAudio.triggerHaptic(isSuper ? [25, 25, 35] : 22);
+    this.lastShotTimestamp = performance.now();
     if (isSuper) {
       this.cameraShake = 0.26;
       this.spawnDust(this.ballPos.x, this.ballPos.y, this.ballPos.z, 16, 4.2);
       matchAudio.playPowerShotBoom();
       this.showHighlightToast(
         'SUPERKOPBAL!',
-        `${p.name} hamert 'm keihard binnen!${team === 'home' ? ' +15 Munten' : ''}`,
+        `${p.name} kopt keihard richting doel!${team === 'home' ? ' +15 Munten' : ''}`,
         'red',
         this.is1v1Host() ? team : undefined
       );
-      this.commentary = `WAT EEN SUPERKOPBAL van ${p.name}!!`;
-      matchAudio.speakCommentary(`Wat een gigantische kopbal van ${p.name}!`, true);
+      this.commentary = `Krachtige kopstoot van ${p.name} richting doel!`;
+      matchAudio.speakCommentary(this.commentary, false, 'shot');
     } else {
       this.commentary = overcharged
         ? `${p.name} kopt net over de lat!`
-        : `KOPBAL van ${p.name} richting doel!`;
-      if (!overcharged) matchAudio.speakCommentary(this.commentary, true);
+        : this.nextLine('header', [
+            `Kopbal van ${p.name} richting doel!`,
+            `${p.name} zet het hoofd tegen die voorzet!`,
+            `Goede timing in de lucht van ${p.name}!`,
+          ]);
+      if (!overcharged) matchAudio.speakCommentary(this.commentary, false, 'shot');
     }
   }
 
@@ -4038,12 +4090,20 @@ export class MatchEngine3D {
           const tFlight = THREE.MathUtils.clamp(dist / Math.max(5.8, shotSpeed * 0.92), 0.60, 1.54);
           const targetY = isLongLob ? 2.15 + norm * 0.65 : norm < 0.30 ? 1.15 : 1.72;
           loft = (targetY - this.ballPos.y + 0.5 * 18.5 * tFlight * tFlight) / tFlight;
-          this.commentary = `Stiftbal van ${p.name} richting doel!`;
+          this.commentary = this.nextLine('lob', [
+            `Subtiele stiftbal van ${p.name} richting doel!`,
+            `${p.name} probeert de keeper te lobben!`,
+            `Handige chip van ${p.name} over de doelman!`,
+          ]);
         }
       } else if (overcharged) {
         shotSpeed = 15.0 + excess * 4.2;
         loft = 4.4 + excess * 4.6;
-        this.commentary = `Veel te hard! ${p.name} schiet hoog over het doel!`;
+        this.commentary = this.nextLine('overcharged', [
+          `Te veel kracht! ${p.name} schiet hoog over het doel!`,
+          `${p.name} krijgt de bal niet omlaag en mikt over de lat!`,
+          `Ver over! ${p.name} raakt de bal te hard.`,
+        ]);
       } else if (isSuper) {
         const norm = THREE.MathUtils.clamp(power / 0.85, 0.55, 1.0);
         shotSpeed = (14.2 + norm * 4.4 + (p.shootStat - 75) * 0.05) * 1.16;
@@ -4054,19 +4114,31 @@ export class MatchEngine3D {
         matchAudio.triggerHaptic([26, 28, 40]);
         this.showHighlightToast(
           'SUPERKNAL!!',
-          `${p.name} vuurt een raket af!${team === 'home' ? ' +15 Munten' : ''}`,
+          `${p.name} haalt verwoestend uit!${team === 'home' ? ' +15 Munten' : ''}`,
           'red',
           this.is1v1Host() ? team : undefined
         );
-        this.commentary = `SUPERKNAL VAN ${p.name}!! Wat een snoeiharde pegel!!`;
+        this.commentary = this.nextLine('supershot', [
+          `Snoeiharde uithaal van ${p.name}!`,
+          `Wat een krachtige knal van ${p.name} op doel!`,
+          `${p.name} haalt vol uit vanaf randje zestien!`,
+        ]);
       } else {
         const norm = THREE.MathUtils.clamp(power / 0.82, 0.12, 1.0);
         shotSpeed = 8.4 + norm * 6.0 + (p.shootStat - 75) * 0.048;
         loft = 0.60 + norm * 1.95;
         this.commentary =
           norm > 0.65
-            ? `Snoeiharde pegel van ${p.name} richting de kruising!`
-            : `${p.name} plaatst de bal gericht op doel!`;
+            ? this.nextLine('hardshot', [
+                `Stevige trap van ${p.name} richting doel!`,
+                `${p.name} probeert het met een laag schot op doel!`,
+                `Scherpe uithaal van ${p.name} tussen de palen!`,
+              ])
+            : this.nextLine('placedshot', [
+                `${p.name} plaatst de bal gericht op doel!`,
+                `${p.name} kiest de hoek en drukt af!`,
+                `Kans voor ${p.name}! Geplaatst schot richting de keeper.`,
+              ]);
       }
 
       const curveSpinY =
@@ -4084,6 +4156,7 @@ export class MatchEngine3D {
         'shoot',
         { spinY: curveSpinY, topSpin: topSpinVal }
       );
+      this.lastShotTimestamp = performance.now();
       if (team === 'home') {
         this.homeShots++;
         if (!overcharged && Math.abs(aimZ) <= GOAL_HALF_Z) this.homeShotsOnTarget++;
@@ -4094,10 +4167,9 @@ export class MatchEngine3D {
         this.awayShots++;
         if (!overcharged && Math.abs(aimZ) <= GOAL_HALF_Z) this.awayShotsOnTarget++;
       }
-      if (isSuper) {
-        matchAudio.speakCommentary(`SUPERKNAL van ${p.name}!! Wat een kanonschot!`, true);
-      } else if (!overcharged && Math.abs(aimZ) <= GOAL_HALF_Z && (!isLob || dist <= 16.5)) {
-        matchAudio.speakCommentary(this.commentary, true);
+      if (!overcharged && Math.abs(aimZ) <= GOAL_HALF_Z && (!isLob || dist <= 16.5)) {
+        const spoken = matchAudio.pickCommentaryLine('shot', this.commentary);
+        matchAudio.speakCommentary(spoken, false, 'shot');
       }
     } else {
       this.performSlidingTackle(p);
@@ -4405,12 +4477,16 @@ export class MatchEngine3D {
       if (!(this.isCoop() && taker === this.awayControlledPlayer)) {
         this.controlledPlayer = taker;
       }
-      this.commentary = `HOEKSCHOP voor Houthalen! ${taker.name} slingert de bal voor het doel!`;
-      matchAudio.speakCommentary(`Hoekschop voor Houthalen! ${taker.name} achter de bal!`, true);
+      this.commentary = this.nextLine('corner_home', [
+        `Hoekschop voor Houthalen! ${taker.name} slingert de bal voor doel!`,
+        `${taker.name} zet de bal bij de hoekvlag, de koppers staan klaar.`,
+        `Hoekschop voor Houthalen vanaf de flank door ${taker.name}!`,
+      ]);
+      matchAudio.speakCommentary(matchAudio.pickCommentaryLine('corner', this.commentary), false, 'corner');
     } else {
       if (this.is1v1Host()) this.awayControlledPlayer = taker;
       this.commentary = `Hoekschop voor ${this.opponent.shortName}. Goed opletten in de zestien!`;
-      matchAudio.speakCommentary(`Hoekschop voor ${this.opponent.shortName}!`, true);
+      matchAudio.speakCommentary(this.commentary, false, 'corner');
     }
     if (withWhistle) {
       matchAudio.playWhistle(false);
@@ -4636,16 +4712,19 @@ export class MatchEngine3D {
         this.controlledPlayer = taker;
       }
       this.commentary = needWall
-        ? `Gevaarlijke vrije schop voor Houthalen! ${taker.name} kan over het muurtje krullen!`
+        ? this.nextLine('fk_home', [
+            `Gevaarlijke vrije schop voor Houthalen! ${taker.name} staat achter de bal!`,
+            `Ideale afstand voor ${taker.name} om over het muurtje te krullen!`,
+          ])
         : `Vrije schop voor Houthalen · ${taker.name} zet het spel voort.`;
       if (needWall) {
-        matchAudio.speakCommentary(`Gevaarlijke vrije schop voor Houthalen! ${taker.name} achter de bal!`, true);
+        matchAudio.speakCommentary(matchAudio.pickCommentaryLine('freekick', this.commentary), false, 'freekick');
       }
     } else {
       if (this.is1v1Host()) this.awayControlledPlayer = taker;
       this.commentary = `Overtreding! Vrije schop voor ${this.opponent.shortName}.`;
       if (needWall) {
-        matchAudio.speakCommentary(`Gevaarlijke vrije schop voor ${this.opponent.shortName}!`, true);
+        matchAudio.speakCommentary(`Gevaarlijke vrije schop voor ${this.opponent.shortName}!`, false, 'freekick');
       }
     }
 
@@ -4798,8 +4877,9 @@ export class MatchEngine3D {
           this.awayShots++;
           if (Math.abs(aimZ) <= GOAL_HALF_Z) this.awayShotsOnTarget++;
         }
+        this.lastShotTimestamp = performance.now();
         this.commentary = `Vrije schop van ${taker.name} met veel effect over de muur!`;
-        matchAudio.speakCommentary(`Vrije schop van ${taker.name}! Wat een curve!`, true);
+        matchAudio.speakCommentary(this.commentary, false, 'freekick');
       } else {
         const target = this.findBestPassTarget(taker, true);
         let dirX = hasStickAim ? stickIn.x : attackDir * 0.7;
@@ -4953,9 +5033,9 @@ export class MatchEngine3D {
       this.spawnDust(this.coachRig.baseX, 0, this.coachRig.baseZ, 10, 3.2);
       const goalLine = matchAudio.pickCommentaryLine(
         'goalHome',
-        `GOOOAAAL!! Wat een fenomenale treffer van ${scorerName}!`
+        `Ja! Doelpunt voor Houthalen! Wat een heerlijke treffer van ${scorerName}!`
       );
-      matchAudio.speakCommentary(goalLine, true);
+      matchAudio.speakCommentary(goalLine, true, 'goalHome');
     } else {
       const awayShooter =
         this.lastTouchTeam === 'away' && this.lastTouchPlayer
@@ -4974,7 +5054,7 @@ export class MatchEngine3D {
         'goalAway',
         `Oei, tegendoelpunt van ${this.opponent.name}! Kop op jongens!`
       );
-      matchAudio.speakCommentary(awayGoalLine, true);
+      matchAudio.speakCommentary(awayGoalLine, true, 'goalAway');
     }
 
     const evt: GoalEvent = {
@@ -6173,13 +6253,29 @@ export class MatchEngine3D {
               this.showHighlightToast('WERELDREDDING!', `${p.name} redt fantastisch! +8 Munten`, 'emerald');
               this.commentary = isHighTip
                 ? `${p.name} tikt die bal prachtig over de lat! Hoekschop!`
-                : `${p.name} ranselt de bal knap naar de zijkant!`;
-              matchAudio.speakCommentary(`Wat een wereldredding van ${p.name}!`, true);
+                : this.nextLine('save_home_tip', [
+                    `${p.name} ranselt de bal knap naar de zijkant!`,
+                    `Wat een reflex van ${p.name}! Hij houdt het doel schoon!`,
+                    `${p.name} duwt de poging uitstekend uit de hoek!`,
+                  ]);
+              matchAudio.speakCommentary(
+                matchAudio.pickCommentaryLine('save', `Knappe redding van ${p.name}!`),
+                true,
+                'save'
+              );
             } else {
               this.commentary = isHighTip
                 ? `De keeper van ${this.opponent.shortName} tikt 'm nog net over de lat!`
-                : `De keeper van ${this.opponent.shortName} weert de bal naar de flank!`;
-              matchAudio.speakCommentary(`Knappe redding van de doelman!`, false);
+                : this.nextLine('save_away_tip', [
+                    `De keeper van ${this.opponent.shortName} weert de bal naar de flank!`,
+                    `Sterke redding van de ${this.opponent.shortName}-doelman!`,
+                    `Net geen doelpunt! De keeper duikt naar de goede hoek.`,
+                  ]);
+              matchAudio.speakCommentary(
+                matchAudio.pickCommentaryLine('save', this.commentary),
+                true,
+                'save'
+              );
             }
           } else {
             // Catch & Hold in gloved hands, then punt/throw out!
@@ -6209,15 +6305,31 @@ export class MatchEngine3D {
               this.ensureDistinctCoopSeats();
               this.matchCoinsEarned += 8;
               this.showHighlightToast('KLEMVAST!', `${p.name} vangt de bal! +8 Munten`, 'emerald');
-              this.commentary = `WAT EEN REDDING van ${p.name}! Klemvast! Kies richting en trap uit!`;
+              this.commentary = this.nextLine('save_home_catch', [
+                `Klemvast door ${p.name}! Kies richting en trap uit!`,
+                `${p.name} plukt de bal rustig uit de lucht en brengt meteen gevaar weg.`,
+                `Betrouwbare redding van ${p.name}!`,
+              ]);
               matchAudio.playCrowdCheer();
-              matchAudio.speakCommentary(`Wat een wereldredding van ${p.name}!`, true);
+              matchAudio.speakCommentary(
+                matchAudio.pickCommentaryLine('save', `Klemvast van ${p.name}!`),
+                true,
+                'save'
+              );
             } else if (this.is1v1Host()) {
               this.awayControlledPlayer = p;
               this.commentary = `${p.name} vangt de bal klemvast!`;
             } else {
-              this.commentary = `De doelman van ${this.opponent.shortName} pakt de bal klemvast.`;
-              matchAudio.speakCommentary(`De keeper heeft 'm klemvast!`, false);
+              this.commentary = this.nextLine('save_away_catch', [
+                `De doelman van ${this.opponent.shortName} pakt de bal klemvast.`,
+                `Geen goal! De keeper van ${this.opponent.shortName} zit er goed bij.`,
+                `De poging wordt klemvast gepakt door ${this.opponent.shortName}.`,
+              ]);
+              matchAudio.speakCommentary(
+                matchAudio.pickCommentaryLine('save', `De keeper heeft hem klemvast!`),
+                true,
+                'save'
+              );
             }
           }
         }
@@ -6264,9 +6376,13 @@ export class MatchEngine3D {
               if (Math.abs(aimZ) <= GOAL_HALF_Z) this.homeShotsOnTarget++;
               const st = this.playerStatsMap.get(p.id);
               if (st) st.shots++;
-              this.commentary = `WAT EEN KOPBAL van ${p.name}!`;
+              this.lastShotTimestamp = performance.now();
+              this.commentary = this.nextLine('ai_header', [
+                `Kopbal van ${p.name} richting doel!`,
+                `${p.name} duikt knap op bij de eerste paal!`,
+              ]);
               matchAudio.playCrowdCheer();
-              matchAudio.speakCommentary(`Heerlijke kopbal van ${p.name}!`, true);
+              matchAudio.speakCommentary(this.commentary, false, 'shot');
             } else {
               this.awayShots++;
               if (Math.abs(aimZ) <= GOAL_HALF_Z) this.awayShotsOnTarget++;
@@ -7000,8 +7116,12 @@ export class MatchEngine3D {
           matchAudio.playCrowdOoh();
           this.onSendEvent?.({ type: 'post' });
           matchAudio.triggerHaptic(24);
-          this.commentary = 'OOOOH! KNALHARD OP DE PAAL! Wat scheelde dat weinig!';
-          matchAudio.speakCommentary('Ooooh! Op de paal! Ongelooflijk!', true);
+          this.commentary = this.nextLine('post_hit', [
+            'Oh, knalhard op de paal! Wat scheelde dat weinig!',
+            'Knak! Recht op het aluminium!',
+            'Wat een pech, tegen de paal en terug het veld in!',
+          ]);
+          matchAudio.speakCommentary(matchAudio.pickCommentaryLine('post', this.commentary), true, 'post');
         }
       }
     }
@@ -7011,6 +7131,7 @@ export class MatchEngine3D {
         this.handleGoalScored('home');
       } else if (!this.pendingRestart && this.outOfBoundsCooldown <= 0) {
         const isCorner = this.lastTouchTeam === 'away';
+        const recentShot = performance.now() - this.lastShotTimestamp < 2600;
         this.clearPendingCharges();
         this.advantageState = null;
         this.pendingRestart = {
@@ -7024,7 +7145,13 @@ export class MatchEngine3D {
         this.onSendEvent?.({ type: 'whistle', isLong: false });
         this.commentary = isCorner
           ? 'Bal over de achterlijn — hoekschop voor Houthalen!'
-          : `Bal achter de doellijn — doelschop voor ${this.opponent.shortName}.`;
+          : recentShot
+            ? this.nextLine('miss_home', [
+                `Net naast de paal! Doelschop voor ${this.opponent.shortName}.`,
+                `Over het doel! ${this.opponent.shortName} mag hervatten.`,
+                `Voorlangs gemikt, het blijft een doelschop.`,
+              ])
+            : `Bal achter de doellijn — doelschop voor ${this.opponent.shortName}.`;
         this.emitHud(true);
       }
     } else if (this.ballPos.x < -PITCH_HALF_X - BALL_RADIUS * 0.4) {
@@ -7032,6 +7159,7 @@ export class MatchEngine3D {
         this.handleGoalScored('away');
       } else if (!this.pendingRestart && this.outOfBoundsCooldown <= 0) {
         const isCorner = this.lastTouchTeam === 'home';
+        const recentShot = performance.now() - this.lastShotTimestamp < 2600;
         this.clearPendingCharges();
         this.advantageState = null;
         this.pendingRestart = {
@@ -7045,7 +7173,13 @@ export class MatchEngine3D {
         this.onSendEvent?.({ type: 'whistle', isLong: false });
         this.commentary = isCorner
           ? `Bal over de achterlijn — hoekschop voor ${this.opponent.shortName}.`
-          : 'Bal over de doellijn — doelschop voor Houthalen!';
+          : recentShot
+            ? this.nextLine('miss_away', [
+                'Net naast! Houthalen komt goed weg en krijgt de doelschop.',
+                'Over de dwarsligger, geen gevaar! Doelschop voor Houthalen.',
+                'Voorlangs! Doelschop voor Houthalen.',
+              ])
+            : 'Bal over de doellijn — doelschop voor Houthalen!';
         this.emitHud(true);
       }
     } else if (Math.abs(this.ballPos.z) > PITCH_HALF_Z + BALL_RADIUS * 0.35 && !this.pendingRestart && this.outOfBoundsCooldown <= 0) {
