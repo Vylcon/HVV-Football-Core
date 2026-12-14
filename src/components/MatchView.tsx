@@ -960,10 +960,12 @@ export const MatchView: React.FC<MatchViewProps> = ({
   const bench = squad.filter((p) => !starterIds.includes(p.id));
 
   const chargePct = Math.round(scoreboard.shotCharge * 100);
+  const isShotOrLob = scoreboard.chargeAction === 'shot' || scoreboard.chargeLob;
+  const overThreshold = scoreboard.chargeAction === 'shot' ? 0.86 : 0.94;
   const chargeZone =
-    scoreboard.shotCharge > 0.84
+    isShotOrLob && scoreboard.shotCharge > overThreshold
       ? 'over'
-      : scoreboard.shotCharge >= 0.50
+      : scoreboard.shotCharge >= 0.48
         ? 'sweet'
         : 'soft';
 
@@ -1764,10 +1766,10 @@ export const MatchView: React.FC<MatchViewProps> = ({
                       : `${chargePct}%`}
                 </span>
               </div>
-              <div className="relative h-2.5 rounded-full bg-slate-800 overflow-hidden border border-white/10">
-                {/* Sweet spot & Overpower zone markers */}
-                <div className="absolute inset-y-0 left-[50%] w-[34%] bg-[#F4C430]/20 border-l border-r border-white/25" />
-                <div className="absolute inset-y-0 right-0 w-[16%] bg-red-500/25" />
+                <div className="relative h-2.5 rounded-full bg-slate-800 overflow-hidden border border-white/10">
+                  {/* Sweet spot & Overpower zone markers */}
+                  <div className="absolute inset-y-0 left-[48%] w-[38%] bg-[#F4C430]/20 border-l border-r border-white/25" />
+                  {isShotOrLob && <div className="absolute inset-y-0 right-0 w-[14%] bg-red-500/25" />}
                 <div
                   className={`h-full transition-[width] duration-75 ${
                     chargeZone === 'over'

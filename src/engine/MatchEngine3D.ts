@@ -204,6 +204,7 @@ const _cornerBoxPt = new THREE.Vector3();
 const _cornerSpotPt = new THREE.Vector3();
 const _throwSpotPt = new THREE.Vector3();
 const _freeKickPt = new THREE.Vector3();
+const _goalKickSpotPt = new THREE.Vector3();
 const _arcPos = new THREE.Vector3();
 const _arcVel = new THREE.Vector3();
 const _arcSpin = new THREE.Vector3();
@@ -2472,7 +2473,7 @@ export class MatchEngine3D {
       this.guestChargeAcked = false;
       this.activeChargeType = type;
       this.activeChargeLob = isLob || type === 'lob';
-      this.chargeLevel = 0.08;
+      this.chargeLevel = type === 'shot' ? 0.08 : 0.22;
       this.emitHud(true);
       return;
     }
@@ -2553,12 +2554,12 @@ export class MatchEngine3D {
     if (seat === 'local') {
       this.activeChargeType = type;
       this.activeChargeLob = isLob || type === 'lob';
-      this.chargeLevel = 0.08;
+      this.chargeLevel = type === 'shot' ? 0.08 : 0.22;
       this.emitHud(true);
     } else {
       this.remoteChargeType = type;
       this.remoteChargeLob = isLob || type === 'lob';
-      this.remoteChargeLevel = 0.08;
+      this.remoteChargeLevel = type === 'shot' ? 0.08 : 0.22;
     }
   }
 
@@ -2669,8 +2670,8 @@ export class MatchEngine3D {
       this.executeShotOrTackle(power, isLob, p);
     } else if (action === 'pass' || action === 'through') {
       const isThrough = action === 'through';
-      if (distBall > 3.05 && distBall < 4.75 && this.ballPos.y < 2.0) {
-        const queuedPass = { isThrough, isLob, power, timer: 0.44 };
+      if (distBall > 3.25 && distBall < 5.6 && this.ballPos.y < 2.1) {
+        const queuedPass = { isThrough, isLob, power, timer: 0.56 };
         if (seat === 'local') this.pendingPass = queuedPass;
         else this.remotePendingPass = queuedPass;
       } else {
@@ -2680,8 +2681,8 @@ export class MatchEngine3D {
       const inShootingZone = p.x * this.getAttackDir(team) > 11.5 && Math.abs(p.z) < 12.8;
       if (inShootingZone) {
         this.executeShotOrTackle(power, true, p);
-      } else if (distBall > 3.05 && distBall < 4.75 && this.ballPos.y < 2.0) {
-        const queuedPass = { isThrough: true, isLob: true, power, timer: 0.44 };
+      } else if (distBall > 3.25 && distBall < 5.6 && this.ballPos.y < 2.1) {
+        const queuedPass = { isThrough: true, isLob: true, power, timer: 0.56 };
         if (seat === 'local') this.pendingPass = queuedPass;
         else this.remotePendingPass = queuedPass;
       } else {
@@ -3665,12 +3666,12 @@ export class MatchEngine3D {
         const markedPenalty = oppInfo.dist < 1.9 ? -2.8 : 0;
         score = openBonus + forwardWeight - distPenalty + blockPenalty + markedPenalty + dot * 0.45;
       } else {
-        const aimWeight = inMag > 0.16 ? 3.85 : 2.65;
-        const distFit = -Math.abs(dist - idealDist) * 0.042;
+        const aimWeight = inMag > 0.16 ? 4.15 : 2.75;
+        const distFit = -Math.abs(dist - idealDist) * 0.038;
         const forwardBonus = progressX * 0.035;
-        const markAdjust = oppInfo.dist < 1.5 ? -0.55 : 0.25;
-        const blockAdjust = laneBlocked ? -0.55 : 0.25;
-        const gkPenalty = mate.isGK && progressX < 0 ? -1.4 : 0;
+        const markAdjust = oppInfo.dist < 1.5 ? -0.45 : 0.35;
+        const blockAdjust = laneBlocked ? -0.45 : 0.32;
+        const gkPenalty = mate.isGK && progressX < 0 ? (inMag > 0.16 ? -0.85 : -1.4) : 0;
         score = dot * aimWeight + distFit + forwardBonus + markAdjust + blockAdjust + gkPenalty;
       }
 
@@ -3967,8 +3968,8 @@ export class MatchEngine3D {
     }
 
     p.facing = Math.atan2(dirX, dirZ);
-    const norm = THREE.MathUtils.clamp(power / 0.82, 0.22, 1.0);
-    const speed = THREE.MathUtils.lerp(7.4, 12.0, norm);
+    const norm = THREE.MathUtils.clamp(power / 0.74, 0.30, 1.0);
+    const speed = THREE.MathUtils.lerp(8.2, 13.0, norm);
     const vy = 1.4 + norm * 1.3;
 
     this.kickBall(p, dirX * speed, vy, dirZ * speed, 0.78, 'header');
@@ -4119,7 +4120,7 @@ export class MatchEngine3D {
       this.performSlidingTackle(p);
       return;
     }
-    if (distBall > 3.05 || this.ballPos.y >= 1.95) {
+    if (distBall > 3.25 || this.ballPos.y >= 1.95) {
       if (isThrough) {
         this.performSlidingTackle(p);
       } else {
@@ -4140,7 +4141,7 @@ export class MatchEngine3D {
       return;
     }
 
-    const norm = THREE.MathUtils.clamp(power / 0.88, 0.12, 1.0);
+    const norm = THREE.MathUtils.clamp(power / 0.78, 0.24, 1.0);
     const target = this.findBestPassTarget(p, false, norm);
     const inputMag = Math.hypot(rawIn.x, rawIn.z);
     let dirX = inputMag > 0.16 ? rawIn.x / inputMag : Math.sin(p.facing);
@@ -4149,10 +4150,10 @@ export class MatchEngine3D {
     let targetDist = 11.5;
     if (target) {
       const baseDist = Math.hypot(target.x - this.ballPos.x, target.z - this.ballPos.z);
-      const estSpd = THREE.MathUtils.clamp(baseDist * 0.58 + 6.4, 7.8, 14.0);
-      const tFlight = THREE.MathUtils.clamp(baseDist / estSpd, 0.14, 1.25);
-      const leadX = (isThrough ? attackDir * 2.5 : 0) + target.vx * tFlight * 0.52;
-      const leadZ = target.vz * tFlight * 0.52;
+      const estSpd = THREE.MathUtils.clamp(baseDist * 0.62 + 6.8, 8.6, 15.0);
+      const tFlight = THREE.MathUtils.clamp(baseDist / estSpd, 0.14, 1.2);
+      const leadX = (isThrough ? attackDir * 2.5 : 0) + target.vx * tFlight * 0.54;
+      const leadZ = target.vz * tFlight * 0.54;
       const aimX = THREE.MathUtils.clamp(target.x + leadX, -PITCH_HALF_X + 1.0, PITCH_HALF_X - 1.0);
       const aimZ = THREE.MathUtils.clamp(target.z + leadZ, -PITCH_HALF_Z + 1.0, PITCH_HALF_Z - 1.0);
       const dx = aimX - this.ballPos.x;
@@ -4167,18 +4168,18 @@ export class MatchEngine3D {
 
     let speed: number;
     let vy: number;
-    const isLobOver = isLob && power > 0.90;
+    const isLobOver = isLob && power > 0.94;
 
     let isWingSwitch = false;
     let isBackpassToGk = false;
     if (isLobOver) {
-      const excess = (power - 0.90) / 0.10;
-      speed = 11.8 + excess * 2.0;
+      const excess = (power - 0.94) / 0.06;
+      speed = 12.4 + excess * 2.0;
       vy = 9.8 + excess * 1.8;
       this.commentary = `Hoge dieptebal van ${p.name}!`;
     } else if (isLob) {
-      speed = THREE.MathUtils.clamp(5.6 + norm * 5.2 + targetDist * 0.12, 5.8, 11.8);
-      const tFlight = THREE.MathUtils.clamp(targetDist / Math.max(5.2, speed * 0.90), 0.56, 1.72);
+      speed = THREE.MathUtils.clamp(6.4 + norm * 5.6 + targetDist * 0.14, 6.8, 12.8);
+      const tFlight = THREE.MathUtils.clamp(targetDist / Math.max(5.6, speed * 0.90), 0.52, 1.68);
       vy = THREE.MathUtils.clamp(
         (1.48 - this.ballPos.y + 0.5 * 18.5 * tFlight * tFlight) / tFlight,
         5.5,
@@ -4191,10 +4192,11 @@ export class MatchEngine3D {
           : `Fraaie boogpass van ${p.name} op ${target.name}!`
         : `Hoge lobpass van ${p.name}!`;
     } else {
-      // Assisted crisp ground & through pass calibrated cleanly to EA FC tempo
-      const distSpd = THREE.MathUtils.clamp(targetDist * 0.64 + 4.9, 7.4, 13.4);
-      const chargeSpd = THREE.MathUtils.lerp(isThrough ? 8.2 : 7.4, isThrough ? 13.8 : 12.6, norm);
-      speed = target ? THREE.MathUtils.lerp(distSpd, chargeSpd, 0.42) : chargeSpd;
+      // Snappy assisted ground & through pass calibrated for effortless quick taps & crisp driven passes
+      const distSpd = THREE.MathUtils.clamp(targetDist * 0.68 + 5.6, 8.2, 14.8);
+      const chargeSpd = THREE.MathUtils.lerp(isThrough ? 9.6 : 8.6, isThrough ? 15.6 : 14.6, norm);
+      const blendedSpd = THREE.MathUtils.lerp(distSpd, chargeSpd, 0.50);
+      speed = target ? (norm > 0.58 ? Math.max(blendedSpd, chargeSpd * 0.95) : blendedSpd) : chargeSpd;
       vy = isThrough ? 1.15 + norm * 0.85 : 0.34 + norm * 0.40;
       isWingSwitch = Boolean(target && !target.isGK && Math.abs(target.z - p.z) > 8.5);
       isBackpassToGk = Boolean(target && target.isGK);
@@ -5607,7 +5609,8 @@ export class MatchEngine3D {
         this.recordReplaySnapshot();
       }
       if (this.activeChargeType !== 'none') {
-        this.chargeLevel = Math.min(1, this.chargeLevel + dt * 0.88);
+        const rate = this.activeChargeType === 'shot' ? 0.96 : 1.48;
+        this.chargeLevel = Math.min(1, this.chargeLevel + dt * rate);
       }
       const interpAlpha = 1 - Math.exp(-18 * dt);
       this.ballPos.lerp(this.guestTargetBallPos, interpAlpha);
@@ -5802,10 +5805,12 @@ export class MatchEngine3D {
     }
 
     if (this.activeChargeType !== 'none') {
-      this.chargeLevel = Math.min(1, this.chargeLevel + dt * 0.88);
+      const rate = this.activeChargeType === 'shot' ? 0.96 : 1.48;
+      this.chargeLevel = Math.min(1, this.chargeLevel + dt * rate);
     }
     if (this.remoteChargeType !== 'none') {
-      this.remoteChargeLevel = Math.min(1, this.remoteChargeLevel + dt * 0.88);
+      const remoteRate = this.remoteChargeType === 'shot' ? 0.96 : 1.48;
+      this.remoteChargeLevel = Math.min(1, this.remoteChargeLevel + dt * remoteRate);
     }
 
     const isHostMp = this.multiplayerRole === 'host';
@@ -6256,7 +6261,7 @@ export class MatchEngine3D {
       const cpDist = Math.hypot(cp.x - this.ballPos.x, cp.z - this.ballPos.z);
       if (this.pendingPass.timer <= 0 || this.ballPos.y > 2.2) {
         this.pendingPass = null;
-      } else if (cp.touchCooldown <= 0 && cpDist <= 3.05 && this.ballPos.y < 1.95) {
+      } else if (cp.touchCooldown <= 0 && cpDist <= 3.25 && this.ballPos.y < 1.95) {
         const qp = this.pendingPass;
         this.pendingPass = null;
         this.executePlayerPass(qp.power, qp.isThrough, qp.isLob, cp);
@@ -6268,7 +6273,7 @@ export class MatchEngine3D {
       const apDist = Math.hypot(ap.x - this.ballPos.x, ap.z - this.ballPos.z);
       if (this.remotePendingPass.timer <= 0 || this.ballPos.y > 2.2) {
         this.remotePendingPass = null;
-      } else if (ap.touchCooldown <= 0 && apDist <= 3.05 && this.ballPos.y < 1.95) {
+      } else if (ap.touchCooldown <= 0 && apDist <= 3.25 && this.ballPos.y < 1.95) {
         const qp = this.remotePendingPass;
         this.remotePendingPass = null;
         this.executePlayerPass(qp.power, qp.isThrough, qp.isLob, ap);
@@ -8337,6 +8342,16 @@ export class MatchEngine3D {
     }
   }
 
+  private clampCameraInsideBowl(pos: THREE.Vector3): void {
+    // Keep camera strictly inside West/East stands (±33.5 roof / ±35.25 tiers),
+    // North stand (-22.8), and South back wall (+41.7, rising seats from +27.9)
+    pos.x = THREE.MathUtils.clamp(pos.x, -31.5, 31.5);
+    pos.z = THREE.MathUtils.clamp(pos.z, -20.5, 39.2);
+    if (pos.z > 26.8) {
+      pos.y = Math.max(pos.y, 10.2 + (pos.z - 26.8) * 0.58);
+    }
+  }
+
   private updateCamera(dt: number): void {
     const aspect = this.camera.aspect || 1.6;
     const isPortrait = aspect < 0.9;
@@ -8436,12 +8451,13 @@ export class MatchEngine3D {
       this.ensurePointsInSafeFrustum([_throwSpotPt], _camPos, _camTarget, 0.80, -0.56, 0.78);
     } else if (this.setPiece.type === 'goalkick') {
       const signX = this.setPiece.spotX >= 0 ? 1 : -1;
-      const targetX = signX * 14.5;
-      const camHeight = isPortrait ? 14.2 : 11.6;
-      const camZOffset = isPortrait ? 22.4 : 20.0;
-      _camPos.set(signX * 12.0, camHeight, camZOffset);
-      _camTarget.set(targetX, 0.85, 0);
-      this.ensurePointsInSafeFrustum([_visBallPos], _camPos, _camTarget, 0.82, -0.58, 0.78);
+      const targetX = isPortrait ? signX * 20.5 : signX * 15.8;
+      const camHeight = isPortrait ? 15.6 : 11.8;
+      const camZOffset = isPortrait ? 24.8 : 20.4;
+      _camPos.set(isPortrait ? signX * 17.8 : signX * 13.5, camHeight, camZOffset);
+      _camTarget.set(targetX, 0.85, this.setPiece.spotZ * (isPortrait ? 0.25 : 0.2));
+      _goalKickSpotPt.set(this.setPiece.spotX, 0.35, this.setPiece.spotZ);
+      this.ensurePointsInSafeFrustum([_goalKickSpotPt], _camPos, _camTarget, 0.82, -0.58, 0.78);
     } else if (this.setPiece.type === 'freekick') {
       const attackDir = this.getAttackDir(this.setPiece.team);
       const targetGoalX = attackDir * PITCH_HALF_X;
@@ -8561,6 +8577,11 @@ export class MatchEngine3D {
           0.84
         );
       }
+    }
+
+    if (nextPhase === 'none') {
+      this.clampCameraInsideBowl(_camPos);
+      this.clampCameraInsideBowl(this.camera.position);
     }
 
     if (this.cameraShake > 0.002) {
