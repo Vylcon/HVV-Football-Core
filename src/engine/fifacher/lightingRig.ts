@@ -368,6 +368,7 @@ export function createFifacherLighting(
   let contactN = 0;
   function pushPatch(x: number, z: number, r: number, strength: number, exp: number, core: number) {
     if (contactN >= CONTACT_CAP) return;
+    if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(r) || r <= 0) return;
     _m.makeScale(r, 1, r);
     _m.setPosition(x, CONTACT_Y, z);
     contactMesh.setMatrixAt(contactN, _m);
@@ -419,7 +420,9 @@ export function createFifacherLighting(
         }
         void main() {
           float axial = pow(clamp(vUv.y, 0.001, 1.0), 1.6);
-          float edge = pow(max(abs(dot(normalize(vN), normalize(vV))), 0.001), 1.25);
+          vec3 nn = dot(vN, vN) > 1e-6 ? normalize(vN) : vec3(0.0, 1.0, 0.0);
+          vec3 vv = dot(vV, vV) > 1e-6 ? normalize(vV) : vec3(0.0, 0.0, 1.0);
+          float edge = pow(max(abs(dot(nn, vv)), 0.001), 1.25);
           float drift = 0.86 + 0.14 * sin(vUv.x * 18.0 + uTime * 0.35) * sin(vUv.y * 5.0 - uTime * 0.21);
           float hFade = smoothstep(20.0, 32.0, vWY);
           float dFade = smoothstep(45.0, 120.0, vDist);
@@ -536,7 +539,7 @@ export function createFifacherLighting(
           pushPatch(mx, mz, 0.88 + sole * 0.65, 0.28 * g, 1.30, 0.0);
         }
       }
-      if (ballPos) {
+      if (ballPos && Number.isFinite(ballPos.x) && Number.isFinite(ballPos.y) && Number.isFinite(ballPos.z)) {
         const hgt = Math.max(0, ballPos.y - 0.14);
         pushPatch(ballPos.x, ballPos.z, 0.24 + hgt * 0.32, 0.86 / (1 + hgt / 0.50), 1.5, 0.35);
       }

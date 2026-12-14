@@ -2100,6 +2100,11 @@ export const MatchView: React.FC<MatchViewProps> = ({
                       ? 'Eindsignaal'
                       : 'Wedstrijd Gepauzeerd'}
                 </h2>
+                {scoreboard.status === 'halftime' && (
+                  <p className="text-xs font-medium text-sky-300 mt-1">
+                    Na de rust wisselen beide teams van speelhelft en aanvalsrichting.
+                  </p>
+                )}
               </div>
               <div className="text-right font-mono-num text-2xl sm:text-3xl font-bold text-white">
                 {scoreboard.homeScore} - {scoreboard.awayScore}

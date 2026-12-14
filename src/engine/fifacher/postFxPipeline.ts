@@ -51,13 +51,17 @@ const MobileGradeShader = {
 
     void main() {
       vec4 texel = texture2D( tDiffuse, vUv );
-      vec3 col = max( texel.rgb, vec3( 0.0 ) ) * uExposure;
+      vec3 raw = texel.rgb;
+      if ( !( raw.r >= 0.0 && raw.g >= 0.0 && raw.b >= 0.0 ) ) {
+        raw = vec3( 0.0 );
+      }
+      vec3 col = clamp( raw, vec3( 0.0 ), vec3( 100.0 ) ) * uExposure;
       col = pow( max( col, vec3( 1e-4 ) ) * ( 1.0 / 0.16 ), vec3( uContrast ) ) * 0.16;
       float l = luma( col );
       col = max( mix( vec3( l ), col, uSaturation ), vec3( 0.0 ) );
       float d = length( vUv - 0.5 ) * 1.41421356;
       col *= 1.0 - uVignette * smoothstep( 0.50, 1.0, d );
-      gl_FragColor = vec4( clamp( col, vec3( 0.0 ), vec3( 10.0 ) ), texel.a );
+      gl_FragColor = vec4( clamp( col, vec3( 0.0 ), vec3( 10.0 ) ), 1.0 );
     }
   `,
 };
@@ -295,7 +299,7 @@ function makeLensShader(taps: number, isUltra: boolean) {
         float gw = smoothstep( 0.030, 0.095, l ) * ( 0.25 + 0.75 * min( l * 3.0, 1.0 ) );
         float n = hash12( gl_FragCoord.xy + vec2( uGrainSeed * 31.7, uGrainSeed * 17.3 ) );
         col += ( n - 0.5 ) * uGrain * gw;
-        gl_FragColor = vec4( clamp( col, vec3( 0.0 ), vec3( 10.0 ) ), texel.a );
+        gl_FragColor = vec4( clamp( col, vec3( 0.0 ), vec3( 10.0 ) ), 1.0 );
       }
     `,
   };
@@ -357,7 +361,8 @@ export function createFifacherPostFX(
     let verified = false;
 
     const resize = (w: number, h: number) => {
-      if (!healthy) return;
+      if (!healthy || perfBias) return;
+      verified = false;
       composer.setPixelRatio(renderer.getPixelRatio());
       composer.setSize(w, h);
     };
@@ -466,6 +471,7 @@ export function createFifacherPostFX(
 
   const resize = (w: number, h: number) => {
     if (!postFxHealthy) return;
+    verifiedFirstFrame = false;
     const pr = renderer.getPixelRatio();
     composer.setPixelRatio(pr);
     composer.setSize(w, h);
