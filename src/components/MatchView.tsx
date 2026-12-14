@@ -493,6 +493,46 @@ export const MatchView: React.FC<MatchViewProps> = ({
     };
   }, []);
 
+  // Block native mobile long-press magnifying glass (iOS loupe) on canvas, pitch, and hold-buttons
+  useEffect(() => {
+    const root = rootContainerRef.current;
+    if (!root) return;
+
+    const onTouchStart = (e: TouchEvent) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('.touch-scroll-zone')) return;
+      const isHoldGameControl = Boolean(target?.closest('[data-game-hold="true"]'));
+      const isClickableButton = Boolean(target?.closest('button, a, input, textarea'));
+      if (isHoldGameControl || !isClickableButton) {
+        e.preventDefault();
+        window.getSelection?.()?.removeAllRanges?.();
+      }
+      if (!matchAudio.isAudioRunning()) {
+        matchAudio.unlock();
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('.touch-scroll-zone')) return;
+      e.preventDefault();
+    };
+
+    const onSelectStart = (e: Event) => e.preventDefault();
+    const onContextMenu = (e: Event) => e.preventDefault();
+
+    root.addEventListener('touchstart', onTouchStart, { passive: false });
+    root.addEventListener('touchmove', onTouchMove, { passive: false });
+    root.addEventListener('selectstart', onSelectStart);
+    root.addEventListener('contextmenu', onContextMenu);
+    return () => {
+      root.removeEventListener('touchstart', onTouchStart);
+      root.removeEventListener('touchmove', onTouchMove);
+      root.removeEventListener('selectstart', onSelectStart);
+      root.removeEventListener('contextmenu', onContextMenu);
+    };
+  }, []);
+
   useEffect(() => {
     const checkOrientation = () => {
       const portrait = window.innerHeight > window.innerWidth;
@@ -1296,7 +1336,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
         scoreboard.isIntro &&
         !scoreboard.penaltyShootout?.active && (
           <div className="absolute inset-x-0 bottom-2 sm:bottom-5 z-30 px-2.5 sm:px-6 pointer-events-none safe-pb flex justify-center">
-            <div className="pointer-events-auto w-full max-w-3xl max-h-[76dvh] overflow-y-auto rounded-2xl bg-[#070B12]/94 border border-[#F4C430]/80 shadow-2xl p-3 sm:p-5 space-y-2.5 sm:space-y-3">
+            <div className="pointer-events-auto w-full max-w-3xl max-h-[76dvh] overflow-y-auto touch-scroll-zone rounded-2xl bg-[#070B12]/94 border border-[#F4C430]/80 shadow-2xl p-3 sm:p-5 space-y-2.5 sm:space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/15 pb-2">
                 <div className="flex items-center gap-2.5 sm:gap-3">
                   <ClubCrest size={28} />
@@ -1875,6 +1915,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
           {/* Left Thumb: Virtual Analog Joystick */}
           <div
             ref={joystickBaseRef}
+            data-game-hold="true"
             onPointerDown={handleJoystickDown}
             onPointerMove={handleJoystickMove}
             onPointerUp={handleJoystickUp}
@@ -1890,7 +1931,10 @@ export const MatchView: React.FC<MatchViewProps> = ({
           </div>
 
           {/* Right Thumb: 5-Button FIFA Cluster with Power Charge + Swipe-Up Lob + Context LOB/TACKLE */}
-          <div className="absolute bottom-3 right-3 sm:right-6 z-20 flex flex-col items-end gap-1.5 touch-game-zone safe-pb">
+          <div
+            data-game-hold="true"
+            className="absolute bottom-3 right-3 sm:right-6 z-20 flex flex-col items-end gap-1.5 touch-game-zone safe-pb"
+          >
             {chargingBtn !== 'none' && chargingBtn !== 'lob' && (
               <span className="px-2 py-0.5 rounded bg-[#0B1018]/85 border border-sky-400/50 text-[9px] font-bold text-sky-200 tracking-wide">
                 {swipeLobActive ? 'LOB ACTIEF ↗' : '↑ VEEG OMHOOG = LOB'}
@@ -2042,7 +2086,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
 
       {/* Pause / Halftime / Fulltime Overlay (hidden while awaitingKickoff overlay is shown) */}
       {scoreboard.status !== 'playing' && !(awaitingKickoff && scoreboard.status === 'paused') && (
-        <div className="absolute inset-0 z-40 bg-[#0B1018]/92 overflow-y-auto p-4 sm:p-6 safe-pt safe-pb flex items-center justify-center">
+        <div className="absolute inset-0 z-40 bg-[#0B1018]/92 overflow-y-auto touch-scroll-zone p-4 sm:p-6 safe-pt safe-pb flex items-center justify-center">
           <div className="w-full max-w-3xl rounded-2xl bg-[#121A26] border border-slate-700 p-5 sm:p-6 space-y-5 my-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-4">
               <div>

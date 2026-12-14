@@ -22,8 +22,30 @@
     color: #F1F5F9;
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
     overscroll-behavior-y: none;
+    touch-action: manipulation;
   }
+}
+
+html,
+body,
+#root,
+*,
+*::before,
+*::after {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+}
+
+input,
+textarea,
+[contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 
 .font-display {
@@ -39,11 +61,18 @@
   font-variant-numeric: tabular-nums;
 }
 
-.touch-game-zone {
+.touch-game-zone,
+.touch-game-zone * {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+}
+
+.touch-game-zone .touch-scroll-zone,
+.touch-game-zone .touch-scroll-zone * {
+  touch-action: pan-y;
 }
 
 .safe-pt {
