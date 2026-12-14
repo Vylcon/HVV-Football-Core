@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, Modality, Type } from '@google/genai';
 
 interface PlayerConfig {
   token: string;
@@ -129,6 +129,7 @@ interface CommentaryPackPayload {
   miss: string[];
   skill: string[];
   buildup: string[];
+  backpass: string[];
   halftime: string[];
   fulltime: string[];
   penaltyGoal: string[];
@@ -182,12 +183,14 @@ function buildFallbackCommentaryPack(opponentName: string, captainName: string):
       `Prachtig doelpunt voor Houthalen! Zo zuiver afgewerkt voorbij de doelman van ${opponentName}!`,
       `Binnen! Een loepzuivere afwerking die de keeper van ${opponentName} kansloos laat!`,
       `Wat een klassegoal voor Houthalen! De hele bank springt recht langs de zijlijn!`,
+      `Daar is de treffer! Koelbloedig binnengetikt na een schitterende aanval van ${captainName} en co!`,
     ],
     goalAway: [
       `Oei, tegendoelpunt aan de overkant. ${opponentName} profiteert, maar koppen omhoog want de wedstrijd is nog lang!`,
       `Jammer, die bal verdwijnt toch in doel voor ${opponentName}. Houthalen moet meteen reageren.`,
       `Tegenprik van ${opponentName}. Tijd om de rangen weer te sluiten en terug te vechten.`,
       `Even ruimte gelaten achterin en ${opponentName} straft het af. Schouders eronder, het kan nog alle kanten uit!`,
+      `${opponentName} vindt toch een gaatje in de verdediging en scoort tegen.`,
     ],
     save: [
       `Wat een wereldredding van de doelman! Hij zweeft naar de hoek en houdt zijn netten schoon!`,
@@ -195,6 +198,7 @@ function buildFallbackCommentaryPack(opponentName: string, captainName: string):
       `Fenomenale reflex met de vingertoppen! Wat een knappe tussenkomst van de doelman!`,
       `Uitstekend keeperswerk! Hij maakt zich breed in de één-op-één en keert het schot!`,
       `Sublieme redding in de benedenhoek, de doelman houdt zijn elftal recht!`,
+      `Wat een katachtige redding van de doelman, het doelkader blijft ongeschonden!`,
     ],
     post: [
       `Oh, knalhard op de doelpaal! Wat scheelde dat weinig zeg!`,
@@ -208,6 +212,7 @@ function buildFallbackCommentaryPack(opponentName: string, captainName: string):
       `Meteen uitgehaald vanaf de rand van de zestien, oppassen voor de doelman!`,
       `Hij zoekt de vrije ruimte en probeert het met een geplaatst schot!`,
       `Knappe draai rond zijn tegenstander en meteen gevuurd richting doel!`,
+      `Lage schuiver naar de verste hoek, daar zit heel wat kracht achter!`,
     ],
     corner: [
       `Hoekschop! De koppers schuiven mee de zestien meter in, spanning voor doel!`,
@@ -246,10 +251,18 @@ function buildFallbackCommentaryPack(opponentName: string, captainName: string):
       `Wat een balcontrole in volle sprint, technisch heel verfijnd opgelost!`,
     ],
     buildup: [
-      `Prachtige steekpass door het hart van de verdediging, heel knap gezien!`,
-      `Vlot combinatiespel van Houthalen, ze vinden elkaar blindelings op het middenveld!`,
-      `Scherpe opening over de vleugel, zo creëer je meteen diepgang!`,
-      `Verzorgde opbouw van achteruit met een knappe één-twee combinatie!`,
+      `Heerlijk driehoekje op het middenveld, de bal gaat vlot van voet tot voet!`,
+      `Schitterende flankwissel naar de overkant, daar ligt meteen heel veel ruimte!`,
+      `Korte tikjes op één tijd, wat een verzorgd combinatiespel van Houthalen!`,
+      `Prachtige steekpass dwars door het hart van de verdediging, heel knap gezien!`,
+      `Vlotte korte passcombinatie met ${captainName}, ze spelen zich knap onder de druk uit!`,
+      `Verzorgde opbouw van achteruit met een zuivere één-twee op de flank!`,
+    ],
+    backpass: [
+      `Rustig teruggespeeld op de eigen doelman, zo bouwen ze opnieuw op van achteruit.`,
+      `Even achteruit naar de keeper om de rust in de ploeg te houden.`,
+      `De verdediger kiest voor zekerheid en speelt de bal proper terug naar zijn doelman.`,
+      `Kalm balbezit achterin, de doelman neemt de terugspeelbal rustig aan en zoekt een aanspeelpunt.`,
     ],
     halftime: [
       `De scheidsrechter fluit voor de rust! Tijd om even op adem te komen en tactisch bij te sturen.`,
@@ -274,6 +287,116 @@ function buildFallbackCommentaryPack(opponentName: string, captainName: string):
       `Klemvast gestopt! Wat een zenuwslopende redding op deze strafschop!`,
     ],
   };
+}
+
+const FLEMISH_LIVE_SYSTEM_INSTRUCTION = `Je bent Peter Vandenbempt, een geboren en getogen Belgische Vlaming uit Vlaams-Brabant en de vaste voetbalcommentator van VRT Sporza in België.
+Spreek UITSLUITEND in verzorgd Belgisch-Nederlands (VRT-Vlaams / Sporza), NOOIT Hollands of Amsterdams/Randstad-Nederlands!
+KRITIEKE UITSPRAAKREGELS:
+1. ZACHTE G: Spreek elke 'g' en 'ch' altijd zacht en palataal uit zoals in Vlaams-Brabant, Oost-Vlaanderen en Antwerpen — NOOIT een harde schrapende Hollandse g.
+2. ZUIVERE KLINKERS: 'ee' en 'oo' zijn zuivere vlakke Belgische klinkers zonder Hollandse tweeklank. 'ij' en 'ui' klinken zacht Vlaams.
+3. R-KLANK: Gebruik een zachte Vlaamse r, nooit de dikke Hollandse Gooise r.
+4. ZINSMELODIE: Warme, meeslepende Sporza tv-stem met natuurlijke Belgische intonatie.
+Spreek UITSLUITEND de gevraagde commentaarzin in, zonder groet of extra tekst.`;
+
+const FLEMISH_VOICE_NAME = 'Schedar';
+
+async function generateLiveFlemishPcm(
+  client: GoogleGenAI,
+  text: string,
+  hype: 'peak' | 'high' | 'normal',
+  onChunk?: (pcmChunk: Buffer) => void
+): Promise<Buffer | null> {
+  const tone =
+    hype === 'peak'
+      ? 'zeer enthousiaste, opgewonden Vlaamse Sporza goal-commentator'
+      : hype === 'high'
+        ? 'scherpe, meeslepende Vlaamse Sporza live sportcommentator'
+        : 'warme, rustige en verzorgde Vlaamse VRT/Sporza voetbalcommentator';
+
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let settled = false;
+    let sessionRef: Awaited<ReturnType<typeof client.live.connect>> | null = null;
+    const finish = (buf: Buffer | null) => {
+      if (settled) return;
+      settled = true;
+      try {
+        sessionRef?.close();
+      } catch {
+        // ignore
+      }
+      resolve(buf);
+    };
+
+    const timer = setTimeout(() => {
+      const combined = chunks.length > 0 ? Buffer.concat(chunks) : null;
+      finish(combined && combined.length > 1000 ? combined : null);
+    }, 10500);
+
+    client.live
+      .connect({
+        model: 'gemini-4-live',
+        config: {
+          responseModalities: [Modality.AUDIO],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: FLEMISH_VOICE_NAME },
+            },
+          },
+          systemInstruction: FLEMISH_LIVE_SYSTEM_INSTRUCTION,
+        },
+        callbacks: {
+          onmessage(m) {
+            const parts = m.serverContent?.modelTurn?.parts || [];
+            for (const part of parts) {
+              const b64 = part?.inlineData?.data;
+              if (!b64) continue;
+              const raw = stripRiffHeaderIfPresent(Buffer.from(b64, 'base64'));
+              if (raw.length === 0) continue;
+              chunks.push(raw);
+              onChunk?.(raw);
+            }
+            if (m.serverContent?.turnComplete) {
+              clearTimeout(timer);
+              const combined = Buffer.concat(chunks);
+              finish(combined.length > 1000 ? combined : null);
+            }
+          },
+          onerror() {
+            clearTimeout(timer);
+            finish(null);
+          },
+        },
+      })
+      .then((session) => {
+        if (settled) {
+          try {
+            session.close();
+          } catch {
+            // ignore
+          }
+          return;
+        }
+        sessionRef = session;
+        session.sendClientContent({
+          turns: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `Stijl: ${tone}. Spreek exact deze ene zin uit in verzorgd Belgisch Vlaams met zachte g: "${text}"`,
+                },
+              ],
+            },
+          ],
+          turnComplete: true,
+        });
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        finish(null);
+      });
+  });
 }
 
 const rooms = new Map<string, RoomRecord>();
@@ -418,7 +541,7 @@ async function startServer(): Promise<void> {
               role: 'user',
               parts: [
                 {
-                  text: `Je bent een enthousiaste, professionele Vlaamse Sporza tv-voetbalcommentator (stijl Peter Vandenbempt / Filip Joos). Schrijf 4 tot 5 gevarieerde, levendige commentaarzinnen per categorie (maximaal 14 woorden per zin) voor K. Houthalen VV U12 (kapitein ${captainName}) tegen ${opponentName} in het Mijnstadion. Gebruik verzorgd, meeslepend Belgisch Nederlands (VRT/Sporza-taal, géén regionaal Limburgs dialect en géén Hollands-Nederlands). Belangrijk: schrijf bij categorie 'shot', 'miss', 'save', 'post', 'tackle', 'foul', 'buildup' of 'skill' NOOIT dat het een goal of doelpunt is.`,
+                  text: `Je bent een enthousiaste, professionele Vlaamse Sporza tv-voetbalcommentator (stijl Peter Vandenbempt / Filip Joos). Schrijf 5 gevarieerde, levendige commentaarzinnen per categorie (maximaal 14 woorden per zin) voor K. Houthalen VV U12 (kapitein ${captainName}) tegen ${opponentName} in het Mijnstadion. Gebruik verzorgd, meeslepend Belgisch Nederlands (VRT/Sporza-taal, géén regionaal Limburgs dialect en géén Hollands-Nederlands). Vooral bij 'buildup' veel variatie over korte passes, driehoekjes en flankwissels; bij 'backpass' rustig terugspelen op de eigen doelman (géén redding). Belangrijk: schrijf bij categorie 'backpass', 'shot', 'miss', 'save', 'post', 'tackle', 'foul', 'buildup' of 'skill' NOOIT dat het een goal of doelpunt is.`,
                 },
               ],
             },
@@ -441,6 +564,7 @@ async function startServer(): Promise<void> {
                 miss: { type: Type.ARRAY, items: { type: Type.STRING } },
                 skill: { type: Type.ARRAY, items: { type: Type.STRING } },
                 buildup: { type: Type.ARRAY, items: { type: Type.STRING } },
+                backpass: { type: Type.ARRAY, items: { type: Type.STRING } },
                 halftime: { type: Type.ARRAY, items: { type: Type.STRING } },
                 fulltime: { type: Type.ARRAY, items: { type: Type.STRING } },
                 penaltyGoal: { type: Type.ARRAY, items: { type: Type.STRING } },
@@ -460,6 +584,7 @@ async function startServer(): Promise<void> {
                 'miss',
                 'skill',
                 'buildup',
+                'backpass',
                 'halftime',
                 'fulltime',
                 'penaltyGoal',
@@ -475,18 +600,19 @@ async function startServer(): Promise<void> {
       const parsed = JSON.parse(rawJson) as Partial<CommentaryPackPayload>;
       const pack: CommentaryPackPayload = {
         intro: parsed.intro?.length ? parsed.intro.slice(0, 5) : fallback.intro,
-        goalHome: parsed.goalHome?.length ? parsed.goalHome.slice(0, 5) : fallback.goalHome,
+        goalHome: parsed.goalHome?.length ? parsed.goalHome.slice(0, 6) : fallback.goalHome,
         goalAway: parsed.goalAway?.length ? parsed.goalAway.slice(0, 5) : fallback.goalAway,
-        save: parsed.save?.length ? parsed.save.slice(0, 5) : fallback.save,
+        save: parsed.save?.length ? parsed.save.slice(0, 6) : fallback.save,
         post: parsed.post?.length ? parsed.post.slice(0, 5) : fallback.post,
-        shot: parsed.shot?.length ? parsed.shot.slice(0, 5) : fallback.shot,
+        shot: parsed.shot?.length ? parsed.shot.slice(0, 6) : fallback.shot,
         corner: parsed.corner?.length ? parsed.corner.slice(0, 5) : fallback.corner,
         freekick: parsed.freekick?.length ? parsed.freekick.slice(0, 5) : fallback.freekick,
         tackle: parsed.tackle?.length ? parsed.tackle.slice(0, 5) : fallback.tackle,
         foul: parsed.foul?.length ? parsed.foul.slice(0, 5) : fallback.foul,
         miss: parsed.miss?.length ? parsed.miss.slice(0, 5) : fallback.miss,
         skill: parsed.skill?.length ? parsed.skill.slice(0, 5) : fallback.skill,
-        buildup: parsed.buildup?.length ? parsed.buildup.slice(0, 5) : fallback.buildup,
+        buildup: parsed.buildup?.length ? parsed.buildup.slice(0, 6) : fallback.buildup,
+        backpass: parsed.backpass?.length ? parsed.backpass.slice(0, 5) : fallback.backpass,
         halftime: parsed.halftime?.length ? parsed.halftime.slice(0, 4) : fallback.halftime,
         fulltime: parsed.fulltime?.length ? parsed.fulltime.slice(0, 4) : fallback.fulltime,
         penaltyGoal: parsed.penaltyGoal?.length ? parsed.penaltyGoal.slice(0, 5) : fallback.penaltyGoal,
@@ -518,7 +644,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const cacheKey = `pcm-v7:${hype}:${rawText}`;
+    const cacheKey = `pcm-v8:${hype}:${rawText}`;
     const cachedPcm = getDiskCachedPcm(cacheKey);
     if (cachedPcm) {
       res.setHeader('Content-Type', 'application/octet-stream');
@@ -530,14 +656,14 @@ async function startServer(): Promise<void> {
 
     const styleDirection =
       hype === 'peak'
-        ? 'Enthousiaste Vlaamse Sporza tv-voetbalcommentator (stijl Peter Vandenbempt), verzorgd Belgisch Nederlands met warme zachte g, nooit een harde Nederlandse g'
+        ? 'Enthousiaste Belgische VRT Sporza tv-voetbalcommentator (stijl Peter Vandenbempt), verzorgd Belgisch Vlaams met zachte palatale g en Belgische intonatie, nooit Hollands'
         : hype === 'high'
-          ? 'Scherpe Vlaamse Sporza live sportcommentator, verzorgd Belgisch Nederlands met zachte g en Belgische intonatie, nooit Hollands'
-          : 'Warme Vlaamse VRT/Sporza voetbaljournalist, verzorgd Belgisch Nederlands met zachte g en vlotte natuurlijke tv-stem, nooit Hollands';
+          ? 'Scherpe Belgische VRT Sporza live sportcommentator, verzorgd Vlaams met zachte g en Belgische klinkers, nooit Hollands'
+          : 'Warme Belgische VRT Sporza voetbaljournalist, verzorgd Vlaams met zachte g en vlotte Belgische tv-stem, nooit Hollands';
 
     const attemptModels = [
-      { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Charon' },
-      { model: 'gemini-3.8-flash-tts', voiceName: 'Charon' },
+      { model: 'gemini-3.8-flash-lite-tts', voiceName: FLEMISH_VOICE_NAME },
+      { model: 'gemini-3.8-flash-tts', voiceName: FLEMISH_VOICE_NAME },
     ];
 
     let clientClosed = false;
@@ -632,6 +758,30 @@ async function startServer(): Promise<void> {
       }
     }
 
+    // Authentic Flemish fallback via gemini-4-live (Schedar + VRT Sporza pronunciation rules)
+    if (!clientClosed && !res.headersSent) {
+      let liveHeadersSent = false;
+      const livePcm = await generateLiveFlemishPcm(ttsAi, rawText, hype, (chunk) => {
+        if (clientClosed) return;
+        if (!liveHeadersSent) {
+          res.status(200);
+          res.setHeader('Content-Type', 'application/octet-stream');
+          res.setHeader('X-Audio-Sample-Rate', '24000');
+          res.setHeader('Cache-Control', 'no-store');
+          res.flushHeaders?.();
+          liveHeadersSent = true;
+        }
+        res.write(chunk);
+      });
+      if (liveHeadersSent) {
+        res.end();
+        if (livePcm && !clientClosed) {
+          saveDiskCachedPcm(cacheKey, livePcm);
+        }
+        return;
+      }
+    }
+
     if (!res.headersSent) {
       res.status(lastStatus).json({ error: 'TTS_STREAM_FAILED', status: lastStatus });
     }
@@ -651,7 +801,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const cacheKey = `pcm-v7:${hype}:${rawText}`;
+    const cacheKey = `pcm-v8:${hype}:${rawText}`;
     const cachedPcm = getDiskCachedPcm(cacheKey);
     if (cachedPcm) {
       res.setHeader('Content-Type', 'audio/wav');
@@ -662,10 +812,10 @@ async function startServer(): Promise<void> {
 
     const styleDirection =
       hype === 'peak'
-        ? 'Enthousiaste Vlaamse Sporza tv-voetbalcommentator (stijl Peter Vandenbempt), verzorgd Belgisch Nederlands met warme zachte g, nooit een harde Nederlandse g'
+        ? 'Enthousiaste Belgische VRT Sporza tv-voetbalcommentator (stijl Peter Vandenbempt), verzorgd Belgisch Vlaams met zachte palatale g en Belgische intonatie, nooit Hollands'
         : hype === 'high'
-          ? 'Scherpe Vlaamse Sporza live sportcommentator, verzorgd Belgisch Nederlands met zachte g en Belgische intonatie, nooit Hollands'
-          : 'Warme Vlaamse VRT/Sporza voetbaljournalist, verzorgd Belgisch Nederlands met zachte g en vlotte natuurlijke tv-stem, nooit Hollands';
+          ? 'Scherpe Belgische VRT Sporza live sportcommentator, verzorgd Vlaams met zachte g en Belgische klinkers, nooit Hollands'
+          : 'Warme Belgische VRT Sporza voetbaljournalist, verzorgd Vlaams met zachte g en vlotte Belgische tv-stem, nooit Hollands';
 
     const extractAudioBase64 = (response: Awaited<ReturnType<typeof ttsAi.models.generateContent>>): string | null => {
       const parts = response.candidates?.[0]?.content?.parts || [];
@@ -678,8 +828,8 @@ async function startServer(): Promise<void> {
     };
 
     const attemptModels: Array<{ model: string; voiceName: string; useMetadata: boolean }> = [
-      { model: 'gemini-3.8-flash-lite-tts', voiceName: 'Charon', useMetadata: true },
-      { model: 'gemini-3.8-flash-tts', voiceName: 'Charon', useMetadata: true },
+      { model: 'gemini-3.8-flash-lite-tts', voiceName: FLEMISH_VOICE_NAME, useMetadata: true },
+      { model: 'gemini-3.8-flash-tts', voiceName: FLEMISH_VOICE_NAME, useMetadata: true },
     ];
 
     let lastStatus = 502;
@@ -758,6 +908,16 @@ async function startServer(): Promise<void> {
           console.warn('Gemini TTS commentary attempt failed:', lastDetail);
         }
       }
+    }
+
+    // Authentic Flemish fallback via gemini-4-live (Schedar + VRT Sporza pronunciation rules)
+    const livePcm = await generateLiveFlemishPcm(ttsAi, rawText, hype);
+    if (livePcm) {
+      saveDiskCachedPcm(cacheKey, livePcm);
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.send(pcmToWav(livePcm));
+      return;
     }
 
     res.status(lastStatus).json({ error: 'TTS_FAILED', status: lastStatus, detail: lastDetail });
