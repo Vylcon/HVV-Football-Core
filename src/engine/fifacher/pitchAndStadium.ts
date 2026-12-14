@@ -4,6 +4,7 @@ import {
   clamp,
   forEachSeat,
   GOAL_DIMS,
+  GraphicsQualityTier,
   lerp,
   makeCanvasTexture,
   makeRng,
@@ -612,10 +613,12 @@ export interface PitchController {
 export function createFifacherPitch(
   scene: THREE.Scene,
   maxAniso: number,
-  isSoftwareGl: boolean
+  qualityTier: GraphicsQualityTier
 ): PitchController {
   const rng = makeRng(0x24029e37);
-  const hi = !isSoftwareGl;
+  const hi = qualityTier !== 'software';
+  const mobile = qualityTier === 'mobile60';
+  const ultra = qualityTier === 'ultra';
   const group = new THREE.Group();
   group.name = 'fifacher_pitch';
 
@@ -629,14 +632,14 @@ export function createFifacherPitch(
     anisotropy: Math.min(8, maxAniso),
   });
 
-  const texW = hi ? 1536 : 768;
+  const texW = !hi ? 768 : mobile ? 1024 : 1536;
   const texH = Math.round((texW * FIELD_D) / FIELD_W / 2) * 2;
   const grassTex = makeCanvasTexture(texW, texH, (g, W, H) => drawGrassAlbedo(g, W, H, rng, hi), {
     anisotropy: Math.min(16, maxAniso),
     wrap: THREE.ClampToEdgeWrapping,
   });
 
-  const rw = hi ? 768 : 384;
+  const rw = !hi ? 384 : mobile ? 512 : 768;
   const rh = Math.round((rw * FIELD_D) / FIELD_W / 2) * 2;
   const roughTex = makeCanvasTexture(rw, rh, (g, W, H) => drawGrassRoughness(g, W, H, rng), {
     colorSpace: THREE.NoColorSpace,
@@ -690,7 +693,7 @@ export function createFifacherPitch(
     tuftGeo.setAttribute('aTip', new THREE.BufferAttribute(tHgt, 1));
     tuftGeo.setIndex([0, 1, 2, 3, 4, 5]);
 
-    const TUFT_COUNT = 16000;
+    const TUFT_COUNT = ultra ? 18000 : qualityTier === 'balanced' ? 11000 : 4500;
     const tuftCol = new Float32Array(TUFT_COUNT * 3);
     const tuftPhase = new Float32Array(TUFT_COUNT);
     const dummy = new THREE.Object3D();
@@ -1035,7 +1038,7 @@ export function createFifacherPitch(
 
     const frame = new THREE.Mesh(mergeAll(white), frameMat);
     frame.name = `goalFrame${sign > 0 ? 'E' : 'W'}`;
-    frame.castShadow = !isSoftwareGl;
+    frame.castShadow = hi;
     frame.receiveShadow = true;
     group.add(frame);
     white.forEach((g) => g.dispose());
@@ -1084,7 +1087,7 @@ export function createFifacherPitch(
     const net = new THREE.Mesh(netGeo, netMat);
     net.name = `goalNet${sign > 0 ? 'E' : 'W'}`;
     net.renderOrder = 4;
-    net.castShadow = !isSoftwareGl;
+    net.castShadow = hi;
     net.customDepthMaterial = netDepthMat;
     group.add(net);
     netRipples.push({
@@ -1138,7 +1141,7 @@ export function createFifacherPitch(
     }
   }
   const poles = new THREE.Mesh(mergeAll(poleParts), poleMat);
-  poles.castShadow = !isSoftwareGl;
+  poles.castShadow = hi;
   group.add(poles);
   poleParts.forEach((g) => g.dispose());
   clothBase.dispose();
@@ -1823,13 +1826,13 @@ export interface StadiumController {
 export function createFifacherStadium(
   scene: THREE.Scene,
   renderer: THREE.WebGLRenderer,
-  isSoftwareGl: boolean,
+  qualityTier: GraphicsQualityTier,
   opponentName: string,
   opponentShort: string,
   opponentPrimaryHex: string
 ): StadiumController {
   const rng = makeRng(0x2402cafe);
-  const low = isSoftwareGl;
+  const low = qualityTier === 'software';
   const group = new THREE.Group();
   group.name = 'fifacher_stadium';
 
@@ -2513,7 +2516,7 @@ export function createFifacherStadium(
     seatAttr[i * 4 + 2] = band.b;
     seatAttr[i * 4 + 3] = light;
 
-    const stride = low ? 4 : 2;
+    const stride = low ? 4 : qualityTier === 'mobile60' ? 3 : 2;
     if (occupied && s.pos.distanceToSquared(new THREE.Vector3(0, 0, 0)) > 10 && i % stride === 0) {
       specTargets.push(s);
     }

@@ -167,6 +167,9 @@ export interface LiveScoreboardState {
   introSecondsLeft: number;
   penaltyShootout: PenaltyShootoutState | null;
   motmPlayer?: PlayerMatchStat | null;
+  pendingRestartKind?: 'corner' | 'goalkick' | 'throwin' | null;
+  pendingRestartTeam?: 'home' | 'away' | null;
+  lastShotSpeedKmh?: number;
   multiplayerRole?: MultiplayerRole | null;
   multiplayerMode?: MultiplayerMode | null;
   awayControlledName?: string;
@@ -270,6 +273,9 @@ export interface MultiplayerSnapshot {
   ht?: TeamTactic;
   at?: TeamTactic;
   intr?: number;
+  prK?: 'corner' | 'goalkick' | 'throwin' | null;
+  prT?: 'home' | 'away';
+  lss?: number;
   csa?: { ax: number; az: number; ch: number; lb: boolean; t: 'corner' | 'freekick' } | null;
   pen?: PenaltyShootoutState | null;
   pl: MultiplayerSnapshotPlayer[];

@@ -5,7 +5,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
-import { clamp } from './fifacherUtils';
+import { clamp, GraphicsQualityTier } from './fifacherUtils';
 
 const CopyShader = {
   uniforms: { tDiffuse: { value: null } },
@@ -20,6 +20,45 @@ const CopyShader = {
     uniform sampler2D tDiffuse;
     varying vec2 vUv;
     void main() { gl_FragColor = texture2D( tDiffuse, vUv ); }
+  `,
+};
+
+const MobileGradeShader = {
+  name: 'MobileBroadcastGradeShader',
+  uniforms: {
+    tDiffuse: { value: null },
+    uExposure: { value: 1.06 },
+    uContrast: { value: 1.12 },
+    uSaturation: { value: 1.16 },
+    uVignette: { value: 0.14 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uExposure;
+    uniform float uContrast;
+    uniform float uSaturation;
+    uniform float uVignette;
+    varying vec2 vUv;
+
+    float luma( vec3 c ) { return dot( c, vec3( 0.2126, 0.7152, 0.0722 ) ); }
+
+    void main() {
+      vec4 texel = texture2D( tDiffuse, vUv );
+      vec3 col = max( texel.rgb, vec3( 0.0 ) ) * uExposure;
+      col = pow( max( col, vec3( 1e-4 ) ) * ( 1.0 / 0.16 ), vec3( uContrast ) ) * 0.16;
+      float l = luma( col );
+      col = max( mix( vec3( l ), col, uSaturation ), vec3( 0.0 ) );
+      float d = length( vUv - 0.5 ) * 1.41421356;
+      col *= 1.0 - uVignette * smoothstep( 0.50, 1.0, d );
+      gl_FragColor = vec4( clamp( col, vec3( 0.0 ), vec3( 10.0 ) ), texel.a );
+    }
   `,
 };
 
@@ -70,7 +109,7 @@ class SceneDepthPass extends RenderPass {
   }
 }
 
-function makeLensShader(taps: number) {
+function makeLensShader(taps: number, isUltra: boolean) {
   return {
     name: 'BroadcastLensShader',
     defines: { DOF_TAPS: taps },
@@ -84,29 +123,29 @@ function makeLensShader(taps: number) {
       uTanHalf: { value: new THREE.Vector2(0.4, 0.3) },
       uCamY: { value: 11.0 },
       uCamRowY: { value: new THREE.Vector3(0, 1, 0) },
-      uDof: { value: 0.42 },
+      uDof: { value: isUltra ? 0.44 : 0.38 },
       uFocusFallback: { value: 38.0 },
       uFarRange: { value: 1.55 },
       uNearRange: { value: 3.60 },
-      uFarMax: { value: 0.55 },
-      uNearMax: { value: 0.25 },
-      uMaxRadius: { value: 1.45 },
-      uHaze: { value: 0.34 },
+      uFarMax: { value: 0.52 },
+      uNearMax: { value: 0.24 },
+      uMaxRadius: { value: isUltra ? 1.48 : 1.35 },
+      uHaze: { value: 0.32 },
       uHazeStart: { value: 38.0 },
-      uHazeDensity: { value: 0.0034 },
+      uHazeDensity: { value: 0.0032 },
       uHazeY: { value: new THREE.Vector2(8.0, 32.0) },
       uHazeColor: { value: new THREE.Vector3(0.062, 0.070, 0.086) },
       uExposure: { value: 1.09 },
       uPivot: { value: 0.16 },
-      uContrast: { value: 1.14 },
-      uToe: { value: 0.28 },
+      uContrast: { value: isUltra ? 1.16 : 1.14 },
+      uToe: { value: 0.27 },
       uToeRange: { value: 0.12 },
-      uHiGain: { value: 0.14 },
+      uHiGain: { value: isUltra ? 0.16 : 0.14 },
       uHiKnee: { value: new THREE.Vector2(0.42, 1.12) },
-      uSaturation: { value: 1.16 },
+      uSaturation: { value: isUltra ? 1.18 : 1.16 },
       uShadowTint: { value: new THREE.Vector3(0.925, 0.965, 1.045) },
-      uVignette: { value: 0.18 },
-      uGrain: { value: 0.0028 },
+      uVignette: { value: isUltra ? 0.17 : 0.16 },
+      uGrain: { value: isUltra ? 0.0024 : 0.0026 },
       uGrainSeed: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
@@ -265,6 +304,7 @@ function makeLensShader(taps: number) {
 export interface PostFxController {
   render(dt: number): void;
   resize(w: number, h: number): void;
+  setDynamicPerfBias(lowPerf: boolean): void;
   dispose(): void;
 }
 
@@ -272,7 +312,7 @@ export function createFifacherPostFX(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
   camera: THREE.PerspectiveCamera,
-  isSoftwareGl: boolean
+  qualityTier: GraphicsQualityTier
 ): PostFxController {
   // Software WebGL or non-WebGL2 devices render directly for guaranteed visibility and smooth FPS
   const isWebGL2 = renderer.capabilities.isWebGL2;
@@ -281,12 +321,13 @@ export function createFifacherPostFX(
     (renderer.extensions.has('EXT_color_buffer_float') ||
       renderer.extensions.has('EXT_color_buffer_half_float'));
 
-  if (isSoftwareGl || !isWebGL2 || !supportsHalfFloat) {
+  if (qualityTier === 'software' || !isWebGL2 || !supportsHalfFloat) {
     return {
       render() {
         renderer.render(scene, camera);
       },
       resize() {},
+      setDynamicPerfBias() {},
       dispose() {},
     };
   }
@@ -295,6 +336,70 @@ export function createFifacherPostFX(
   const pixelRatio = renderer.getPixelRatio();
   const pw = Math.max(1, Math.floor(size.x * pixelRatio));
   const ph = Math.max(1, Math.floor(size.y * pixelRatio));
+
+  // Lightweight 60fps mobile path: no depth copy, no multi-mip bloom — crisp broadcast grade + OutputPass
+  if (qualityTier === 'mobile60') {
+    const mobileTarget = new THREE.WebGLRenderTarget(pw, ph, {
+      type: THREE.HalfFloatType,
+      samples: 0,
+      stencilBuffer: false,
+    });
+    const composer = new EffectComposer(renderer, mobileTarget);
+    const renderPass = new RenderPass(scene, camera);
+    composer.addPass(renderPass);
+    const gradePass = new ShaderPass(MobileGradeShader);
+    composer.addPass(gradePass);
+    composer.addPass(new OutputPass());
+    composer.setSize(size.x, size.y);
+
+    let healthy = true;
+    let perfBias = false;
+    let verified = false;
+
+    const resize = (w: number, h: number) => {
+      if (!healthy) return;
+      composer.setPixelRatio(renderer.getPixelRatio());
+      composer.setSize(w, h);
+    };
+    resize(size.x, size.y);
+
+    return {
+      render() {
+        if (!healthy || perfBias) {
+          renderer.setRenderTarget(null);
+          renderer.render(scene, camera);
+          return;
+        }
+        try {
+          composer.render();
+          if (!verified) {
+            verified = true;
+            const gl = renderer.getContext();
+            if (gl.getError() !== gl.NO_ERROR) {
+              healthy = false;
+              renderer.setRenderTarget(null);
+              renderer.render(scene, camera);
+            }
+          }
+        } catch {
+          healthy = false;
+          renderer.setRenderTarget(null);
+          renderer.render(scene, camera);
+        }
+      },
+      resize,
+      setDynamicPerfBias(lowPerf: boolean) {
+        perfBias = lowPerf;
+      },
+      dispose() {
+        mobileTarget.dispose();
+        renderPass.dispose();
+        composer.dispose();
+      },
+    };
+  }
+
+  const isUltra = qualityTier === 'ultra';
 
   // Do NOT attach a single-sample DepthTexture to a multisampled FBO on WebGL2,
   // because some drivers (Safari/Metal/mobile ANGLE) flag FRAMEBUFFER_INCOMPLETE_MULTISAMPLE
@@ -315,14 +420,19 @@ export function createFifacherPostFX(
   const renderPass = new SceneDepthPass(scene, camera, sceneTarget);
   composer.addPass(renderPass);
 
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(pw, ph), 0.15, 0.38, 0.98);
+  const bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(pw, ph),
+    isUltra ? 0.16 : 0.14,
+    0.36,
+    0.96
+  );
   const highPassUniforms = bloomPass.highPassUniforms as Record<string, { value: number }> | undefined;
   if (highPassUniforms?.smoothWidth) {
     highPassUniforms.smoothWidth.value = 0.12;
   }
   composer.addPass(bloomPass);
 
-  const lensShader = makeLensShader(6);
+  const lensShader = makeLensShader(isUltra ? 8 : 6, isUltra);
   const gradePass = new ShaderPass(lensShader);
   const gu = gradePass.uniforms;
   gu.tDepth.value = sceneTarget.depthTexture;
@@ -334,7 +444,9 @@ export function createFifacherPostFX(
   let timeAcc = 0;
   let avgDt = 1 / 60;
   let postFxHealthy = true;
+  let perfBias = false;
   let verifiedFirstFrame = false;
+  const baseDof = isUltra ? 0.44 : 0.38;
 
   const syncCamera = () => {
     const e = camera.projectionMatrix.elements;
@@ -376,8 +488,10 @@ export function createFifacherPostFX(
       if (dt > 0 && dt < 0.2) {
         avgDt = avgDt * 0.92 + dt * 0.08;
       }
-      // Automatically ease off DOF blur if GPU takes > 24ms/frame so player motion never stutters
-      gu.uDof.value = avgDt > 0.024 ? 0.0 : 0.42;
+      // Ease off DOF blur and bloom if GPU exceeds frame budget so player motion stays silky smooth
+      const easeOff = perfBias || avgDt > 0.022;
+      gu.uDof.value = easeOff ? 0.0 : baseDof;
+      bloomPass.enabled = !perfBias && avgDt <= 0.026;
       gu.uGrainSeed.value = Math.floor(timeAcc * 60) % 64;
       syncCamera();
       try {
@@ -399,6 +513,9 @@ export function createFifacherPostFX(
       }
     },
     resize,
+    setDynamicPerfBias(lowPerf: boolean) {
+      perfBias = lowPerf;
+    },
     dispose() {
       sceneTarget.depthTexture?.dispose();
       sceneTarget.dispose();

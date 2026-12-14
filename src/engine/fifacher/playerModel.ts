@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   clamp,
   damp,
+  GraphicsQualityTier,
   gs,
   lerp,
   makeCanvasTexture,
@@ -478,6 +479,7 @@ function makeKitTexture(spec: AthleteSpec, rng: () => number, size: number): THR
       if (spec.isHome && !spec.isGK && !spec.isCoach && !spec.isRef) {
         cRect(cell, 0.22, 0.72, 0.78, collarV, shadeHex(spec.shirt, -0.14));
         cRect(cell, 0.20, 0.70, 0.80, 0.72, spec.trim);
+        cRect(cell, 0.20, 0.692, 0.80, 0.70, '#D92B2B');
       }
 
       // Hem roll + contact shadow
@@ -487,6 +489,7 @@ function makeKitTexture(spec: AthleteSpec, rng: () => number, size: number): THR
 
       cRect(cell, 0, skinV, 1, 1, spec.skin);
       cRect(cell, 0, collarV, 1, skinV, spec.trim);
+      cRect(cell, 0, collarV - 0.008, 1, collarV, shadeHex(spec.trim, -0.45));
       for (let i = 0; i < 40; i++) {
         cRect(cell, i / 40 + 0.004, collarV + 0.002, i / 40 + 0.010, skinV - 0.002, 'rgba(0,0,0,0.16)');
       }
@@ -521,16 +524,21 @@ function makeKitTexture(spec: AthleteSpec, rng: () => number, size: number): THR
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       if (!spec.isRef && !spec.isCoach) {
+        g.save();
         g.font = `900 ${Math.round(H * 0.024)}px system-ui,sans-serif`;
+        g.lineWidth = Math.max(2, H * 0.0042);
+        g.strokeStyle = spec.numStroke;
+        g.strokeText(spec.shirtName, px(namu), py(namv));
         g.fillStyle = spec.numFill;
         g.fillText(spec.shirtName, px(namu), py(namv));
 
-        g.font = `900 ${Math.round(H * 0.095)}px system-ui,sans-serif`;
-        g.lineWidth = Math.max(3, H * 0.008);
+        g.font = `900 ${Math.round(H * 0.098)}px system-ui,sans-serif`;
+        g.lineWidth = Math.max(3.5, H * 0.009);
         g.strokeStyle = spec.numStroke;
         g.strokeText(String(spec.number), px(nu), py(nv));
         g.fillStyle = spec.numFill;
         g.fillText(String(spec.number), px(nu), py(nv));
+        g.restore();
       } else if (spec.isCoach) {
         g.font = `900 ${Math.round(H * 0.021)}px system-ui,sans-serif`;
         g.fillStyle = '#F4C430';
@@ -544,13 +552,13 @@ function makeKitTexture(spec: AthleteSpec, rng: () => number, size: number): THR
     // Front: Crest + Sponsor
     if (!spec.isRef && !spec.isCoach) {
       const [cru, crv] = cellUV(CELL.torsoF, 0.64, torsoV(1.38));
-      const crR = H * 0.017;
+      const crR = H * 0.0175;
       g.fillStyle = spec.isHome ? '#00A859' : spec.trim;
       g.beginPath();
       g.arc(px(cru), py(crv), crR, 0, TAU);
       g.fill();
       g.strokeStyle = '#F4C430';
-      g.lineWidth = Math.max(2, H * 0.004);
+      g.lineWidth = Math.max(2, H * 0.0042);
       g.stroke();
       g.fillStyle = '#D92B2B';
       g.beginPath();
@@ -564,6 +572,9 @@ function makeKitTexture(spec: AthleteSpec, rng: () => number, size: number): THR
       g.textBaseline = 'middle';
       g.font = `900 ${Math.round(H * 0.020)}px system-ui,sans-serif`;
       const [su, sv] = cellUV(CELL.torsoF, 0.5, torsoV(1.225));
+      g.lineWidth = Math.max(1.5, H * 0.003);
+      g.strokeStyle = 'rgba(0,0,0,0.45)';
+      g.strokeText(spec.sponsor, px(su), py(sv));
       g.fillStyle = spec.sponsorColor;
       g.fillText(spec.sponsor, px(su), py(sv));
     } else if (spec.isCoach) {
@@ -1597,34 +1608,35 @@ const ACT_PASS: ActionDef = {
 };
 
 const ACT_SHOOT: ActionDef = {
-  dur: 0.85, lock: 'free', head: 0.35,
+  dur: 0.82, lock: 'free', head: 0.35,
   tracks: {
-    thighR_z: [[0, 0.05], [0.24, -0.9], [0.40, 1.05], [0.58, 0.85], [1, 0.15]],
-    shinR_z: [[0, -0.1], [0.24, -1.55], [0.40, -0.18], [0.6, -0.12], [1, -0.3]],
-    footR_z: [[0, 0], [0.3, -0.5], [0.55, -0.45], [1, 0]],
-    thighL_z: [[0, 0], [0.24, -0.15], [0.55, -0.05], [1, 0]],
-    shinL_z: [[0, 0], [0.24, -0.35], [0.6, -0.2], [1, -0.05]],
-    hips_py: [[0, 0], [0.24, -0.10], [0.5, -0.02], [0.62, 0.03], [1, 0]],
-    hips_rz: [[0, 0], [0.28, 0.1], [0.45, -0.12], [1, 0]],
-    spine_z: [[0, 0], [0.26, 0.16], [0.45, -0.28], [0.7, -0.18], [1, -0.04]],
-    chest_y: [[0, 0], [0.24, 0.32], [0.45, -0.35], [0.75, -0.15], [1, 0]],
-    uarmL_x: [[0, 0.1], [0.4, 0.9], [0.75, 0.3], [1, 0.08]],
-    uarmL_z: [[0, 0], [0.4, 0.6], [1, 0]],
-    uarmR_x: [[0, -0.1], [0.4, -0.55], [1, -0.08]],
-    uarmR_z: [[0, 0], [0.3, -0.5], [0.6, 0.3], [1, 0]],
-    farmL_z: [[0, 0.2], [0.4, 0.5], [1, 0.2]],
+    thighR_z: [[0, 0.05], [0.22, -0.98], [0.38, 1.14], [0.58, 0.90], [1, 0.14]],
+    shinR_z: [[0, -0.1], [0.22, -1.62], [0.38, -0.15], [0.60, -0.12], [1, -0.28]],
+    footR_z: [[0, 0], [0.28, -0.56], [0.54, -0.46], [1, 0]],
+    thighL_z: [[0, 0], [0.22, -0.20], [0.54, -0.06], [1, 0]],
+    shinL_z: [[0, 0], [0.22, -0.46], [0.58, -0.24], [1, -0.05]],
+    hips_py: [[0, 0], [0.22, -0.12], [0.46, -0.02], [0.62, 0.04], [1, 0]],
+    hips_ry: [[0, 0], [0.22, -0.18], [0.42, 0.22], [0.75, 0.08], [1, 0]],
+    hips_rz: [[0, 0], [0.26, 0.12], [0.44, -0.15], [1, 0]],
+    spine_z: [[0, 0], [0.24, 0.18], [0.44, -0.32], [0.70, -0.20], [1, -0.04]],
+    chest_y: [[0, 0], [0.22, 0.36], [0.44, -0.42], [0.75, -0.16], [1, 0]],
+    uarmL_x: [[0, 0.1], [0.38, 1.02], [0.74, 0.34], [1, 0.08]],
+    uarmL_z: [[0, 0], [0.38, 0.66], [1, 0]],
+    uarmR_x: [[0, -0.1], [0.38, -0.62], [1, -0.08]],
+    uarmR_z: [[0, 0], [0.28, -0.54], [0.58, 0.32], [1, 0]],
+    farmL_z: [[0, 0.2], [0.38, 0.54], [1, 0.2]],
   },
 };
 
 const ACT_TACKLE: ActionDef = {
   dur: 0.72, lock: 'slide', head: 0.3,
   tracks: {
-    tilt_z: [[0, 0], [0.14, 0.42], [0.62, 0.50], [0.85, 0.25], [1, 0]],
+    tilt_z: [[0, 0], [0.14, 0.44], [0.62, 0.52], [0.85, 0.26], [1, 0]],
     tilt_x: [[0, 0], [0.16, 0.30], [0.62, 0.35], [0.85, 0.1], [1, 0]],
     hips_py: [[0, 0], [0.14, -0.42], [0.55, -0.58], [0.80, -0.42], [1, -0.02]],
-    thighR_z: [[0, 0.1], [0.16, 1.15], [0.62, 1.1], [0.88, 0.4], [1, 0.05]],
-    shinR_z: [[0, -0.2], [0.16, -0.15], [0.62, -0.1], [0.88, -0.5], [1, -0.1]],
-    footR_z: [[0, 0], [0.2, -0.3], [0.7, -0.3], [1, 0]],
+    thighR_z: [[0, 0.1], [0.16, 1.24], [0.62, 1.18], [0.88, 0.4], [1, 0.05]],
+    shinR_z: [[0, -0.2], [0.16, -0.14], [0.62, -0.1], [0.88, -0.5], [1, -0.1]],
+    footR_z: [[0, 0], [0.2, -0.34], [0.7, -0.32], [1, 0]],
     thighL_z: [[0, 0], [0.16, 0.5], [0.62, 0.55], [0.9, 0.1], [1, 0]],
     thighL_y: [[0, 0], [0.16, 0.5], [0.62, 0.5], [1, 0]],
     shinL_z: [[0, 0], [0.16, -1.95], [0.62, -1.9], [0.9, -0.4], [1, -0.05]],
@@ -1750,33 +1762,33 @@ const ACT_THROW_IN: ActionDef = {
 };
 
 const ACT_HEADER: ActionDef = {
-  dur: 0.68, lock: 'free', head: 0.25,
+  dur: 0.68, lock: 'free', head: 0.22,
   tracks: {
-    hips_py: [[0, 0], [0.14, -0.12], [0.36, 0.42], [0.60, 0.24], [0.84, -0.06], [1, 0]],
-    thighL_z: [[0, 0], [0.14, 0.45], [0.36, 0.32], [0.75, 0.18], [1, 0.03]],
-    shinL_z: [[0, -0.07], [0.14, -0.75], [0.36, -0.55], [0.80, -0.25], [1, -0.07]],
-    thighR_z: [[0, 0], [0.14, 0.45], [0.36, 0.32], [0.75, 0.18], [1, 0.03]],
-    shinR_z: [[0, -0.07], [0.14, -0.75], [0.36, -0.55], [0.80, -0.25], [1, -0.07]],
-    spine_z: [[0, 0], [0.24, 0.28], [0.44, -0.45], [0.72, -0.18], [1, -0.03]],
-    chest_z: [[0, 0], [0.24, 0.22], [0.44, -0.35], [0.72, -0.12], [1, 0]],
-    head_z: [[0, 0], [0.24, 0.25], [0.44, -0.48], [0.72, -0.15], [1, 0]],
-    uarmL_x: [[0, 0.11], [0.30, 0.95], [0.55, 0.65], [1, 0.11]],
-    uarmR_x: [[0, -0.11], [0.30, -0.95], [0.55, -0.65], [1, -0.11]],
+    hips_py: [[0, 0], [0.14, -0.14], [0.36, 0.48], [0.60, 0.26], [0.84, -0.06], [1, 0]],
+    thighL_z: [[0, 0], [0.14, 0.48], [0.36, 0.34], [0.75, 0.18], [1, 0.03]],
+    shinL_z: [[0, -0.07], [0.14, -0.82], [0.36, -0.58], [0.80, -0.25], [1, -0.07]],
+    thighR_z: [[0, 0], [0.14, 0.48], [0.36, 0.34], [0.75, 0.18], [1, 0.03]],
+    shinR_z: [[0, -0.07], [0.14, -0.82], [0.36, -0.58], [0.80, -0.25], [1, -0.07]],
+    spine_z: [[0, 0], [0.22, 0.34], [0.43, -0.50], [0.72, -0.18], [1, -0.03]],
+    chest_z: [[0, 0], [0.22, 0.26], [0.43, -0.40], [0.72, -0.12], [1, 0]],
+    head_z: [[0, 0], [0.22, 0.30], [0.43, -0.54], [0.72, -0.15], [1, 0]],
+    uarmL_x: [[0, 0.11], [0.30, 1.05], [0.55, 0.68], [1, 0.11]],
+    uarmR_x: [[0, -0.11], [0.30, -1.05], [0.55, -0.68], [1, -0.11]],
   },
 };
 
 const ACT_FIRST_TOUCH: ActionDef = {
   dur: 0.36, lock: 'free', head: 0.65,
   tracks: {
-    hips_py: [[0, 0], [0.35, -0.06], [0.75, -0.02], [1, 0]],
-    thighR_z: [[0, 0.05], [0.30, 0.56], [0.68, 0.28], [1, 0.05]],
-    shinR_z: [[0, -0.10], [0.30, -0.52], [0.68, -0.24], [1, -0.10]],
-    footR_z: [[0, 0], [0.30, 0.26], [0.72, 0.08], [1, 0]],
-    thighL_z: [[0, 0], [0.32, -0.16], [1, 0]],
-    shinL_z: [[0, 0], [0.32, -0.28], [1, -0.06]],
-    uarmL_x: [[0, 0.12], [0.35, 0.42], [1, 0.12]],
-    uarmR_x: [[0, -0.12], [0.35, -0.42], [1, -0.12]],
-    spine_z: [[0, 0], [0.35, -0.09], [1, -0.02]],
+    hips_py: [[0, 0], [0.34, -0.08], [0.74, -0.02], [1, 0]],
+    thighR_z: [[0, 0.05], [0.28, 0.62], [0.68, 0.28], [1, 0.05]],
+    shinR_z: [[0, -0.10], [0.28, -0.58], [0.68, -0.24], [1, -0.10]],
+    footR_z: [[0, 0], [0.28, 0.32], [0.72, 0.08], [1, 0]],
+    thighL_z: [[0, 0], [0.30, -0.18], [1, 0]],
+    shinL_z: [[0, 0], [0.30, -0.32], [1, -0.06]],
+    uarmL_x: [[0, 0.12], [0.34, 0.46], [1, 0.12]],
+    uarmR_x: [[0, -0.12], [0.34, -0.46], [1, -0.12]],
+    spine_z: [[0, 0], [0.34, -0.11], [1, -0.02]],
   },
 };
 
@@ -1833,18 +1845,18 @@ const ACT_GK_PARRY_HIGH: ActionDef = {
 const ACT_GK_BLOCK_1V1: ActionDef = {
   dur: 0.72, lock: 'free', head: 0.35,
   tracks: {
-    hips_py: [[0, 0], [0.18, -0.24], [0.62, -0.22], [1, -0.04]],
-    thighL_x: [[0, 0.14], [0.20, 0.56], [0.62, 0.52], [1, 0.14]],
-    thighR_x: [[0, -0.14], [0.20, -0.56], [0.62, -0.52], [1, -0.14]],
-    thighL_z: [[0, 0.24], [0.20, 0.48], [0.62, 0.44], [1, 0.24]],
-    thighR_z: [[0, 0.24], [0.20, 0.48], [0.62, 0.44], [1, 0.24]],
-    shinL_z: [[0, -0.48], [0.20, -0.92], [0.62, -0.84], [1, -0.48]],
-    shinR_z: [[0, -0.48], [0.20, -0.92], [0.62, -0.84], [1, -0.48]],
-    uarmL_x: [[0, 0.36], [0.20, 1.38], [0.62, 1.28], [1, 0.36]],
-    uarmR_x: [[0, -0.36], [0.20, -1.38], [0.62, -1.28], [1, -0.36]],
-    farmL_z: [[0, 0.90], [0.20, 0.32], [0.62, 0.36], [1, 0.90]],
-    farmR_z: [[0, 0.90], [0.20, 0.32], [0.62, 0.36], [1, 0.90]],
-    spine_z: [[0, -0.14], [0.20, -0.24], [1, -0.14]],
+    hips_py: [[0, 0], [0.18, -0.26], [0.62, -0.24], [1, -0.04]],
+    thighL_x: [[0, 0.14], [0.20, 0.68], [0.62, 0.62], [1, 0.14]],
+    thighR_x: [[0, -0.14], [0.20, -0.68], [0.62, -0.62], [1, -0.14]],
+    thighL_z: [[0, 0.24], [0.20, 0.52], [0.62, 0.46], [1, 0.24]],
+    thighR_z: [[0, 0.24], [0.20, 0.52], [0.62, 0.46], [1, 0.24]],
+    shinL_z: [[0, -0.48], [0.20, -0.95], [0.62, -0.86], [1, -0.48]],
+    shinR_z: [[0, -0.48], [0.20, -0.95], [0.62, -0.86], [1, -0.48]],
+    uarmL_x: [[0, 0.36], [0.20, 1.56], [0.62, 1.44], [1, 0.36]],
+    uarmR_x: [[0, -0.36], [0.20, -1.56], [0.62, -1.44], [1, -0.36]],
+    farmL_z: [[0, 0.90], [0.20, 0.24], [0.62, 0.30], [1, 0.90]],
+    farmR_z: [[0, 0.90], [0.20, 0.24], [0.62, 0.30], [1, 0.90]],
+    spine_z: [[0, -0.14], [0.20, -0.26], [1, -0.14]],
   },
 };
 
@@ -1943,12 +1955,14 @@ export interface FifacherPlayerRig extends ContactTarget {
 export function createFifacherAthlete(
   spec: AthleteSpec,
   seed: number,
-  isSoftwareGl: boolean
+  qualityTier: GraphicsQualityTier
 ): FifacherPlayerRig {
   const rng = makeRng(seed);
+  const low = qualityTier === 'software';
   const s = spec.height / 1.80;
   const maps = getSharedMaps();
-  const tex = makeKitTexture(spec, rng, isSoftwareGl ? 512 : 1024);
+  const texSize = low ? 512 : qualityTier === 'mobile60' ? 768 : 1024;
+  const tex = makeKitTexture(spec, rng, texSize);
   const acc = buildBodyGeometry(s, spec);
   const geo = accToGeometry(acc);
 
@@ -1959,14 +1973,14 @@ export function createFifacherAthlete(
     metalness: 0.02,
     normalMap: maps.norm,
     normalScale: new THREE.Vector2(1.05, 1.05),
-    sheen: isSoftwareGl ? 0 : 0.42,
-    sheenRoughness: 0.62,
+    sheen: low ? 0 : qualityTier === 'ultra' ? 0.48 : 0.36,
+    sheenRoughness: 0.60,
     sheenColor: new THREE.Color('#e8f2ff'),
-    envMapIntensity: 1.05,
+    envMapIntensity: 1.08,
   });
 
   const mesh = new THREE.SkinnedMesh(geo, mat);
-  mesh.castShadow = !isSoftwareGl;
+  mesh.castShadow = !low;
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   const bones = buildSkeleton(s);

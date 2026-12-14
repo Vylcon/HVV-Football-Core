@@ -296,6 +296,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
     introSecondsLeft: 5,
     penaltyShootout: null,
     motmPlayer: null,
+    pendingRestartKind: null,
+    pendingRestartTeam: null,
+    lastShotSpeedKmh: undefined,
   });
 
   const isCutsceneActive = Boolean(
@@ -1517,40 +1520,156 @@ export const MatchView: React.FC<MatchViewProps> = ({
           </div>
         )}
 
-      {/* Dynamic Gamified Highlight Toast (3x Pass Combo / Superknal / Magische Truuk / Goal / Save) */}
+      {/* TV Broadcast Restart Transition Tag (smooth dead-ball lead-in before corner/goalkick/throwin) */}
       {scoreboard.status === 'playing' &&
         !isCutsceneActive &&
         !scoreboard.isIntro &&
         !scoreboard.penaltyShootout?.active &&
         scoreboard.setPiece.type === 'none' &&
+        scoreboard.pendingRestartKind && (
+          <div className="absolute top-16 sm:top-[68px] left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+            <div className="flex items-stretch rounded-md overflow-hidden bg-[#0B1018]/92 border border-white/20 shadow-xl">
+              <div
+                className="w-1.5 shrink-0"
+                style={{
+                  backgroundColor:
+                    scoreboard.pendingRestartTeam === 'away' ? scoreboard.opponentColor : '#00A859',
+                }}
+              />
+              <div className="px-3.5 py-1.5 flex items-center gap-2.5">
+                <span className="font-display text-xs sm:text-sm font-black tracking-wider uppercase text-[#F4C430]">
+                  {scoreboard.pendingRestartKind === 'corner'
+                    ? 'Hoekschop'
+                    : scoreboard.pendingRestartKind === 'goalkick'
+                      ? 'Doelschop'
+                      : 'Ingooi'}
+                </span>
+                <span className="h-3 w-px bg-white/20" />
+                <span className="text-[11px] font-bold uppercase tracking-wide text-white">
+                  {scoreboard.pendingRestartTeam === 'away' ? scoreboard.opponentShort : 'K. Houthalen VV'}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+      {/* TV Broadcast Highlight Graphic (3x Pass Combo / Superknal / Magische Truuk / Goal / Save) */}
+      {scoreboard.status === 'playing' &&
+        !isCutsceneActive &&
+        !scoreboard.isIntro &&
+        !scoreboard.penaltyShootout?.active &&
+        scoreboard.setPiece.type === 'none' &&
+        !scoreboard.pendingRestartKind &&
         scoreboard.highlightEvent && (
           <div
             key={scoreboard.highlightEvent.id}
-            className="absolute top-16 sm:top-[68px] left-1/2 -translate-x-1/2 z-20 pointer-events-none animate-bounce"
-            style={{ animationDuration: '1.1s', animationIterationCount: 2 }}
+            className="absolute top-16 sm:top-[68px] left-1/2 -translate-x-1/2 z-20 pointer-events-none transition-all duration-200"
           >
             <div
-              className={`px-4 py-1.5 rounded-xl border shadow-2xl text-center ${
+              className={`flex items-stretch rounded-md overflow-hidden border shadow-2xl ${
                 scoreboard.highlightEvent.tone === 'gold'
-                  ? 'bg-[#1D1808]/94 border-[#F4C430] text-[#F4C430]'
+                  ? 'bg-[#121008]/95 border-[#F4C430]/80 text-[#F4C430]'
                   : scoreboard.highlightEvent.tone === 'red'
-                    ? 'bg-[#2A0B0E]/94 border-red-400 text-red-200'
+                    ? 'bg-[#1D090B]/95 border-red-400/80 text-red-200'
                     : scoreboard.highlightEvent.tone === 'sky'
-                      ? 'bg-[#081C2E]/94 border-sky-400 text-sky-200'
-                      : 'bg-[#092116]/94 border-[#00A859] text-emerald-200'
+                      ? 'bg-[#081624]/95 border-sky-400/80 text-sky-200'
+                      : 'bg-[#071A11]/95 border-[#00A859]/80 text-emerald-200'
               }`}
             >
-              <p className="font-display text-sm sm:text-base font-extrabold tracking-wider uppercase leading-none">
-                {scoreboard.highlightEvent.label}
-              </p>
-              {scoreboard.highlightEvent.sub && (
-                <p className="text-[10px] sm:text-[11px] font-semibold text-white mt-0.5 whitespace-nowrap">
-                  {scoreboard.highlightEvent.sub}
+              <div
+                className={`w-1.5 shrink-0 ${
+                  scoreboard.highlightEvent.tone === 'gold'
+                    ? 'bg-[#F4C430]'
+                    : scoreboard.highlightEvent.tone === 'red'
+                      ? 'bg-red-500'
+                      : scoreboard.highlightEvent.tone === 'sky'
+                        ? 'bg-sky-400'
+                        : 'bg-[#00A859]'
+                }`}
+              />
+              <div className="px-3.5 py-1.5 text-left">
+                <p className="font-display text-sm sm:text-base font-black tracking-wider uppercase leading-none">
+                  {scoreboard.highlightEvent.label}
+                </p>
+                {scoreboard.highlightEvent.sub && (
+                  <p className="text-[10px] sm:text-[11px] font-semibold text-white/95 mt-0.5 whitespace-nowrap">
+                    {scoreboard.highlightEvent.sub}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+      {/* TV Broadcast Replay Bug (top-left during slow-motion goal replay) */}
+      {scoreboard.isReplay && (
+        <div className="absolute top-14 sm:top-16 left-3 sm:left-5 z-30 pointer-events-none">
+          <div className="flex items-stretch rounded-md overflow-hidden bg-[#0B1018]/92 border border-white/25 shadow-xl">
+            <div className="w-1.5 bg-red-600 shrink-0" />
+            <div className="px-3 py-1.5 flex items-center gap-2.5">
+              <span className="inline-block w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+              <span className="font-display text-xs sm:text-sm font-black tracking-wider uppercase text-white">
+                Herhaling · Slow-Mo
+              </span>
+              {(scoreboard.goalBanner?.speedKmh || scoreboard.lastShotSpeedKmh) && (
+                <>
+                  <span className="h-3 w-px bg-white/25" />
+                  <span className="font-display text-xs sm:text-sm font-black text-[#F4C430]">
+                    {scoreboard.goalBanner?.speedKmh ?? scoreboard.lastShotSpeedKmh} km/u
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TV Broadcast Goal Lower-Third Graphic (non-blocking bottom-left during goal & replay) */}
+      {isCutsceneActive && scoreboard.goalBanner && (
+        <div className="absolute bottom-3 left-3 sm:left-5 z-30 pointer-events-none safe-pb max-w-[72vw] sm:max-w-md">
+          <div className="flex items-stretch rounded-md overflow-hidden bg-[#0B1018]/94 border border-white/20 shadow-2xl">
+            <div
+              className="w-2 shrink-0"
+              style={{
+                backgroundColor:
+                  scoreboard.goalBanner.team === 'home' ? '#00A859' : scoreboard.opponentColor,
+              }}
+            />
+            <div className="px-3.5 py-2 flex flex-col gap-0.5">
+              <div className="flex items-center gap-2 text-[10px] font-black tracking-widest uppercase">
+                <span className="px-1.5 py-0.5 rounded-sm bg-[#F4C430] text-[#0B1018]">
+                  {scoreboard.goalBanner.minute}&apos;
+                </span>
+                <span
+                  className={
+                    scoreboard.goalBanner.team === 'home' ? 'text-emerald-400' : 'text-sky-300'
+                  }
+                >
+                  Doelpunt ·{' '}
+                  {scoreboard.goalBanner.team === 'home'
+                    ? 'K. Houthalen VV'
+                    : scoreboard.opponentName}
+                </span>
+              </div>
+              <div className="flex items-baseline gap-2.5">
+                <span className="font-display text-base sm:text-xl font-black tracking-wide uppercase text-white leading-tight">
+                  {scoreboard.goalBanner.scorerName}
+                </span>
+                {scoreboard.goalBanner.speedKmh && (
+                  <span className="font-display text-xs sm:text-sm font-extrabold text-[#F4C430] whitespace-nowrap">
+                    {scoreboard.goalBanner.speedKmh} km/u
+                  </span>
+                )}
+              </div>
+              {scoreboard.goalBanner.assistName && (
+                <p className="text-[11px] font-semibold text-slate-300 leading-none">
+                  Assist: <span className="text-white">{scoreboard.goalBanner.assistName}</span>
                 </p>
               )}
             </div>
           </div>
-        )}
+        </div>
+      )}
 
       {/* Subtle Corner Skip Button During Cutscenes (zero blocking banners) */}
       {isCutsceneActive && (
@@ -1558,7 +1677,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
           <button
             type="button"
             onClick={() => engineRef.current?.skipGoalCutscene()}
-            className="pointer-events-auto rounded-lg px-3.5 py-1.5 bg-[#0B1018]/82 hover:bg-[#162030] active:scale-95 border border-white/25 text-white text-xs font-bold tracking-wide shadow-lg transition cursor-pointer flex items-center gap-1.5"
+            className="pointer-events-auto rounded-lg px-3.5 py-1.5 bg-[#0B1018]/88 hover:bg-[#162030] active:scale-95 border border-white/25 text-white text-xs font-bold tracking-wide shadow-lg transition cursor-pointer flex items-center gap-1.5"
           >
             <span>Overslaan</span>
             <span className="hidden sm:inline text-[10px] text-white/60 font-medium">

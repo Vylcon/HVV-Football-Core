@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { clamp, makeCanvasTexture, makeRng } from './fifacherUtils';
+import { clamp, GraphicsQualityTier, makeCanvasTexture, makeRng } from './fifacherUtils';
 
 // Corner floodlight tower heads scaled around our 60x38m U12 Mijnstadion bowl.
 export const TOWER_X = 44;
@@ -49,10 +49,12 @@ export interface LightingController {
 export function createFifacherLighting(
   scene: THREE.Scene,
   renderer: THREE.WebGLRenderer,
-  isSoftwareGl: boolean
+  qualityTier: GraphicsQualityTier
 ): LightingController {
   const rng = makeRng(0x2402a7e1);
-  const low = isSoftwareGl;
+  const low = qualityTier === 'software';
+  const mobile = qualityTier === 'mobile60';
+  const ultra = qualityTier === 'ultra';
   const group = new THREE.Group();
   group.name = 'fifacher_lighting';
 
@@ -204,9 +206,9 @@ export function createFifacherLighting(
   keyDir.name = 'stadiumKeyDir';
   keyDir.position.set(-34, 44, -22);
   keyDir.target.position.set(0, 0, 0);
-  keyDir.castShadow = !isSoftwareGl;
+  keyDir.castShadow = !low;
   if (keyDir.castShadow) {
-    const dirMap = low ? 1024 : 2048;
+    const dirMap = ultra ? 2048 : mobile ? 1024 : 1536;
     keyDir.shadow.mapSize.set(dirMap, dirMap);
     keyDir.shadow.camera.left = -36;
     keyDir.shadow.camera.right = 36;
@@ -216,7 +218,7 @@ export function createFifacherLighting(
     keyDir.shadow.camera.far = 125;
     keyDir.shadow.bias = -0.00028;
     keyDir.shadow.normalBias = 0.018;
-    keyDir.shadow.radius = 2.2;
+    keyDir.shadow.radius = ultra ? 2.4 : 1.8;
   }
   group.add(keyDir);
   group.add(keyDir.target);
@@ -273,7 +275,7 @@ export function createFifacherLighting(
   // 4 corner floodlights (3 shadow casters -> 3-way soft player cross-shadows)
   const spots: THREE.SpotLight[] = [];
   const towers: THREE.Vector3[] = [];
-  const shadowMapSize = low ? 512 : 1024;
+  const shadowMapSize = ultra ? 1024 : mobile ? 512 : 768;
 
   for (let i = 0; i < TOWERS.length; i++) {
     const { sx, sz, shadow, gain } = TOWERS[i];
@@ -292,7 +294,7 @@ export function createFifacherLighting(
     spot.position.copy(towerPos);
     spot.target.position.set(sx * AIM_X, 0, sz * AIM_Z);
     spot.map = goboTex;
-    spot.castShadow = !isSoftwareGl && shadow;
+    spot.castShadow = !low && !mobile && shadow;
     if (spot.castShadow) {
       spot.shadow.mapSize.set(shadowMapSize, shadowMapSize);
       spot.shadow.camera.near = 18;
@@ -490,7 +492,13 @@ export function createFifacherLighting(
   const envRT = pmrem.fromScene(envScene, 0.04);
   scene.environment = envRT.texture;
   if ('environmentIntensity' in scene) {
-    (scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = isSoftwareGl ? 0.32 : 0.48;
+    (scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = low
+      ? 0.32
+      : mobile
+      ? 0.44
+      : ultra
+      ? 0.56
+      : 0.48;
   }
   pmrem.dispose();
   envScene.traverse((o) => {

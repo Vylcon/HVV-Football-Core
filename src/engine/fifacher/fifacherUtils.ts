@@ -186,3 +186,37 @@ export function makeCanvasTexture(
   tex.needsUpdate = true;
   return tex;
 }
+
+export type GraphicsQualityTier = 'ultra' | 'balanced' | 'mobile60' | 'software';
+
+export function detectGraphicsQualityTier(isSoftwareGl: boolean): GraphicsQualityTier {
+  if (isSoftwareGl) return 'software';
+  if (typeof window === 'undefined') return 'balanced';
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const coarse = window.matchMedia?.('(pointer: coarse)')?.matches ?? false;
+  const smallTouchViewport =
+    ('ontouchstart' in window || (nav.maxTouchPoints ?? 0) > 0) &&
+    Math.min(window.innerWidth, window.innerHeight) < 820;
+  const lowMem = typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 4;
+  const cores = nav.hardwareConcurrency || 8;
+  if (coarse || smallTouchViewport || lowMem || cores <= 4) {
+    return 'mobile60';
+  }
+  if (cores <= 6 || (window.devicePixelRatio || 1) > 2.2) {
+    return 'balanced';
+  }
+  return 'ultra';
+}
+
+export function qualityDprCap(tier: GraphicsQualityTier): number {
+  switch (tier) {
+    case 'software':
+      return 1;
+    case 'mobile60':
+      return 1.25;
+    case 'balanced':
+      return 1.5;
+    case 'ultra':
+      return 2.0;
+  }
+}
