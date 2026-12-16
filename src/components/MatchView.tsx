@@ -8,6 +8,7 @@ import {
   Mic,
   MicOff,
   Pause,
+  Pencil,
   Play,
   RotateCw,
   ShieldCheck,
@@ -32,6 +33,7 @@ import {
   MultiplayerSnapshot,
   OpponentTeam,
   PenaltyZone,
+  PlayStyleMode,
   PlayerProfile,
   TeamTactic,
 } from '../types/game';
@@ -46,6 +48,7 @@ interface MatchViewProps {
   matchDurationSeconds: number;
   difficulty?: AiDifficulty;
   mode: 'friendly' | 'tournament';
+  playStyle?: PlayStyleMode;
   stageLabel: string;
   multiplayerRole?: MultiplayerRole | null;
   multiplayerMode?: MultiplayerMode | null;
@@ -72,6 +75,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
   matchDurationSeconds,
   difficulty = 'normal',
   mode,
+  playStyle = 'classic',
   stageLabel,
   multiplayerRole = null,
   multiplayerMode = null,
@@ -82,12 +86,14 @@ export const MatchView: React.FC<MatchViewProps> = ({
   onFinishMatch,
   onExitMatch,
 }) => {
+  const effectivePlayStyle: PlayStyleMode = multiplayerRole ? 'classic' : playStyle;
   const rootContainerRef = useRef<HTMLDivElement | null>(null);
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<MatchEngine3D | null>(null);
   const keysHeldRef = useRef<Set<string>>(new Set());
   const joystickBaseRef = useRef<HTMLDivElement | null>(null);
   const joystickPointerIdRef = useRef<number | null>(null);
+  const drawPointerIdRef = useRef<number | null>(null);
   const actionSwipeRef = useRef<{
     action: 'shot' | 'pass' | 'through' | 'lob';
     pointerId: number;
@@ -299,15 +305,28 @@ export const MatchView: React.FC<MatchViewProps> = ({
     pendingRestartKind: null,
     pendingRestartTeam: null,
     lastShotSpeedKmh: undefined,
+    playStyle: effectivePlayStyle,
+    drawFreezeActive: false,
+    drawFreezeReason: null,
+    drawLobEnabled: false,
+    drawPreview: null,
   });
 
   const isCutsceneActive = Boolean(
     scoreboard.isCutscene || scoreboard.goalBanner || scoreboard.isReplay
   );
+  const isDraw3dMode = scoreboard.playStyle === 'draw3d';
+  const isDrawFreezeActive = isDraw3dMode && Boolean(scoreboard.drawFreezeActive);
   const isCutsceneActiveRef = useRef(false);
   isCutsceneActiveRef.current = isCutsceneActive;
   const isIntroActiveRef = useRef(false);
   isIntroActiveRef.current = Boolean(scoreboard.isIntro);
+  const isDraw3dRef = useRef(false);
+  isDraw3dRef.current = isDraw3dMode;
+  const isDrawFreezeRef = useRef(false);
+  isDrawFreezeRef.current = isDrawFreezeActive;
+  const homeHasBallRef = useRef(false);
+  homeHasBallRef.current = scoreboard.homeHasBall;
   const loadingReadyRef = useRef(false);
   loadingReadyRef.current = loadingReady;
   const awaitingKickoffRef = useRef(false);
@@ -347,6 +366,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
       opponent,
       totalMatchSeconds: matchDurationSeconds,
       difficulty,
+      playStyle: effectivePlayStyle,
       startPaused: multiplayerRole === 'guest' ? false : initialPortrait,
       multiplayerRole,
       multiplayerMode,
@@ -726,6 +746,28 @@ export const MatchView: React.FC<MatchViewProps> = ({
       }
       keysHeldRef.current.add(e.code);
       syncKeys();
+      if (isDraw3dRef.current) {
+        if (e.code === 'Space') {
+          e.preventDefault();
+          if (isDrawFreezeRef.current) {
+            engineRef.current?.continueDribbling();
+          } else if (homeHasBallRef.current) {
+            engineRef.current?.enterDrawFreeze('manual');
+          } else {
+            triggerTackleAction();
+          }
+        } else if (e.code === 'KeyL') {
+          engineRef.current?.toggleDrawLob();
+        } else if (e.code === 'KeyQ' || e.code === 'Tab') {
+          e.preventDefault();
+          engineRef.current?.switchToNearestDefender();
+        } else if (e.code === 'KeyE' || e.code === 'KeyT' || e.code === 'KeyJ') {
+          triggerTackleAction();
+        } else if (e.code === 'KeyR' || e.code === 'KeyF') {
+          triggerSkillTrickAction();
+        }
+        return;
+      }
       if (e.code === 'KeyJ' || e.code === 'KeyK') {
         triggerStartCharge('pass', isLobKeyHeld());
       } else if (e.code === 'KeyL') {
@@ -750,6 +792,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
     const onKeyUp = (e: KeyboardEvent) => {
       keysHeldRef.current.delete(e.code);
       syncKeys();
+      if (isDraw3dRef.current) return;
       if (e.code === 'KeyJ' || e.code === 'KeyK') {
         triggerReleaseCharge('pass');
       } else if (e.code === 'KeyL') {
@@ -941,6 +984,55 @@ export const MatchView: React.FC<MatchViewProps> = ({
     triggerReleaseCharge(act);
   };
 
+  const getCanvasNdc = (clientX: number, clientY: number): { x: number; y: number } | null => {
+    const el = canvasMountRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: ((clientX - rect.left) / rect.width) * 2 - 1,
+      y: -(((clientY - rect.top) / rect.height) * 2 - 1),
+    };
+  };
+
+  const handleDrawPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDraw3dMode) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    matchAudio.unlock();
+    const ndc = getCanvasNdc(e.clientX, e.clientY);
+    if (!ndc) return;
+    if (engineRef.current?.beginDrawStroke(ndc.x, ndc.y)) {
+      e.preventDefault();
+      drawPointerIdRef.current = e.pointerId;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore pointer capture unavailability
+      }
+    }
+  };
+
+  const handleDrawPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (drawPointerIdRef.current !== e.pointerId) return;
+    e.preventDefault();
+    const ndc = getCanvasNdc(e.clientX, e.clientY);
+    if (!ndc) return;
+    engineRef.current?.updateDrawStroke(ndc.x, ndc.y);
+  };
+
+  const handleDrawPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (drawPointerIdRef.current !== e.pointerId) return;
+    e.preventDefault();
+    drawPointerIdRef.current = null;
+    engineRef.current?.finishDrawStroke();
+  };
+
+  const handleDrawPointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (drawPointerIdRef.current !== e.pointerId) return;
+    drawPointerIdRef.current = null;
+    engineRef.current?.cancelDrawStroke();
+  };
+
   const handleSwapSub = (benchId: string) => {
     if (!selectedSubOut) return;
     const nextStarters = starterIds.map((id) => (id === selectedSubOut ? benchId : id));
@@ -976,6 +1068,27 @@ export const MatchView: React.FC<MatchViewProps> = ({
     >
       {/* Isolated WebGL 3D Canvas Container */}
       <div ref={canvasMountRef} className="w-full h-full" />
+
+      {/* 3D Lijn-Tactiek Direct Pitch Drawing Overlay (below z-20 HUD & thumb controls) */}
+      {isDraw3dMode &&
+        loadingReady &&
+        !isPortraitView &&
+        !awaitingKickoff &&
+        scoreboard.status === 'playing' &&
+        !isCutsceneActive &&
+        !scoreboard.isIntro &&
+        !scoreboard.penaltyShootout?.active && (
+          <div
+            data-testid="draw3d-pitch-overlay"
+            onPointerDown={handleDrawPointerDown}
+            onPointerMove={handleDrawPointerMove}
+            onPointerUp={handleDrawPointerUp}
+            onPointerCancel={handleDrawPointerCancel}
+            className={`absolute inset-0 z-10 touch-game-zone ${
+              isDrawFreezeActive ? 'cursor-crosshair' : 'cursor-pointer'
+            }`}
+          />
+        )}
 
       {/* Broadcast Matchday Loading Screen (shown immediately while 3D shaders & stadium initialize) */}
       {!loadingReady && !contextLost && (
@@ -1118,7 +1231,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
               {scoreboard.matchSeconds === 0 ? 'Klaar voor de aftrap?' : 'Klaar om verder te spelen?'}
             </h2>
             <p className="text-xs text-slate-300">
-              Neem je duimen op de knoppen · Houd Pass/Schot in voor kracht, veeg omhoog voor een lob!
+              {isDraw3dMode
+                ? 'Teken pas- en schotlijnen op het veld tijdens een teken-pauze. Gebruik de joystick voor 3D-dribbelen & verdedigen!'
+                : 'Neem je duimen op de knoppen · Houd Pass/Schot in voor kracht, veeg omhoog voor een lob!'}
             </p>
             <div className="flex items-center justify-center gap-2.5 pt-1">
               <button
@@ -1253,21 +1368,28 @@ export const MatchView: React.FC<MatchViewProps> = ({
             </div>
 
             <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => engineRef.current?.cycleCameraMode()}
-                title="Wissel camerahoek"
-                className="min-h-[38px] px-2.5 rounded-lg bg-[#0B1018]/90 border border-white/15 text-[11px] font-semibold text-slate-200 hover:text-white inline-flex items-center gap-1.5"
-              >
-                <Camera className="w-3.5 h-3.5 text-[#00A859]" />
-                <span className="hidden sm:inline">
-                  {scoreboard.cameraMode === 'tele'
-                    ? 'Tele'
-                    : scoreboard.cameraMode === 'pro'
-                      ? 'Pro Zoom'
-                      : 'Hoog'}
-                </span>
-              </button>
+              {isDraw3dMode ? (
+                <div className="px-2.5 min-h-[38px] rounded-lg bg-[#00A859]/20 border border-[#00A859]/60 text-[11px] font-bold text-[#F4C430] inline-flex items-center gap-1.5">
+                  <Camera className="w-3.5 h-3.5 text-[#00A859]" />
+                  <span className="hidden sm:inline">3D Lijn-Tactiek</span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.cycleCameraMode()}
+                  title="Wissel camerahoek"
+                  className="min-h-[38px] px-2.5 rounded-lg bg-[#0B1018]/90 border border-white/15 text-[11px] font-semibold text-slate-200 hover:text-white inline-flex items-center gap-1.5"
+                >
+                  <Camera className="w-3.5 h-3.5 text-[#00A859]" />
+                  <span className="hidden sm:inline">
+                    {scoreboard.cameraMode === 'tele'
+                      ? 'Tele'
+                      : scoreboard.cameraMode === 'pro'
+                        ? 'Pro Zoom'
+                        : 'Hoog'}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowTouchControls((v) => !v)}
@@ -1901,14 +2023,91 @@ export const MatchView: React.FC<MatchViewProps> = ({
 
           {!showTouchControls && (
             <p className="hidden lg:block text-center text-[10px] text-slate-200 bg-[#0B1018]/72 px-2.5 py-0.5 rounded-md border border-white/10 whitespace-nowrap mt-0.5">
-              WASD/Pijltjes: Bewegen · J/K (inhouden): Pass · L: Steek · Q/U: Lob · Spatie (inhouden): Schot · R: Magische Truuk · E: Tackle · Shift: Sprint
+              {isDraw3dMode
+                ? 'Muis slepen: Pas- of schotlijn tekenen · WASD: 3D-lopen · Shift: Sprint · Spatie: Pauze/Dribbel · L: Boog/Lob · Q: Wissel · E: Tackle'
+                : 'WASD/Pijltjes: Bewegen · J/K (inhouden): Pass · L: Steek · Q/U: Lob · Spatie (inhouden): Schot · R: Magische Truuk · E: Tackle · Shift: Sprint'}
             </p>
           )}
         </div>
       )}
 
-      {/* Dedicated FIFA Action Cluster (tucked cleanly in lower corners for unobstructed landscape pitch) */}
+      {/* 3D Lijn-Tactiek Draw-Freeze Tactical Banner & Action Controls (Touch + Desktop) */}
+      {isDrawFreezeActive &&
+        scoreboard.status === 'playing' &&
+        !isCutsceneActive &&
+        !scoreboard.isIntro &&
+        !scoreboard.penaltyShootout?.active && (
+          <>
+            <div className="absolute top-14 sm:top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-none max-w-[92vw]">
+              <div
+                data-testid="draw3d-freeze-banner"
+                className={`px-3.5 py-1.5 rounded-xl border shadow-2xl flex items-center gap-2.5 text-center ${
+                  scoreboard.drawPreview?.kind === 'shot'
+                    ? 'bg-[#1D1508]/95 border-[#F4C430] text-[#F4C430]'
+                    : scoreboard.drawPreview?.kind === 'cancel'
+                      ? 'bg-[#1F0B0D]/95 border-red-400 text-red-200'
+                      : 'bg-[#081722]/95 border-sky-400/80 text-white'
+                }`}
+              >
+                <Pencil className="w-3.5 h-3.5 shrink-0 text-[#F4C430]" />
+                <span className="text-[11px] sm:text-xs font-extrabold tracking-wide whitespace-nowrap">
+                  {scoreboard.drawPreview?.kind === 'shot'
+                    ? `SCHOT OP DOEL · Kracht ${scoreboard.drawPreview.powerPct}% · Krul ${scoreboard.drawPreview.curvePct}%${scoreboard.drawPreview.isLob ? ' · BOOG ↗' : ''}`
+                    : scoreboard.drawPreview?.kind === 'pass'
+                      ? `PASS${scoreboard.drawPreview.targetName ? ` → ${scoreboard.drawPreview.targetName}` : ''} · Kracht ${scoreboard.drawPreview.powerPct}% · Krul ${scoreboard.drawPreview.curvePct}%${scoreboard.drawPreview.isLob ? ' · LOB ↗' : ''}`
+                      : scoreboard.drawPreview?.kind === 'cancel'
+                        ? 'Sleep voorbij de cirkel om te passen of te schieten · Loslaten bij bal = annuleer'
+                        : scoreboard.drawFreezeReason === 'setpiece'
+                          ? 'SPELHERVATTING · Sleep vanaf de bal een pas- of schotlijn'
+                          : scoreboard.drawFreezeReason === 'tackle'
+                            ? 'BAL VEROVERD · Teken een lijn of klik Dribbel verder'
+                            : scoreboard.drawFreezeReason === 'reception'
+                              ? 'AANNAME · Sleep vanaf de bal naar een speler of doel!'
+                              : 'TEKEN-PAUZE · Sleep vanaf de bal om te passen of te schieten'}
+                </span>
+              </div>
+            </div>
+
+            <div className="absolute bottom-3 right-3 sm:right-6 z-20 flex flex-col items-end gap-2 safe-pb">
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  matchAudio.unlock();
+                  engineRef.current?.toggleDrawLob();
+                }}
+                className={`min-h-[46px] px-4 rounded-xl border-2 text-xs font-extrabold tracking-wide shadow-xl transition-transform active:scale-95 ${
+                  scoreboard.drawLobEnabled
+                    ? 'bg-sky-500 border-white text-white shadow-sky-500/40'
+                    : 'bg-[#0B1018]/92 border-sky-400/70 text-sky-200 hover:bg-slate-900'
+                }`}
+              >
+                {scoreboard.drawLobEnabled ? 'BOOG / LOB AAN ↗' : 'LAAG / BOOG ↗'}
+              </button>
+
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  matchAudio.unlock();
+                  engineRef.current?.continueDribbling();
+                }}
+                className="min-h-[48px] px-4 rounded-xl bg-[#00A859] hover:bg-emerald-500 border-2 border-emerald-200/80 text-white text-xs font-extrabold tracking-wide shadow-xl inline-flex items-center gap-1.5 active:scale-95"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>
+                  {scoreboard.setPiece.type !== 'none' && scoreboard.setPiece.team === 'home'
+                    ? 'Snelle Pass'
+                    : 'Dribbel verder'}
+                </span>
+              </button>
+            </div>
+          </>
+        )}
+
+      {/* Dedicated Action Cluster (hidden during Draw-Freeze; switches between Draw3D live & Classic FIFA controls) */}
       {showTouchControls &&
+        !isDrawFreezeActive &&
         scoreboard.status === 'playing' &&
         !isCutsceneActive &&
         !scoreboard.isIntro &&
@@ -1932,47 +2131,69 @@ export const MatchView: React.FC<MatchViewProps> = ({
             />
           </div>
 
-          {/* Right Thumb: 5-Button FIFA Cluster with Power Charge + Swipe-Up Lob + Context LOB/TACKLE */}
-          <div
-            data-game-hold="true"
-            className="absolute bottom-3 right-3 sm:right-6 z-20 flex flex-col items-end gap-1.5 touch-game-zone safe-pb"
-          >
-            {chargingBtn !== 'none' && chargingBtn !== 'lob' && (
-              <span className="px-2 py-0.5 rounded bg-[#0B1018]/85 border border-sky-400/50 text-[9px] font-bold text-sky-200 tracking-wide">
-                {swipeLobActive ? 'LOB ACTIEF ↗' : '↑ VEEG OMHOOG = LOB'}
-              </span>
-            )}
+          {isDraw3dMode ? (
+            <div
+              data-game-hold="true"
+              className="absolute bottom-3 right-3 sm:right-6 z-20 flex flex-col items-end gap-2 touch-game-zone safe-pb"
+            >
+              <div className="flex items-center gap-2">
+                {scoreboard.comboCharged && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      matchAudio.unlock();
+                      triggerSkillTrickAction();
+                    }}
+                    className="px-3 min-h-[46px] rounded-xl bg-gradient-to-r from-[#F4C430] to-amber-400 border-2 border-white text-slate-950 text-[11px] font-extrabold tracking-wide inline-flex items-center gap-1 shadow-xl active:scale-95"
+                  >
+                    <Zap className="w-3.5 h-3.5 fill-current" />
+                    TRUUK
+                  </button>
+                )}
 
-            {/* Top Row: Context TRUUK (when combo ready) + LOB / TACKLE & SPRINT */}
-            <div className="flex items-center gap-2">
-              {scoreboard.comboCharged && (
+                {!scoreboard.homeHasBall && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      matchAudio.unlock();
+                      engineRef.current?.switchToNearestDefender();
+                    }}
+                    className="min-h-[46px] px-3.5 rounded-xl bg-sky-600/95 border-2 border-sky-200/80 active:scale-95 text-white text-[11px] font-extrabold tracking-wide inline-flex items-center gap-1 shadow-lg"
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                    WISSEL
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onPointerDown={(e) => {
                     e.preventDefault();
                     matchAudio.unlock();
-                    triggerSkillTrickAction();
+                    sendSprint(true);
                   }}
-                  className="px-3 h-11 sm:h-12 rounded-xl bg-gradient-to-r from-[#F4C430] to-amber-400 border-2 border-white text-slate-950 text-[11px] font-extrabold tracking-wide inline-flex items-center gap-1 shadow-xl shadow-[#F4C430]/40 animate-pulse active:scale-95"
+                  onPointerUp={() => sendSprint(false)}
+                  onPointerCancel={() => sendSprint(false)}
+                  className="w-14 h-14 rounded-full bg-slate-900/90 border-2 border-slate-400/60 active:scale-95 text-white text-[10px] font-bold flex items-center justify-center shadow-lg"
                 >
-                  <Zap className="w-3.5 h-3.5 fill-current" />
-                  TRUUK
+                  SPRINT
                 </button>
-              )}
+              </div>
 
-              {scoreboard.homeHasBall || chargingBtn === 'lob' ? (
+              {scoreboard.homeHasBall ? (
                 <button
                   type="button"
-                  onPointerDown={(e) => handleActionPointerDown('lob', e)}
-                  onPointerUp={handleActionPointerUp}
-                  onPointerCancel={handleActionPointerUp}
-                  className={`w-14 h-11 sm:w-16 sm:h-12 rounded-xl border-2 text-[11px] font-extrabold tracking-wide flex items-center justify-center shadow-lg transition-transform ${
-                    chargingBtn === 'lob'
-                      ? 'bg-sky-500 border-white text-white scale-105 shadow-sky-400/40'
-                      : 'bg-sky-600/95 border-sky-300 text-white active:scale-95 shadow-sky-500/25'
-                  }`}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    matchAudio.unlock();
+                    engineRef.current?.enterDrawFreeze('manual');
+                  }}
+                  className="min-h-[54px] px-5 rounded-2xl bg-[#F4C430] border-2 border-white text-slate-950 text-xs font-extrabold tracking-wide inline-flex items-center gap-1.5 shadow-xl shadow-[#F4C430]/35 active:scale-95"
                 >
-                  LOB ↗
+                  <Pencil className="w-4 h-4" />
+                  TEKEN NU
                 </button>
               ) : (
                 <button
@@ -1982,107 +2203,165 @@ export const MatchView: React.FC<MatchViewProps> = ({
                     matchAudio.unlock();
                     triggerTackleAction();
                   }}
-                  className="w-14 h-11 sm:w-16 sm:h-12 rounded-xl bg-[#F4C430] border-2 border-amber-200 active:scale-95 text-slate-950 text-[11px] font-extrabold tracking-wide flex items-center justify-center shadow-lg shadow-[#F4C430]/25"
+                  className="w-16 h-16 rounded-full bg-[#F4C430] border-2 border-amber-100 active:scale-95 text-slate-950 text-[11px] font-extrabold tracking-wide flex items-center justify-center shadow-xl shadow-[#F4C430]/30"
                 >
                   TACKLE
                 </button>
               )}
-
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  matchAudio.unlock();
-                  sendSprint(true);
-                }}
-                onPointerUp={() => sendSprint(false)}
-                onPointerCancel={() => sendSprint(false)}
-                className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-slate-900/90 border-2 border-slate-400/60 active:scale-95 text-white text-[10px] font-bold flex items-center justify-center shadow-lg"
-              >
-                SPRINT
-              </button>
             </div>
+          ) : (
+            /* Right Thumb: 5-Button FIFA Cluster with Power Charge + Swipe-Up Lob + Context LOB/TACKLE */
+            <div
+              data-game-hold="true"
+              className="absolute bottom-3 right-3 sm:right-6 z-20 flex flex-col items-end gap-1.5 touch-game-zone safe-pb"
+            >
+              {chargingBtn !== 'none' && chargingBtn !== 'lob' && (
+                <span className="px-2 py-0.5 rounded bg-[#0B1018]/85 border border-sky-400/50 text-[9px] font-bold text-sky-200 tracking-wide">
+                  {swipeLobActive ? 'LOB ACTIEF ↗' : '↑ VEEG OMHOOG = LOB'}
+                </span>
+              )}
 
-            {/* Bottom FIFA Arc: STEEK / PASS / SCHOT (all support Hold-for-Power + Swipe-Up-for-Lob) */}
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onPointerDown={(e) => handleActionPointerDown('through', e)}
-                onPointerMove={handleActionPointerMove}
-                onPointerUp={handleActionPointerUp}
-                onPointerCancel={handleActionPointerUp}
-                className={`w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 text-white text-[10px] font-bold flex items-center justify-center shadow-lg transition-transform ${
-                  chargingBtn === 'through' && swipeLobActive
-                    ? 'bg-cyan-500 border-white -translate-y-2 scale-105'
-                    : chargingBtn === 'through'
-                      ? 'bg-sky-500 border-[#F4C430] scale-105'
-                      : 'bg-sky-600/95 border-sky-300/70 active:scale-95'
-                }`}
-              >
-                {chargingBtn === 'through' && swipeLobActive ? 'LOB ↗' : 'STEEK'}
-              </button>
+              {/* Top Row: Context TRUUK (when combo ready) + LOB / TACKLE & SPRINT */}
+              <div className="flex items-center gap-2">
+                {scoreboard.comboCharged && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      matchAudio.unlock();
+                      triggerSkillTrickAction();
+                    }}
+                    className="px-3 h-11 sm:h-12 rounded-xl bg-gradient-to-r from-[#F4C430] to-amber-400 border-2 border-white text-slate-950 text-[11px] font-extrabold tracking-wide inline-flex items-center gap-1 shadow-xl shadow-[#F4C430]/40 animate-pulse active:scale-95"
+                  >
+                    <Zap className="w-3.5 h-3.5 fill-current" />
+                    TRUUK
+                  </button>
+                )}
 
-              <button
-                type="button"
-                onPointerDown={(e) => handleActionPointerDown('pass', e)}
-                onPointerMove={handleActionPointerMove}
-                onPointerUp={handleActionPointerUp}
-                onPointerCancel={handleActionPointerUp}
-                className={`w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 text-white text-[11px] font-bold flex items-center justify-center shadow-lg transition-transform ${
-                  chargingBtn === 'pass' && swipeLobActive
-                    ? 'bg-sky-500 border-white -translate-y-2 scale-105'
-                    : chargingBtn === 'pass'
-                      ? 'bg-emerald-500 border-[#F4C430] scale-105'
-                      : 'bg-[#00A859]/95 border-emerald-200/80 active:scale-95'
-                }`}
-              >
-                {chargingBtn === 'pass' && swipeLobActive
-                  ? 'LOB ↗'
-                  : scoreboard.setPiece.awaitingPlayer && scoreboard.setPiece.type === 'throwin'
-                    ? 'INGOOI'
+                {scoreboard.homeHasBall || chargingBtn === 'lob' ? (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => handleActionPointerDown('lob', e)}
+                    onPointerUp={handleActionPointerUp}
+                    onPointerCancel={handleActionPointerUp}
+                    className={`w-14 h-11 sm:w-16 sm:h-12 rounded-xl border-2 text-[11px] font-extrabold tracking-wide flex items-center justify-center shadow-lg transition-transform ${
+                      chargingBtn === 'lob'
+                        ? 'bg-sky-500 border-white text-white scale-105 shadow-sky-400/40'
+                        : 'bg-sky-600/95 border-sky-300 text-white active:scale-95 shadow-sky-500/25'
+                    }`}
+                  >
+                    LOB ↗
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      matchAudio.unlock();
+                      triggerTackleAction();
+                    }}
+                    className="w-14 h-11 sm:w-16 sm:h-12 rounded-xl bg-[#F4C430] border-2 border-amber-200 active:scale-95 text-slate-950 text-[11px] font-extrabold tracking-wide flex items-center justify-center shadow-lg shadow-[#F4C430]/25"
+                  >
+                    TACKLE
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    matchAudio.unlock();
+                    sendSprint(true);
+                  }}
+                  onPointerUp={() => sendSprint(false)}
+                  onPointerCancel={() => sendSprint(false)}
+                  className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-slate-900/90 border-2 border-slate-400/60 active:scale-95 text-white text-[10px] font-bold flex items-center justify-center shadow-lg"
+                >
+                  SPRINT
+                </button>
+              </div>
+
+              {/* Bottom FIFA Arc: STEEK / PASS / SCHOT (all support Hold-for-Power + Swipe-Up-for-Lob) */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onPointerDown={(e) => handleActionPointerDown('through', e)}
+                  onPointerMove={handleActionPointerMove}
+                  onPointerUp={handleActionPointerUp}
+                  onPointerCancel={handleActionPointerUp}
+                  className={`w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 text-white text-[10px] font-bold flex items-center justify-center shadow-lg transition-transform ${
+                    chargingBtn === 'through' && swipeLobActive
+                      ? 'bg-cyan-500 border-white -translate-y-2 scale-105'
+                      : chargingBtn === 'through'
+                        ? 'bg-sky-500 border-[#F4C430] scale-105'
+                        : 'bg-sky-600/95 border-sky-300/70 active:scale-95'
+                  }`}
+                >
+                  {chargingBtn === 'through' && swipeLobActive ? 'LOB ↗' : 'STEEK'}
+                </button>
+
+                <button
+                  type="button"
+                  onPointerDown={(e) => handleActionPointerDown('pass', e)}
+                  onPointerMove={handleActionPointerMove}
+                  onPointerUp={handleActionPointerUp}
+                  onPointerCancel={handleActionPointerUp}
+                  className={`w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 text-white text-[11px] font-bold flex items-center justify-center shadow-lg transition-transform ${
+                    chargingBtn === 'pass' && swipeLobActive
+                      ? 'bg-sky-500 border-white -translate-y-2 scale-105'
+                      : chargingBtn === 'pass'
+                        ? 'bg-emerald-500 border-[#F4C430] scale-105'
+                        : 'bg-[#00A859]/95 border-emerald-200/80 active:scale-95'
+                  }`}
+                >
+                  {chargingBtn === 'pass' && swipeLobActive
+                    ? 'LOB ↗'
+                    : scoreboard.setPiece.awaitingPlayer && scoreboard.setPiece.type === 'throwin'
+                      ? 'INGOOI'
+                      : scoreboard.setPiece.awaitingPlayer && scoreboard.setPiece.type === 'gk_hold'
+                        ? 'GOOI'
+                        : scoreboard.canHeader
+                          ? 'KOP-PASS'
+                          : scoreboard.homeHasBall
+                            ? 'PASS'
+                            : 'WISSEL'}
+                </button>
+
+                <button
+                  type="button"
+                  onPointerDown={(e) => handleActionPointerDown('shot', e)}
+                  onPointerMove={handleActionPointerMove}
+                  onPointerUp={handleActionPointerUp}
+                  onPointerCancel={handleActionPointerUp}
+                  className={`w-14 h-14 sm:w-16 sm:h-16 rounded-full border-2 text-white text-[11px] font-extrabold flex items-center justify-center shadow-lg transition-transform ${
+                    chargingBtn === 'shot' && swipeLobActive
+                      ? 'bg-sky-500 border-white -translate-y-2 scale-105'
+                      : chargingBtn === 'shot'
+                        ? chargeZone === 'over'
+                          ? 'bg-red-600 border-white scale-110'
+                          : 'bg-[#D92B2B] border-[#F4C430] scale-105'
+                        : scoreboard.comboCharged
+                          ? 'bg-gradient-to-br from-[#D92B2B] to-amber-500 border-[#F4C430] ring-2 ring-[#F4C430] animate-pulse active:scale-95'
+                          : scoreboard.canHeader
+                            ? 'bg-[#D92B2B] border-white ring-2 ring-[#F4C430]/80 animate-pulse active:scale-95'
+                            : 'bg-[#D92B2B]/95 border-[#F4C430] active:scale-95'
+                  }`}
+                >
+                  {chargingBtn === 'shot' && swipeLobActive
+                    ? 'LOB ↗'
                     : scoreboard.setPiece.awaitingPlayer && scoreboard.setPiece.type === 'gk_hold'
-                      ? 'GOOI'
-                      : scoreboard.canHeader
-                        ? 'KOP-PASS'
-                        : scoreboard.homeHasBall
-                          ? 'PASS'
-                          : 'WISSEL'}
-              </button>
-
-              <button
-                type="button"
-                onPointerDown={(e) => handleActionPointerDown('shot', e)}
-                onPointerMove={handleActionPointerMove}
-                onPointerUp={handleActionPointerUp}
-                onPointerCancel={handleActionPointerUp}
-                className={`w-14 h-14 sm:w-16 sm:h-16 rounded-full border-2 text-white text-[11px] font-extrabold flex items-center justify-center shadow-lg transition-transform ${
-                  chargingBtn === 'shot' && swipeLobActive
-                    ? 'bg-sky-500 border-white -translate-y-2 scale-105'
-                    : chargingBtn === 'shot'
-                      ? chargeZone === 'over'
-                        ? 'bg-red-600 border-white scale-110'
-                        : 'bg-[#D92B2B] border-[#F4C430] scale-105'
-                      : scoreboard.comboCharged
-                        ? 'bg-gradient-to-br from-[#D92B2B] to-amber-500 border-[#F4C430] ring-2 ring-[#F4C430] animate-pulse active:scale-95'
-                        : scoreboard.canHeader
-                          ? 'bg-[#D92B2B] border-white ring-2 ring-[#F4C430]/80 animate-pulse active:scale-95'
-                          : 'bg-[#D92B2B]/95 border-[#F4C430] active:scale-95'
-                }`}
-              >
-                {chargingBtn === 'shot' && swipeLobActive
-                  ? 'LOB ↗'
-                  : scoreboard.setPiece.awaitingPlayer && scoreboard.setPiece.type === 'gk_hold'
-                    ? 'UITTRAP'
-                    : scoreboard.setPiece.awaitingPlayer && scoreboard.setPiece.type === 'corner'
-                      ? 'VOORZET'
-                      : scoreboard.comboCharged
-                        ? 'KNAL!'
-                        : scoreboard.canHeader
-                          ? 'KOP!'
-                          : 'SCHOT'}
-              </button>
+                      ? 'UITTRAP'
+                      : scoreboard.setPiece.awaitingPlayer && scoreboard.setPiece.type === 'corner'
+                        ? 'VOORZET'
+                        : scoreboard.comboCharged
+                          ? 'KNAL!'
+                          : scoreboard.canHeader
+                            ? 'KOP!'
+                            : 'SCHOT'}
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </>
       )}
 

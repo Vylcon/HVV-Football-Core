@@ -111,6 +111,16 @@ export type AiDifficulty = 'easy' | 'normal' | 'hard';
 
 export type CameraPreset = 'tele' | 'pro' | 'aerial';
 
+export type PlayStyleMode = 'classic' | 'draw3d';
+
+export interface DrawPreviewInfo {
+  kind: 'pass' | 'shot' | 'cancel';
+  powerPct: number;
+  curvePct: number;
+  targetName?: string;
+  isLob: boolean;
+}
+
 export type TeamTactic = 'defensive' | 'balanced' | 'attacking';
 
 export type PenaltyZone = 'left' | 'center' | 'right';
@@ -159,6 +169,11 @@ export interface LiveScoreboardState {
   totalMatchSeconds: number;
   half: 1 | 2;
   status: 'playing' | 'paused' | 'halftime' | 'fulltime';
+  playStyle: PlayStyleMode;
+  drawFreezeActive: boolean;
+  drawFreezeReason: 'reception' | 'tackle' | 'setpiece' | 'manual' | null;
+  drawLobEnabled: boolean;
+  drawPreview: DrawPreviewInfo | null;
   difficulty: AiDifficulty;
   activeCaptainId: string;
   activeCaptainName: string;

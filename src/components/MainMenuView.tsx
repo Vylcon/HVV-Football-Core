@@ -7,6 +7,7 @@ import {
   AiDifficulty,
   FormationId,
   OpponentTeam,
+  PlayStyleMode,
   PlayerProfile,
   PlayerSeasonStat,
 } from '../types/game';
@@ -22,6 +23,7 @@ interface MainMenuViewProps {
   selectedOpponentId: string;
   matchMinutes: number;
   difficulty: AiDifficulty;
+  playStyle: PlayStyleMode;
   coinsBalance: number;
   seasonStats: PlayerSeasonStat[];
   onSelectCaptain: (id: string) => void;
@@ -30,6 +32,7 @@ interface MainMenuViewProps {
   onSelectFormation: (formation: FormationId) => void;
   onSelectDuration: (seconds: number) => void;
   onSelectDifficulty: (difficulty: AiDifficulty) => void;
+  onSelectPlayStyle: (mode: PlayStyleMode) => void;
   onStartFriendly: () => void;
   onOpenTournament: () => void;
   onOpenCards: () => void;
@@ -45,6 +48,7 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
   selectedOpponentId,
   matchMinutes,
   difficulty,
+  playStyle,
   coinsBalance,
   seasonStats,
   onSelectCaptain,
@@ -53,6 +57,7 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
   onSelectFormation,
   onSelectDuration,
   onSelectDifficulty,
+  onSelectPlayStyle,
   onStartFriendly,
   onOpenTournament,
   onOpenCards,
@@ -202,6 +207,66 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
                   </button>
                 ))}
               </div>
+            </div>
+          </div>
+
+          {/* Spelmodus Selector: Klassiek 8v8 vs 3D Lijn-Tactiek */}
+          <div className="rounded-xl bg-[#0B1018]/90 border border-slate-800 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-300">
+                Spelmodus (Camera &amp; Besturing)
+              </span>
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
+                {playStyle === 'draw3d' ? 'Nieuw: Echt 3D + Lijn Tekenen' : 'Klassieke Stadioncamera'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="group" aria-label="Spelmodus">
+              <button
+                type="button"
+                data-testid="playstyle-classic"
+                onClick={() => onSelectPlayStyle('classic')}
+                className={`min-h-[54px] px-3.5 py-2 rounded-lg border text-left transition-all flex flex-col justify-center ${
+                  playStyle === 'classic'
+                    ? 'bg-[#16271F] border-[#00A859] text-white shadow-md'
+                    : 'bg-[#121A26] border-slate-800 text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold">Klassiek 8v8</span>
+                  {playStyle === 'classic' && (
+                    <span className="text-[10px] font-bold text-[#00A859]">Actief</span>
+                  )}
+                </div>
+                <span className="text-[11px] text-slate-400 leading-tight mt-0.5">
+                  TV-camera met directe pass-, schot- en tackle-knoppen
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="playstyle-draw3d"
+                onClick={() => onSelectPlayStyle('draw3d')}
+                className={`min-h-[54px] px-3.5 py-2 rounded-lg border text-left transition-all flex flex-col justify-center ${
+                  playStyle === 'draw3d'
+                    ? 'bg-gradient-to-r from-[#192D21] to-[#232214] border-[#F4C430] text-white shadow-md'
+                    : 'bg-[#121A26] border-slate-800 text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold inline-flex items-center gap-1.5">
+                    <span>3D Lijn-Tactiek</span>
+                    <span className="px-1.5 py-0.5 rounded bg-[#F4C430] text-slate-950 text-[9px] font-extrabold tracking-wide">
+                      3D
+                    </span>
+                  </span>
+                  {playStyle === 'draw3d' && (
+                    <span className="text-[10px] font-bold text-[#F4C430]">Actief</span>
+                  )}
+                </div>
+                <span className="text-[11px] text-slate-400 leading-tight mt-0.5">
+                  Achter-speler 3D-camera, pauzeer &amp; teken pas- of krulschotlijnen op het veld
+                </span>
+              </button>
             </div>
           </div>
 

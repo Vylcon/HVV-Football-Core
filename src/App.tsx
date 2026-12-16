@@ -67,6 +67,7 @@ import {
   OpponentTeam,
   PlayerProfile,
   PlayerSeasonStat,
+  PlayStyleMode,
   ShopItem,
   ShopState,
   StatKey,
@@ -76,6 +77,7 @@ import {
 
 interface ActiveMatchConfig {
   mode: 'friendly' | 'tournament';
+  playStyle: PlayStyleMode;
   opponent: OpponentTeam;
   stageLabel: string;
   difficulty: AiDifficulty;
@@ -92,6 +94,16 @@ interface ActiveMatchConfig {
 }
 
 const LOCAL_SQUAD_CONFIG_KEY = 'hvv_u12_squad_config_v3';
+const LOCAL_PLAY_STYLE_KEY = 'hvv_u12_play_style_v1';
+
+function loadSavedPlayStyle(): PlayStyleMode {
+  try {
+    const raw = localStorage.getItem(LOCAL_PLAY_STYLE_KEY);
+    return raw === 'draw3d' ? 'draw3d' : 'classic';
+  } catch {
+    return 'classic';
+  }
+}
 
 function sanitizeStarterIds(ids: string[], captainId: string): string[] {
   const validIds = new Set(HOUTHALEN_U12_SQUAD.map((p) => p.id));
@@ -164,6 +176,7 @@ export default function App() {
   const [selectedOpponentId, setSelectedOpponentId] = useState<string>(LIMBURG_OPPONENTS[0].id);
   const [matchDurationSeconds, setMatchDurationSeconds] = useState<number>(300);
   const [difficulty, setDifficulty] = useState<AiDifficulty>(() => loadSavedDifficulty());
+  const [playStyle, setPlayStyle] = useState<PlayStyleMode>(() => loadSavedPlayStyle());
   const [coinsBalance, setCoinsBalance] = useState<number>(() => loadCoinsBalance());
   const [shopState, setShopState] = useState<ShopState>(() => loadShopState());
 
@@ -385,6 +398,17 @@ export default function App() {
     saveDifficulty(nextDiff);
   };
 
+  const handleSelectPlayStyle = (nextStyle: PlayStyleMode) => {
+    matchAudio.unlock();
+    matchAudio.playUiSelect();
+    setPlayStyle(nextStyle);
+    try {
+      localStorage.setItem(LOCAL_PLAY_STYLE_KEY, nextStyle);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const handleUpgradePlayerStat = (playerId: string, stat: StatKey) => {
     matchAudio.unlock();
     const basePlayer = HOUTHALEN_U12_SQUAD.find((p) => p.id === playerId);
@@ -453,8 +477,9 @@ export default function App() {
       LIMBURG_OPPONENTS.find((o) => o.id === selectedOpponentId) || LIMBURG_OPPONENTS[0];
     setActiveMatch({
       mode: 'friendly',
+      playStyle,
       opponent,
-      stageLabel: 'Vriendschappelijke 8v8',
+      stageLabel: playStyle === 'draw3d' ? '3D Lijn-Tactiek 8v8' : 'Vriendschappelijke 8v8',
       difficulty,
     });
   };
@@ -467,6 +492,7 @@ export default function App() {
     matchAudio.unlock();
     setActiveMatch({
       mode: 'tournament',
+      playStyle,
       opponent,
       stageLabel,
       difficulty,
@@ -560,6 +586,7 @@ export default function App() {
 
       setActiveMatch({
         mode: 'friendly',
+        playStyle: 'classic',
         opponent: coopOpponent,
         stageLabel: `Co-Op Kamer ${room.roomCode}`,
         difficulty: coopDifficulty,
@@ -597,6 +624,7 @@ export default function App() {
 
     setActiveMatch({
       mode: 'friendly',
+      playStyle: 'classic',
       opponent: awayOpponent,
       stageLabel: `1v1 Kamer ${room.roomCode}`,
       difficulty: 'normal',
@@ -638,6 +666,7 @@ export default function App() {
             matchDurationSeconds={activeMatch.durationSeconds || matchDurationSeconds}
             difficulty={activeMatch.difficulty}
             mode={activeMatch.mode}
+            playStyle={activeMatch.playStyle}
             stageLabel={activeMatch.stageLabel}
             multiplayerRole={activeMatch.multiplayerRole || null}
             multiplayerMode={activeMatch.multiplayerMode || null}
@@ -682,6 +711,7 @@ export default function App() {
                   selectedOpponentId={selectedOpponentId}
                   matchMinutes={matchDurationSeconds}
                   difficulty={difficulty}
+                  playStyle={playStyle}
                   coinsBalance={coinsBalance}
                   seasonStats={playerSeasonStats}
                   onSelectCaptain={handleSelectCaptain}
@@ -690,6 +720,7 @@ export default function App() {
                   onSelectFormation={handleSelectFormation}
                   onSelectDuration={setMatchDurationSeconds}
                   onSelectDifficulty={handleSelectDifficulty}
+                  onSelectPlayStyle={handleSelectPlayStyle}
                   onStartFriendly={handleStartFriendly}
                   onOpenTournament={() => setActiveTab('tournament')}
                   onOpenCards={() => setActiveTab('cards')}
@@ -734,7 +765,9 @@ export default function App() {
                   tournament={tournament}
                   captainName={captainName}
                   difficulty={difficulty}
+                  playStyle={playStyle}
                   onSelectDifficulty={handleSelectDifficulty}
+                  onSelectPlayStyle={handleSelectPlayStyle}
                   onPlayTournamentMatch={handlePlayTournamentMatch}
                   onResetTournament={() => {
                     const fresh = createNewTournament();

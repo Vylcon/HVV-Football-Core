@@ -7,14 +7,16 @@ import {
   computeGroupStandings,
   getNextHouthalenMatch,
 } from '../services/tournamentService';
-import { AiDifficulty, OpponentTeam, TournamentMatch, TournamentState } from '../types/game';
+import { AiDifficulty, OpponentTeam, PlayStyleMode, TournamentMatch, TournamentState } from '../types/game';
 import { ClubCrest } from './ClubCrest';
 
 interface TournamentViewProps {
   tournament: TournamentState;
   captainName: string;
   difficulty: AiDifficulty;
+  playStyle: PlayStyleMode;
   onSelectDifficulty: (difficulty: AiDifficulty) => void;
+  onSelectPlayStyle: (mode: PlayStyleMode) => void;
   onPlayTournamentMatch: (match: TournamentMatch, opponent: OpponentTeam, stageLabel: string) => void;
   onResetTournament: () => void;
 }
@@ -23,7 +25,9 @@ export const TournamentView: React.FC<TournamentViewProps> = ({
   tournament,
   captainName,
   difficulty,
+  playStyle,
   onSelectDifficulty,
+  onSelectPlayStyle,
   onPlayTournamentMatch,
   onResetTournament,
 }) => {
@@ -244,6 +248,36 @@ export const TournamentView: React.FC<TournamentViewProps> = ({
             </div>
 
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+              <div className="flex flex-col gap-1">
+                <span className="text-[10px] font-semibold text-slate-400">
+                  Spelmodus
+                </span>
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0B1018] border border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => onSelectPlayStyle('classic')}
+                    className={`min-h-[36px] px-2.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                      playStyle === 'classic'
+                        ? 'bg-[#00A859] text-white'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Klassiek
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectPlayStyle('draw3d')}
+                    className={`min-h-[36px] px-2.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                      playStyle === 'draw3d'
+                        ? 'bg-[#F4C430] text-slate-950 font-bold'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    3D Lijn
+                  </button>
+                </div>
+              </div>
+
               <div className="flex flex-col gap-1">
                 <span className="text-[10px] font-semibold text-slate-400 inline-flex items-center gap-1">
                   <Flame className="w-3 h-3 text-[#F4C430]" />
