@@ -1301,9 +1301,12 @@ export class MatchEngine3D {
         shorts: shortsColor,
         socks: isGK ? '#111827' : HOUTHALEN_CLUB.kitPrimary,
         bootUpper: profile.avatar.bootColor,
-        bootSole: '#0B0F14',
-        bootFlash: HOUTHALEN_CLUB.kitSecondary,
-        gloveColor: '#F8FAFC',
+        bootSole: profile.avatar.bootSoleColor || '#0B0F14',
+        bootFlash: profile.avatar.bootAccentColor || HOUTHALEN_CLUB.kitSecondary,
+        gloveColor: profile.avatar.gloveColor || '#F8FAFC',
+        wristbandColor: profile.avatar.wristbandColor,
+        headbandColor: profile.avatar.headbandColor,
+        sockStripeColor: profile.avatar.sockStripeColor,
         numFill: isGK ? '#0F172A' : '#FFFFFF',
         numStroke: isGK ? '#FFFFFF' : '#0B1018',
         sponsor: 'MIJNSTADION',
@@ -1392,9 +1395,12 @@ export class MatchEngine3D {
           shorts: shadeDarkHex(shirt, 0.45),
           socks: shirt,
           bootUpper: profile.avatar.bootColor,
-          bootSole: '#0B0F14',
-          bootFlash: this.opponent.secondaryColor,
-          gloveColor: '#F8FAFC',
+          bootSole: profile.avatar.bootSoleColor || '#0B0F14',
+          bootFlash: profile.avatar.bootAccentColor || this.opponent.secondaryColor,
+          gloveColor: profile.avatar.gloveColor || '#F8FAFC',
+          wristbandColor: profile.avatar.wristbandColor,
+          headbandColor: profile.avatar.headbandColor,
+          sockStripeColor: profile.avatar.sockStripeColor,
           numFill: this.opponent.secondaryColor,
           numStroke: '#090D12',
           sponsor: this.opponent.shortName,
@@ -4193,10 +4199,11 @@ export class MatchEngine3D {
         : `Hoge lobpass van ${p.name}!`;
     } else {
       // Snappy assisted ground & through pass calibrated for effortless quick taps & crisp driven passes
+      const passStatScale = 1 + THREE.MathUtils.clamp((p.passStat - 78) * 0.005, -0.05, 0.12);
       const distSpd = THREE.MathUtils.clamp(targetDist * 0.68 + 5.6, 8.2, 14.8);
       const chargeSpd = THREE.MathUtils.lerp(isThrough ? 9.6 : 8.6, isThrough ? 15.6 : 14.6, norm);
       const blendedSpd = THREE.MathUtils.lerp(distSpd, chargeSpd, 0.50);
-      speed = target ? (norm > 0.58 ? Math.max(blendedSpd, chargeSpd * 0.95) : blendedSpd) : chargeSpd;
+      speed = (target ? (norm > 0.58 ? Math.max(blendedSpd, chargeSpd * 0.95) : blendedSpd) : chargeSpd) * passStatScale;
       vy = isThrough ? 1.15 + norm * 0.85 : 0.34 + norm * 0.40;
       isWingSwitch = Boolean(target && !target.isGK && Math.abs(target.z - p.z) > 8.5);
       isBackpassToGk = Boolean(target && target.isGK);
@@ -6440,7 +6447,8 @@ export class MatchEngine3D {
         const attackDir = this.getAttackDir(p.team);
         const goalLineX = -attackDir * PITCH_HALF_X;
         const diffCfg = AI_DIFFICULTY_CONFIGS[this.difficulty];
-        const gkSkill = p.team === 'away' && !this.awayLineup ? diffCfg.gkSkillScale : 1.05;
+        const gkStatFactor = 1 + THREE.MathUtils.clamp((p.defStat - 82) * 0.011, -0.06, 0.16);
+        const gkSkill = p.team === 'away' && !this.awayLineup ? diffCfg.gkSkillScale : 1.05 * gkStatFactor;
 
         // Angle-bisector positioning: position on line between ball and goal center to cut down shooting angle
         const toBallX = this.ballPos.x - goalLineX;
@@ -7470,8 +7478,9 @@ export class MatchEngine3D {
       const d = Math.hypot(p.x - this.ballPos.x, p.z - this.ballPos.z);
       const isPassTarget = this.passTargetTimer > 0 && p === this.passTargetPlayer;
       const isCurrentCarrier = p === this.lastTouchPlayer;
+      const tackleReachBonus = THREE.MathUtils.clamp((p.defStat - 75) * 0.012, -0.06, 0.22);
       const range = isActiveTackler
-        ? 1.76
+        ? 1.76 + tackleReachBonus
         : isPassTarget
           ? 1.68
           : isCurrentCarrier

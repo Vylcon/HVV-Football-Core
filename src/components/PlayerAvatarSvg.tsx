@@ -103,6 +103,16 @@ export const PlayerAvatarSvg: React.FC<PlayerAvatarSvgProps> = ({
         />
       )}
 
+      {/* Optional equipped sport headband */}
+      {avatar.headbandColor && (
+        <path
+          d="M42 36C48 33.5 54 32.5 60 32.5C66 32.5 72 33.5 78 36V40.5C72 38.2 66 37.2 60 37.2C54 37.2 48 38.2 42 40.5V36Z"
+          fill={avatar.headbandColor}
+          stroke="#0B1018"
+          strokeWidth="0.9"
+        />
+      )}
+
       {/* Minimal stylized visor/brow line — intentionally abstract */}
       <path
         d="M50 47C52 45.8 55 45.8 57 47M63 47C65 45.8 68 45.8 70 47"
@@ -118,6 +128,14 @@ export const PlayerAvatarSvg: React.FC<PlayerAvatarSvgProps> = ({
         strokeLinecap="round"
         opacity="0.45"
       />
+
+      {/* Optional equipped wristband / sleeve accent */}
+      {avatar.wristbandColor && !avatar.isGoalie && (
+        <>
+          <rect x="22" y="106" width="11" height="5" rx="2.5" fill={avatar.wristbandColor} />
+          <rect x="87" y="106" width="11" height="5" rx="2.5" fill={avatar.wristbandColor} />
+        </>
+      )}
 
       {/* Subtle shirt number on chest */}
       <text

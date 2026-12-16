@@ -140,16 +140,34 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({
         </div>
       </div>
 
-      {/* Season stats metadata row (zero pills, clean typographic separators) */}
-      {seasonStat && (
-        <div className="px-4 py-2 bg-black/25 border-t border-white/5 flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
-          <span>{seasonStat.matchesPlayed} Wed</span>
-          <span aria-hidden="true">·</span>
-          <span>{seasonStat.goals} Goals</span>
-          <span aria-hidden="true">·</span>
-          <span>{seasonStat.assists} Ass</span>
-        </div>
-      )}
+      {/* Season stats & boots indicator row (zero pills, clean typographic separators) */}
+      <div className="px-4 py-2 bg-black/25 border-t border-white/5 flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
+        {seasonStat ? (
+          <>
+            <span>{seasonStat.matchesPlayed} Wed</span>
+            <span aria-hidden="true">·</span>
+            <span>{seasonStat.goals} Goals</span>
+            <span aria-hidden="true">·</span>
+            <span>{seasonStat.assists} Ass</span>
+            <span aria-hidden="true">·</span>
+          </>
+        ) : (
+          <span>Uitrusting</span>
+        )}
+        <span className="inline-flex items-center gap-1" title="Actieve voetbalschoenen">
+          <span
+            className="w-2.5 h-2.5 rounded-full border border-white/40 inline-block"
+            style={{ backgroundColor: player.avatar.bootColor }}
+          />
+          {player.avatar.headbandColor && (
+            <span
+              className="w-2.5 h-2.5 rounded-sm border border-white/40 inline-block"
+              style={{ backgroundColor: player.avatar.headbandColor }}
+              title="Hoofdband"
+            />
+          )}
+        </span>
+      </div>
 
       {/* Actions */}
       <div className="p-3 pt-2 mt-auto flex items-center gap-2">

@@ -11,12 +11,54 @@ export interface PlayerAttributes {
   physical: number;
 }
 
+export type StatKey = keyof PlayerAttributes;
+
 export interface AvatarStyle {
   hairStyle: 'curly' | 'short' | 'fade' | 'spiky' | 'ponytail' | 'braids';
   hairColor: string;
   skinTone: string;
   bootColor: string;
+  bootSoleColor?: string;
+  bootAccentColor?: string;
+  gloveColor?: string;
+  wristbandColor?: string;
+  headbandColor?: string;
+  sockStripeColor?: string;
   isGoalie?: boolean;
+}
+
+export type ShopCategory = 'boots' | 'gloves' | 'accessories';
+
+export type AccessorySlot = 'wristband' | 'headband' | 'socks';
+
+export interface ShopItem {
+  id: string;
+  name: string;
+  category: ShopCategory;
+  accessorySlot?: AccessorySlot;
+  price: number;
+  description: string;
+  badge?: string;
+  appliesTo: 'player' | 'goalkeeper';
+  palette: {
+    primary: string;
+    secondary: string;
+    accent: string;
+  };
+}
+
+export interface PlayerEquippedGear {
+  bootsId?: string;
+  glovesId?: string;
+  wristbandId?: string;
+  headbandId?: string;
+  socksId?: string;
+}
+
+export interface ShopState {
+  statBoosts: Record<string, Partial<Record<StatKey, number>>>;
+  ownedItemIds: string[];
+  equippedByPlayer: Record<string, PlayerEquippedGear>;
 }
 
 export interface PlayerProfile {
@@ -401,4 +443,4 @@ export interface CaptainLeaderboardStat {
   lastOpponent: string;
 }
 
-export type AppTab = 'menu' | 'cards' | 'tournament' | 'leaderboard';
+export type AppTab = 'menu' | 'cards' | 'shop' | 'tournament' | 'leaderboard';

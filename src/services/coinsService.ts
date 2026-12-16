@@ -104,6 +104,24 @@ export function addCoinsToBalance(amount: number): number {
   return next;
 }
 
+export function spendCoinsFromBalance(amount: number): { ok: boolean; balance: number } {
+  const cost = Math.max(0, Math.round(amount));
+  const prev = loadCoinsBalance();
+  if (cost <= 0) {
+    return { ok: true, balance: prev };
+  }
+  if (prev < cost) {
+    return { ok: false, balance: prev };
+  }
+  const next = prev - cost;
+  try {
+    localStorage.setItem(COINS_STORAGE_KEY, String(next));
+  } catch {
+    // ignore storage errors
+  }
+  return { ok: true, balance: next };
+}
+
 export function calculateMatchCoins(
   state: LiveScoreboardState,
   mode: 'friendly' | 'tournament',

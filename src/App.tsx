@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { matchAudio } from './audio/matchAudio';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -7,6 +7,7 @@ import { LeaderboardView } from './components/LeaderboardView';
 import { MainMenuView } from './components/MainMenuView';
 import { MatchView } from './components/MatchView';
 import { MultiplayerModal } from './components/MultiplayerModal';
+import { ShopView } from './components/ShopView';
 import { SquadCardsView } from './components/SquadCardsView';
 import { TournamentView } from './components/TournamentView';
 import { AwayMultiplayerLineup } from './engine/MatchEngine3D';
@@ -40,6 +41,14 @@ import {
   saveDifficulty,
 } from './services/coinsService';
 import {
+  equipItemForSquad,
+  hydrateSquadWithShop,
+  loadShopState,
+  purchasePlayerStatUpgrade,
+  purchaseShopItem,
+  toggleEquipItemForPlayer,
+} from './services/shopService';
+import {
   applyMatchResultToTournament,
   createNewTournament,
   loadTournamentState,
@@ -58,6 +67,9 @@ import {
   OpponentTeam,
   PlayerProfile,
   PlayerSeasonStat,
+  ShopItem,
+  ShopState,
+  StatKey,
   TournamentMatch,
   TournamentState,
 } from './types/game';
@@ -153,6 +165,12 @@ export default function App() {
   const [matchDurationSeconds, setMatchDurationSeconds] = useState<number>(300);
   const [difficulty, setDifficulty] = useState<AiDifficulty>(() => loadSavedDifficulty());
   const [coinsBalance, setCoinsBalance] = useState<number>(() => loadCoinsBalance());
+  const [shopState, setShopState] = useState<ShopState>(() => loadShopState());
+
+  const hydratedSquad = useMemo(
+    () => hydrateSquadWithShop(HOUTHALEN_U12_SQUAD, shopState),
+    [shopState]
+  );
 
   const [tournament, setTournament] = useState<TournamentState>(() => loadTournamentState());
   const [activeMatch, setActiveMatch] = useState<ActiveMatchConfig | null>(null);
@@ -367,6 +385,68 @@ export default function App() {
     saveDifficulty(nextDiff);
   };
 
+  const handleUpgradePlayerStat = (playerId: string, stat: StatKey) => {
+    matchAudio.unlock();
+    const basePlayer = HOUTHALEN_U12_SQUAD.find((p) => p.id === playerId);
+    if (!basePlayer) return;
+    const res = purchasePlayerStatUpgrade(shopState, basePlayer, stat);
+    if (!res.ok) {
+      showToast(res.reason || 'Onvoldoende munten.');
+      return;
+    }
+    matchAudio.playCoinPurchase();
+    setShopState(res.nextState);
+    setCoinsBalance(res.newBalance);
+    showToast(`${basePlayer.name} getraind! Stat verhoogd naar ${res.newValue}.`);
+  };
+
+  const handleBuyShopItem = (item: ShopItem, equipPlayerId: string) => {
+    matchAudio.unlock();
+    const targetPlayer = hydratedSquad.find((p) => p.id === equipPlayerId);
+    const shouldAutoEquip =
+      item.appliesTo === 'goalkeeper'
+        ? targetPlayer?.role === 'DM' || starterIds[0] === equipPlayerId
+        : true;
+    const res = purchaseShopItem(
+      shopState,
+      item,
+      shouldAutoEquip ? equipPlayerId : undefined
+    );
+    if (!res.ok) {
+      showToast(res.reason || 'Onvoldoende munten.');
+      return;
+    }
+    matchAudio.playCoinPurchase();
+    setShopState(res.nextState);
+    setCoinsBalance(res.newBalance);
+    showToast(
+      shouldAutoEquip && targetPlayer
+        ? `${item.name} gekocht en aangetrokken bij ${targetPlayer.name}!`
+        : `${item.name} gekocht voor je clubwinkel!`
+    );
+  };
+
+  const handleToggleEquipShopItem = (item: ShopItem, playerId: string) => {
+    matchAudio.unlock();
+    matchAudio.playEquipItem();
+    const nextState = toggleEquipItemForPlayer(shopState, item, playerId);
+    setShopState(nextState);
+    const pName = hydratedSquad.find((p) => p.id === playerId)?.name || 'Speler';
+    showToast(`${item.name} aangepast voor ${pName}.`);
+  };
+
+  const handleEquipShopItemForTeam = (item: ShopItem) => {
+    matchAudio.unlock();
+    matchAudio.playEquipItem();
+    const nextState = equipItemForSquad(shopState, item, hydratedSquad);
+    setShopState(nextState);
+    showToast(
+      item.appliesTo === 'goalkeeper'
+        ? `${item.name} aangetrokken bij beide doelmannen!`
+        : `${item.name} aangetrokken bij alle 14 spelers!`
+    );
+  };
+
   const handleStartFriendly = () => {
     matchAudio.unlock();
     const opponent =
@@ -460,7 +540,7 @@ export default function App() {
     const resolveStarters = (ids: string[], capId: string): PlayerProfile[] => {
       const safe = sanitizeStarterIds(ids, capId);
       return safe
-        .map((id) => HOUTHALEN_U12_SQUAD.find((p) => p.id === id))
+        .map((id) => hydratedSquad.find((p) => p.id === id))
         .filter((p): p is PlayerProfile => Boolean(p));
     };
 
@@ -529,7 +609,7 @@ export default function App() {
       awayLineup,
       roomCode: room.roomCode,
     });
-  }, []);
+  }, [hydratedSquad]);
 
   const handleSyncPending = async () => {
     const count = await syncPendingLocalEntries();
@@ -542,7 +622,7 @@ export default function App() {
   };
 
   const captainName =
-    HOUTHALEN_U12_SQUAD.find((p) => p.id === captainId)?.name || 'Elijah';
+    hydratedSquad.find((p) => p.id === captainId)?.name || 'Elijah';
   const pendingCount = leaderboardEntries.filter((e) => e.pendingSync).length;
 
   return (
@@ -550,7 +630,7 @@ export default function App() {
       <div className="min-h-screen bg-[#0B1018] text-slate-100 flex flex-col">
         {activeMatch ? (
           <MatchView
-            squad={HOUTHALEN_U12_SQUAD}
+            squad={hydratedSquad}
             starterIds={activeMatch.homeStarterIds || starterIds}
             formation={activeMatch.homeFormation || formation}
             captainId={activeMatch.homeCaptainId || captainId}
@@ -595,7 +675,7 @@ export default function App() {
             <main className="flex-1">
               {activeTab === 'menu' && (
                 <MainMenuView
-                  squad={HOUTHALEN_U12_SQUAD}
+                  squad={hydratedSquad}
                   captainId={captainId}
                   starterIds={starterIds}
                   formation={formation}
@@ -613,13 +693,14 @@ export default function App() {
                   onStartFriendly={handleStartFriendly}
                   onOpenTournament={() => setActiveTab('tournament')}
                   onOpenCards={() => setActiveTab('cards')}
+                  onOpenShop={() => setActiveTab('shop')}
                   onOpenMultiplayer={() => setMultiplayerOpen(true)}
                 />
               )}
 
               {activeTab === 'cards' && (
                 <SquadCardsView
-                  squad={HOUTHALEN_U12_SQUAD}
+                  squad={hydratedSquad}
                   captainId={captainId}
                   starterIds={starterIds}
                   formation={formation}
@@ -628,6 +709,23 @@ export default function App() {
                   onSelectGoalkeeper={handleSelectGoalkeeper}
                   onToggleStarter={handleToggleStarter}
                   onSelectFormation={handleSelectFormation}
+                  onOpenShop={() => setActiveTab('shop')}
+                />
+              )}
+
+              {activeTab === 'shop' && (
+                <ShopView
+                  baseSquad={HOUTHALEN_U12_SQUAD}
+                  hydratedSquad={hydratedSquad}
+                  captainId={captainId}
+                  starterIds={starterIds}
+                  coinsBalance={coinsBalance}
+                  shopState={shopState}
+                  onUpgradeStat={handleUpgradePlayerStat}
+                  onBuyItem={handleBuyShopItem}
+                  onToggleEquipItem={handleToggleEquipShopItem}
+                  onEquipItemForTeam={handleEquipShopItemForTeam}
+                  onQuickKickoff={handleStartFriendly}
                 />
               )}
 

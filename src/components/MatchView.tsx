@@ -2214,6 +2214,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
                       <p className="font-mono-num font-bold text-[#F4C430]">×{bd.multiplier}</p>
                     </div>
                   </div>
+                  <p className="text-[11px] text-slate-300">
+                    Tip: besteed je munten in de <strong className="text-[#F4C430]">Clubwinkel</strong> aan extra stats, voetbalschoenen en accessoires!
+                  </p>
                 </div>
               );
             })()}

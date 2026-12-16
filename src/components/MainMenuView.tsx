@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChevronRight, Coins, Flame, Info, Play, Shield, Sparkles, Trophy, Users } from 'lucide-react';
+import { ChevronRight, Coins, Flame, Info, Play, Shield, ShoppingBag, Sparkles, Trophy, Users } from 'lucide-react';
 import { assignStartersToFormation, HOUTHALEN_CLUB, LIMBURG_OPPONENTS } from '../data/houthalenSquad';
 import { AI_DIFFICULTY_CONFIGS } from '../services/coinsService';
 import { APP_VERSION } from '../version';
@@ -33,6 +33,7 @@ interface MainMenuViewProps {
   onStartFriendly: () => void;
   onOpenTournament: () => void;
   onOpenCards: () => void;
+  onOpenShop: () => void;
   onOpenMultiplayer: () => void;
 }
 
@@ -55,6 +56,7 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
   onStartFriendly,
   onOpenTournament,
   onOpenCards,
+  onOpenShop,
   onOpenMultiplayer,
 }) => {
   const captain = squad.find((p) => p.id === captainId) || squad[0];
@@ -211,10 +213,17 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
                   <Flame className="w-3.5 h-3.5 text-[#F4C430]" />
                   AI Niveau &amp; Muntenbeloning
                 </span>
-                <span className="text-[11px] font-mono-num font-bold text-[#F4C430] inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={onOpenShop}
+                  className="text-[11px] font-mono-num font-bold text-[#F4C430] hover:text-amber-200 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                >
                   <Coins className="w-3.5 h-3.5" />
-                  {coinsBalance} munten
-                </span>
+                  <span>{coinsBalance} munten</span>
+                  <span aria-hidden="true" className="text-slate-500">·</span>
+                  <ShoppingBag className="w-3 h-3" />
+                  <span className="font-sans underline underline-offset-2">Clubwinkel</span>
+                </button>
               </div>
               <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="AI Niveau">
                 {(['easy', 'normal', 'hard'] as AiDifficulty[]).map((diffId) => {

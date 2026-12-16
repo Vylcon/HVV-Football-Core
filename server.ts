@@ -41,8 +41,8 @@ interface ClientMeta {
   alive: boolean;
 }
 
-const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
+const PORT = Number((!IS_PROD ? process.env.DEFAULT_APP_PORT : undefined) || process.env.PORT || 3000);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -923,13 +923,26 @@ async function startServer(): Promise<void> {
     res.status(lastStatus).json({ error: 'TTS_FAILED', status: lastStatus, detail: lastDetail });
   });
 
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ server, path: '/ws' });
+
+  let viteReadyPromise: Promise<import('vite').ViteDevServer> | null = null;
   if (!IS_PROD) {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
-      appType: 'spa',
+    viteReadyPromise = import('vite').then(({ createServer: createViteServer }) =>
+      createViteServer({
+        server: { middlewareMode: true, hmr: false, ws: false },
+        appType: 'spa',
+      })
+    );
+    app.use((req, res, next) => {
+      if (req.path.startsWith('/api')) {
+        next();
+        return;
+      }
+      viteReadyPromise!
+        .then((vite) => vite.middlewares(req, res, next))
+        .catch((err) => next(err));
     });
-    app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(
@@ -949,9 +962,6 @@ async function startServer(): Promise<void> {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
-
-  const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
 
   wss.on('connection', (ws) => {
     clientMeta.set(ws, { roomCode: null, role: null, token: null, alive: true });
@@ -1215,6 +1225,12 @@ async function startServer(): Promise<void> {
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Houthalen VV U12 server listening on http://0.0.0.0:${PORT}`);
   });
+
+  if (viteReadyPromise) {
+    viteReadyPromise.catch((err) => {
+      console.error('Failed to initialize Vite dev middleware:', err);
+    });
+  }
 }
 
 startServer().catch((err) => {

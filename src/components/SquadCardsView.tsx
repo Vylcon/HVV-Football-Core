@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ShoppingBag } from 'lucide-react';
 import { FormationId, PlayerProfile, PlayerSeasonStat, PositionRole } from '../types/game';
 import { PlayerCard } from './PlayerCard';
 
@@ -12,6 +13,7 @@ interface SquadCardsViewProps {
   onSelectGoalkeeper: (id: string) => void;
   onToggleStarter: (id: string) => void;
   onSelectFormation: (formation: FormationId) => void;
+  onOpenShop: () => void;
 }
 
 export const SquadCardsView: React.FC<SquadCardsViewProps> = ({
@@ -24,6 +26,7 @@ export const SquadCardsView: React.FC<SquadCardsViewProps> = ({
   onSelectGoalkeeper,
   onToggleStarter,
   onSelectFormation,
+  onOpenShop,
 }) => {
   const [roleFilter, setRoleFilter] = useState<'ALL' | PositionRole>('ALL');
 
@@ -51,6 +54,14 @@ export const SquadCardsView: React.FC<SquadCardsViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={onOpenShop}
+            className="min-h-[44px] px-3.5 py-2 rounded-lg bg-[#F4C430]/15 hover:bg-[#F4C430]/25 border border-[#F4C430]/50 text-[#F4C430] text-xs font-bold transition-colors whitespace-nowrap inline-flex items-center gap-1.5"
+          >
+            <ShoppingBag className="w-4 h-4 shrink-0" />
+            <span>Stats &amp; Schoenen Kopen</span>
+          </button>
           <div className="flex items-center gap-1 p-1 bg-[#121A26] border border-slate-800 rounded-lg">
             {(['robin', 'yahya'] as const).map((gkId) => {
               const label = gkId === 'robin' ? 'DM: Robin' : 'DM: Yahya';

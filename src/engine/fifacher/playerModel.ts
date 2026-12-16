@@ -336,6 +336,9 @@ export interface AthleteSpec {
   bootSole: string;
   bootFlash: string;
   gloveColor: string;
+  wristbandColor?: string;
+  headbandColor?: string;
+  sockStripeColor?: string;
   numFill: string;
   numStroke: string;
   sponsor: string;
@@ -638,7 +641,8 @@ function makeKitTexture(spec: AthleteSpec, rng: () => number, size: number): THR
     cRect(CELL.leg, 0, shortsEnd, 1, 1, spec.shorts);
     cRect(CELL.leg, 0, 0, 1, sockTop, spec.isCoach ? spec.shorts : spec.socks);
     if (!spec.isCoach) {
-      cRect(CELL.leg, 0, bandBot, 1, sockTop, spec.trim);
+      const sockAccent = spec.sockStripeColor || spec.trim;
+      cRect(CELL.leg, 0, bandBot, 1, sockTop, sockAccent);
       cRect(CELL.leg, 0.225, shortsEnd + 0.026, 0.275, 0.99, spec.trim);
       cRect(CELL.leg, 0.725, shortsEnd + 0.026, 0.775, 0.99, spec.trim);
     }
@@ -1988,12 +1992,11 @@ export function createFifacherAthlete(
   mesh.updateMatrixWorld(true);
   mesh.bind(new THREE.Skeleton(bones));
 
-  // Captain armband torus attached to left upper arm bone
-  let bandGeo: THREE.BufferGeometry | null = null;
-  let bandMat: THREE.MeshStandardMaterial | null = null;
+  // Optional accessories (captain armband, custom wristbands, sport headband)
+  const accessoryDisposables: Array<{ dispose(): void }> = [];
   if (spec.isCaptain) {
-    bandGeo = new THREE.CylinderGeometry(0.062 * s, 0.062 * s, 0.055 * s, 14, 1, true);
-    bandMat = new THREE.MeshStandardMaterial({
+    const bandGeo = new THREE.CylinderGeometry(0.062 * s, 0.062 * s, 0.055 * s, 14, 1, true);
+    const bandMat = new THREE.MeshStandardMaterial({
       color: 0xf4c430,
       emissive: 0x3b2c04,
       roughness: 0.5,
@@ -2002,6 +2005,38 @@ export function createFifacherAthlete(
     const band = new THREE.Mesh(bandGeo, bandMat);
     band.position.set(0, -0.10 * s, 0);
     bones[BI.uarmL].add(band);
+    accessoryDisposables.push(bandGeo, bandMat);
+  }
+
+  if (spec.wristbandColor && !spec.isCoach && !spec.isRef && !spec.isGK) {
+    const wbGeo = new THREE.CylinderGeometry(0.032 * s, 0.028 * s, 0.052 * s, 12, 1, true);
+    const wbMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(spec.wristbandColor),
+      roughness: 0.72,
+      side: THREE.DoubleSide,
+    });
+    const wbL = new THREE.Mesh(wbGeo, wbMat);
+    wbL.position.set(0, -0.235 * s, 0);
+    bones[BI.farmL].add(wbL);
+    const wbR = new THREE.Mesh(wbGeo, wbMat);
+    wbR.position.set(0, -0.235 * s, 0);
+    bones[BI.farmR].add(wbR);
+    accessoryDisposables.push(wbGeo, wbMat);
+  }
+
+  if (spec.headbandColor && !spec.isCoach && !spec.isRef) {
+    const hbGeo = new THREE.CylinderGeometry(0.098 * s, 0.098 * s, 0.034 * s, 20, 1, true);
+    const hbMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(spec.headbandColor),
+      roughness: 0.65,
+      side: THREE.DoubleSide,
+    });
+    const hb = new THREE.Mesh(hbGeo, hbMat);
+    hb.position.set(HEAD_CX * s, (J.headC - J.neckTop + 0.034) * s, 0);
+    hb.scale.set(HEAD_SX * 1.03, 1, HEAD_SZ * 1.04);
+    hb.rotation.z = -0.14;
+    bones[BI.head].add(hb);
+    accessoryDisposables.push(hbGeo, hbMat);
   }
 
   // Group hierarchy:
@@ -2461,8 +2496,9 @@ export function createFifacherAthlete(
       tex.dispose();
       geo.dispose();
       mat.dispose();
-      if (bandGeo) bandGeo.dispose();
-      if (bandMat) bandMat.dispose();
+      for (const d of accessoryDisposables) {
+        d.dispose();
+      }
     },
   };
 }

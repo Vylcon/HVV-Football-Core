@@ -1,5 +1,5 @@
 import React from 'react';
-import { Award, Coins, Home, Play, Trophy, Users } from 'lucide-react';
+import { Award, Coins, Home, Play, ShoppingBag, Trophy, Users } from 'lucide-react';
 import { AppTab } from '../types/game';
 import { ClubCrest } from './ClubCrest';
 
@@ -13,6 +13,7 @@ interface HeaderNavProps {
 const NAV_ITEMS: Array<{ id: AppTab; label: string; shortLabel: string; icon: React.ReactNode }> = [
   { id: 'menu', label: 'Hoofdmenu', shortLabel: 'Menu', icon: <Home className="w-5 h-5" /> },
   { id: 'cards', label: 'Spelerkaarten', shortLabel: 'Kaarten', icon: <Users className="w-5 h-5" /> },
+  { id: 'shop', label: 'Clubwinkel', shortLabel: 'Winkel', icon: <ShoppingBag className="w-5 h-5" /> },
   { id: 'leaderboard', label: 'Leaderboard', shortLabel: 'Stand', icon: <Award className="w-5 h-5" /> },
   { id: 'tournament', label: 'Toernooi', shortLabel: 'Cup', icon: <Trophy className="w-5 h-5" /> },
 ];
@@ -61,17 +62,23 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             })}
           </nav>
 
-          {/* Zone 3: Coins Wallet + 1 Primary Action CTA */}
+          {/* Zone 3: Coins Wallet (opens Shop) + 1 Primary Action CTA */}
           <div className="shrink-0 flex items-center gap-2.5">
-            <div
-              title="Jouw verdiende munten (speel op Moeilijk en maak 3x Pass Combo's voor extra munten!)"
-              className="min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#121A26] border border-[#F4C430]/40 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            <button
+              type="button"
+              onClick={() => onSelectTab('shop')}
+              title="Open Clubwinkel: koop stats, voetbalschoenen en gear met jouw munten!"
+              className={`min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-lg border inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                activeTab === 'shop'
+                  ? 'bg-[#F4C430]/20 border-[#F4C430] text-[#F4C430]'
+                  : 'bg-[#121A26] border-[#F4C430]/40 hover:border-[#F4C430] text-[#F4C430]'
+              }`}
             >
               <Coins className="w-4 h-4 text-[#F4C430] shrink-0" />
               <span className="font-mono-num text-xs sm:text-sm font-bold text-[#F4C430]">
                 {coinsBalance}
               </span>
-            </div>
+            </button>
 
             <button
               type="button"
@@ -91,7 +98,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
         aria-label="Mobiele navigatie"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0B1018]/95 border-t border-slate-800 safe-pb"
       >
-        <div className="grid grid-cols-4 h-14 items-center">
+        <div className="grid grid-cols-5 h-14 items-center">
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
             return (
