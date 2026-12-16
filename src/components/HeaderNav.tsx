@@ -15,7 +15,7 @@ const NAV_ITEMS: Array<{ id: AppTab; label: string; shortLabel: string; icon: Re
   { id: 'cards', label: 'Spelerkaarten', shortLabel: 'Kaarten', icon: <Users className="w-5 h-5" /> },
   { id: 'shop', label: 'Clubwinkel', shortLabel: 'Winkel', icon: <ShoppingBag className="w-5 h-5" /> },
   { id: 'leaderboard', label: 'Leaderboard', shortLabel: 'Stand', icon: <Award className="w-5 h-5" /> },
-  { id: 'tournament', label: 'Toernooi', shortLabel: 'Cup', icon: <Trophy className="w-5 h-5" /> },
+  { id: 'tournament', label: 'Beker van België', shortLabel: 'Beker', icon: <Trophy className="w-5 h-5" /> },
 ];
 
 export const HeaderNav: React.FC<HeaderNavProps> = ({

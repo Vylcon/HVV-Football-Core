@@ -68,33 +68,63 @@ export function getTotalPlayerStatBoosts(state: ShopState, playerId: string): nu
   );
 }
 
+export function getGearStatBonusesForPlayer(
+  shopState: ShopState,
+  playerId: string
+): Partial<Record<StatKey, number>> {
+  const gear: PlayerEquippedGear = shopState.equippedByPlayer[playerId] || {};
+  const equippedItems = [
+    getShopItemById(gear.bootsId),
+    getShopItemById(gear.glovesId),
+    getShopItemById(gear.wristbandId),
+    getShopItemById(gear.headbandId),
+    getShopItemById(gear.socksId),
+  ];
+
+  const totals: Partial<Record<StatKey, number>> = {};
+  for (const item of equippedItems) {
+    if (!item?.statBonuses) continue;
+    (Object.entries(item.statBonuses) as Array<[StatKey, number]>).forEach(([stat, val]) => {
+      if (val > 0) {
+        totals[stat] = (totals[stat] || 0) + val;
+      }
+    });
+  }
+  return totals;
+}
+
 export function hydrateSquadWithShop(
   baseSquad: PlayerProfile[],
   shopState: ShopState
 ): PlayerProfile[] {
   return baseSquad.map((base) => {
     const boosts = shopState.statBoosts[base.id] || {};
-    const clampAttr = (val: number, boost?: number) =>
-      Math.min(MAX_ATTRIBUTE_VALUE, Math.max(40, val + Math.max(0, boost ?? 0)));
+    const gearBonuses = getGearStatBonusesForPlayer(shopState, base.id);
+    const clampAttr = (val: number, trainBoost?: number, gearBoost?: number) =>
+      Math.min(
+        MAX_ATTRIBUTE_VALUE,
+        Math.max(40, val + Math.max(0, trainBoost ?? 0) + Math.max(0, gearBoost ?? 0))
+      );
 
     const attributes: PlayerAttributes = {
-      pace: clampAttr(base.attributes.pace, boosts.pace),
-      shooting: clampAttr(base.attributes.shooting, boosts.shooting),
-      passing: clampAttr(base.attributes.passing, boosts.passing),
-      dribbling: clampAttr(base.attributes.dribbling, boosts.dribbling),
-      defending: clampAttr(base.attributes.defending, boosts.defending),
-      physical: clampAttr(base.attributes.physical, boosts.physical),
+      pace: clampAttr(base.attributes.pace, boosts.pace, gearBonuses.pace),
+      shooting: clampAttr(base.attributes.shooting, boosts.shooting, gearBonuses.shooting),
+      passing: clampAttr(base.attributes.passing, boosts.passing, gearBonuses.passing),
+      dribbling: clampAttr(base.attributes.dribbling, boosts.dribbling, gearBonuses.dribbling),
+      defending: clampAttr(base.attributes.defending, boosts.defending, gearBonuses.defending),
+      physical: clampAttr(base.attributes.physical, boosts.physical, gearBonuses.physical),
     };
 
     const deltaSum =
-      (attributes.pace - base.attributes.pace) +
+      attributes.pace -
+      base.attributes.pace +
       (attributes.shooting - base.attributes.shooting) +
       (attributes.passing - base.attributes.passing) +
       (attributes.dribbling - base.attributes.dribbling) +
       (attributes.defending - base.attributes.defending) +
       (attributes.physical - base.attributes.physical);
 
-    const ovr = Math.min(MAX_ATTRIBUTE_VALUE, base.ovr + Math.round(deltaSum / 4.5));
+    const ovr = Math.min(MAX_ATTRIBUTE_VALUE, base.ovr + Math.round(deltaSum / 4.2));
 
     const gear: PlayerEquippedGear = shopState.equippedByPlayer[base.id] || {};
     const boots = getShopItemById(gear.bootsId);
@@ -119,6 +149,16 @@ export function hydrateSquadWithShop(
       },
     };
   });
+}
+
+export function getTeamAverageOvr(squad: PlayerProfile[], starterIds: string[]): number {
+  const starters = starterIds
+    .map((id) => squad.find((p) => p.id === id))
+    .filter((p): p is PlayerProfile => Boolean(p));
+  const pool = starters.length > 0 ? starters : squad;
+  if (pool.length === 0) return 81;
+  const total = pool.reduce((sum, p) => sum + p.ovr, 0);
+  return Math.round(total / pool.length);
 }
 
 export function purchasePlayerStatUpgrade(
@@ -169,6 +209,88 @@ export function purchasePlayerStatUpgrade(
     nextState,
     newBalance: spend.balance,
     newValue: Math.min(MAX_ATTRIBUTE_VALUE, currentVal + 1),
+  };
+}
+
+export function getTeamStatUpgradeQuote(
+  currentState: ShopState,
+  baseSquad: PlayerProfile[],
+  starterIds: string[],
+  stat: StatKey
+): { eligibleIds: string[]; totalCost: number } {
+  const eligibleIds: string[] = [];
+  let rawSum = 0;
+
+  for (const pid of starterIds) {
+    const base = baseSquad.find((p) => p.id === pid);
+    if (!base) continue;
+    const boost = getPlayerStatBoost(currentState, pid, stat);
+    const val = Math.min(MAX_ATTRIBUTE_VALUE, base.attributes[stat] + boost);
+    if (boost < MAX_STAT_BOOST_PER_ATTR && val < MAX_ATTRIBUTE_VALUE) {
+      eligibleIds.push(pid);
+      rawSum += getStatUpgradeCost(boost);
+    }
+  }
+
+  // 15% team training bundle discount
+  const totalCost = eligibleIds.length > 0 ? Math.max(25, Math.round(rawSum * 0.85)) : 0;
+  return { eligibleIds, totalCost };
+}
+
+export function purchaseTeamStatUpgrade(
+  currentState: ShopState,
+  baseSquad: PlayerProfile[],
+  starterIds: string[],
+  stat: StatKey
+): { ok: boolean; reason?: string; nextState: ShopState; newBalance: number; upgradedCount: number } {
+  const { eligibleIds, totalCost } = getTeamStatUpgradeQuote(
+    currentState,
+    baseSquad,
+    starterIds,
+    stat
+  );
+
+  if (eligibleIds.length === 0) {
+    return {
+      ok: false,
+      reason: 'Hele basis 8 is al maximaal getraind',
+      nextState: currentState,
+      newBalance: loadCoinsBalance(),
+      upgradedCount: 0,
+    };
+  }
+
+  const spend = spendCoinsFromBalance(totalCost);
+  if (!spend.ok) {
+    return {
+      ok: false,
+      reason: `Je hebt ${totalCost} munten nodig voor Teamtraining`,
+      nextState: currentState,
+      newBalance: spend.balance,
+      upgradedCount: 0,
+    };
+  }
+
+  const nextBoosts = { ...currentState.statBoosts };
+  for (const pid of eligibleIds) {
+    const cur = getPlayerStatBoost(currentState, pid, stat);
+    nextBoosts[pid] = {
+      ...(nextBoosts[pid] || {}),
+      [stat]: cur + 1,
+    };
+  }
+
+  const nextState: ShopState = {
+    ...currentState,
+    statBoosts: nextBoosts,
+  };
+  saveShopState(nextState);
+
+  return {
+    ok: true,
+    nextState,
+    newBalance: spend.balance,
+    upgradedCount: eligibleIds.length,
   };
 }
 

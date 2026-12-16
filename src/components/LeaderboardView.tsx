@@ -284,7 +284,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               Nog geen wedstrijden geregistreerd
             </p>
             <p className="text-sm text-slate-400 max-w-md mx-auto">
-              Speel een 8v8 wedstrijd of Limburg U12 Cup-duel om als eerste op de gedeelde ranglijst te verschijnen.
+              Speel een 8v8 wedstrijd of Beker van België-duel om als eerste op de gedeelde ranglijst te verschijnen.
             </p>
           </div>
         ) : (

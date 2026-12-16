@@ -2485,7 +2485,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
                       <p className="font-mono-num font-bold text-white">+{bd.cleanSheetCoins}</p>
                     </div>
                     <div className="p-2 rounded-lg bg-[#0B1018]/80 border border-slate-800">
-                      <p className="text-[10px] text-slate-400">Combo &amp; Acties</p>
+                      <p className="text-[10px] text-slate-400">
+                        {mode === 'tournament' ? 'Beker & Combo' : 'Combo & Acties'}
+                      </p>
                       <p className="font-mono-num font-bold text-[#00A859]">+{bd.skillBonusCoins + bd.tournamentCoins}</p>
                     </div>
                     <div className="p-2 rounded-lg bg-[#0B1018]/80 border border-slate-800">

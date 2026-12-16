@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowUpRight, Check, Coins, Dumbbell, ShoppingBag, Sparkles, Users } from 'lucide-react';
 import {
+  formatStatBonuses,
   getShopItemById,
   getStatUpgradeCost,
   MAX_ATTRIBUTE_VALUE,
@@ -8,7 +9,13 @@ import {
   SHOP_ITEMS,
   STAT_UPGRADE_META,
 } from '../data/shopCatalog';
-import { getPlayerStatBoost, getTotalPlayerStatBoosts } from '../services/shopService';
+import {
+  getGearStatBonusesForPlayer,
+  getPlayerStatBoost,
+  getTeamAverageOvr,
+  getTeamStatUpgradeQuote,
+  getTotalPlayerStatBoosts,
+} from '../services/shopService';
 import { PlayerProfile, ShopCategory, ShopItem, ShopState, StatKey } from '../types/game';
 import { PlayerAvatarSvg } from './PlayerAvatarSvg';
 import { ShopItemArtwork } from './ShopItemArtwork';
@@ -21,6 +28,7 @@ interface ShopViewProps {
   coinsBalance: number;
   shopState: ShopState;
   onUpgradeStat: (playerId: string, stat: StatKey) => void;
+  onUpgradeTeamStat: (stat: StatKey) => void;
   onBuyItem: (item: ShopItem, equipPlayerId: string) => void;
   onToggleEquipItem: (item: ShopItem, playerId: string) => void;
   onEquipItemForTeam: (item: ShopItem) => void;
@@ -37,6 +45,7 @@ export const ShopView: React.FC<ShopViewProps> = ({
   coinsBalance,
   shopState,
   onUpgradeStat,
+  onUpgradeTeamStat,
   onBuyItem,
   onToggleEquipItem,
   onEquipItemForTeam,
@@ -59,6 +68,12 @@ export const ShopView: React.FC<ShopViewProps> = ({
   const isSelectedStarter = starterIds.includes(selectedHydrated.id);
   const isSelectedGoalie = starterIds[0] === selectedHydrated.id;
   const totalBoosts = getTotalPlayerStatBoosts(shopState, selectedHydrated.id);
+  const gearBonuses = getGearStatBonusesForPlayer(shopState, selectedHydrated.id);
+  const gearBonusSum = Object.values(gearBonuses).reduce((sum, v) => sum + (v || 0), 0);
+  const teamAvgOvr = useMemo(
+    () => getTeamAverageOvr(hydratedSquad, starterIds),
+    [hydratedSquad, starterIds]
+  );
   const equippedGear = shopState.equippedByPlayer[selectedHydrated.id] || {};
   const equippedBootItem = getShopItemById(equippedGear.bootsId);
 
@@ -95,6 +110,17 @@ export const ShopView: React.FC<ShopViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <div className="min-h-[44px] px-4 py-2 rounded-xl bg-[#121A26] border border-[#00A859]/50 inline-flex items-center gap-2 whitespace-nowrap">
+            <div className="leading-tight">
+              <span className="block text-[10px] uppercase tracking-wider text-slate-400">
+                Basis 8 Team-OVR
+              </span>
+              <span className="font-mono-num text-base font-extrabold text-[#34D399]">
+                {teamAvgOvr} OVR
+              </span>
+            </div>
+          </div>
+
           <div className="min-h-[44px] px-4 py-2 rounded-xl bg-[#121A26] border border-[#F4C430]/50 inline-flex items-center gap-2 whitespace-nowrap">
             <Coins className="w-5 h-5 text-[#F4C430] shrink-0" />
             <div className="leading-tight">
@@ -208,8 +234,8 @@ export const ShopView: React.FC<ShopViewProps> = ({
                   {isSelectedCaptain ? ' · Kapitein (+4 in match)' : isSelectedStarter ? ' · Basis 8' : ' · Bank'}
                 </p>
               </div>
-              <span className="font-mono-num text-xs text-slate-400">
-                +{totalBoosts} punten
+              <span className="font-mono-num text-xs text-slate-400 text-right">
+                +{totalBoosts} training{gearBonusSum > 0 ? ` · +${gearBonusSum} gear` : ''}
               </span>
             </div>
 
@@ -240,6 +266,12 @@ export const ShopView: React.FC<ShopViewProps> = ({
                 </span>
               </div>
               <div className="flex items-center justify-between text-slate-300">
+                <span>Gear stat-bonus</span>
+                <span className={gearBonusSum > 0 ? 'text-[#F4C430] font-semibold' : 'text-slate-500'}>
+                  {gearBonusSum > 0 ? `+${gearBonusSum} punten actief` : 'Koop gear voor extra stats'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-slate-300">
                 <span>Effect in 3D</span>
                 <span className="text-[#34D399] font-medium">Direct actief bij aftrap</span>
               </div>
@@ -255,16 +287,26 @@ export const ShopView: React.FC<ShopViewProps> = ({
             </button>
           </div>
 
-          {/* 6 Upgradable Attributes */}
+          {/* 6 Upgradable Attributes + Basis 8 Teamtraining */}
           <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-4">
             {STAT_UPGRADE_META.map((meta) => {
               const baseVal = selectedBase.attributes[meta.key];
               const currentBoost = getPlayerStatBoost(shopState, selectedHydrated.id, meta.key);
+              const gearBonus = gearBonuses[meta.key] || 0;
               const currentVal = selectedHydrated.attributes[meta.key];
               const isMaxed =
                 currentBoost >= MAX_STAT_BOOST_PER_ATTR || currentVal >= MAX_ATTRIBUTE_VALUE;
               const cost = getStatUpgradeCost(currentBoost);
               const canAfford = coinsBalance >= cost;
+
+              const teamQuote = getTeamStatUpgradeQuote(
+                shopState,
+                baseSquad,
+                starterIds,
+                meta.key
+              );
+              const teamMaxed = teamQuote.eligibleIds.length === 0;
+              const canAffordTeam = !teamMaxed && coinsBalance >= teamQuote.totalCost;
 
               return (
                 <div
@@ -285,7 +327,7 @@ export const ShopView: React.FC<ShopViewProps> = ({
                         <span className="text-2xl font-extrabold text-white">{currentVal}</span>
                         {!isMaxed && (
                           <span className="text-xs font-bold text-[#34D399] ml-1.5">
-                            → {currentVal + 1}
+                            → {Math.min(MAX_ATTRIBUTE_VALUE, currentVal + 1)}
                           </span>
                         )}
                       </div>
@@ -301,7 +343,10 @@ export const ShopView: React.FC<ShopViewProps> = ({
                         />
                       </div>
                       <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono-num">
-                        <span>Basis: {baseVal}</span>
+                        <span>
+                          Basis: {baseVal}
+                          {gearBonus > 0 ? ` (+${gearBonus} gear)` : ''}
+                        </span>
                         <span className={currentBoost > 0 ? 'text-[#F4C430] font-semibold' : ''}>
                           Training: +{currentBoost}/{MAX_STAT_BOOST_PER_ATTR}
                         </span>
@@ -309,26 +354,56 @@ export const ShopView: React.FC<ShopViewProps> = ({
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={isMaxed || !canAfford}
-                    onClick={() => onUpgradeStat(selectedHydrated.id, meta.key)}
-                    className={`min-h-[44px] w-full px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition-all whitespace-nowrap flex items-center justify-between gap-2 ${
-                      isMaxed
-                        ? 'bg-slate-800/70 text-slate-400 cursor-not-allowed'
-                        : canAfford
-                          ? 'bg-[#00A859] hover:bg-[#059669] active:scale-[0.98] text-white'
-                          : 'bg-slate-800/80 text-slate-400 border border-slate-700 cursor-not-allowed'
-                    }`}
-                  >
-                    <span>{isMaxed ? 'Maximaal getraind' : '+1 Niveau trainen'}</span>
-                    {!isMaxed && (
-                      <span className="font-mono-num inline-flex items-center gap-1 text-[#F4C430]">
-                        <Coins className="w-3.5 h-3.5" />
-                        {cost}
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      disabled={isMaxed || !canAfford}
+                      onClick={() => onUpgradeStat(selectedHydrated.id, meta.key)}
+                      className={`min-h-[44px] w-full px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition-all whitespace-nowrap flex items-center justify-between gap-2 ${
+                        isMaxed
+                          ? 'bg-slate-800/70 text-slate-400 cursor-not-allowed'
+                          : canAfford
+                            ? 'bg-[#00A859] hover:bg-[#059669] active:scale-[0.98] text-white'
+                            : 'bg-slate-800/80 text-slate-400 border border-slate-700 cursor-not-allowed'
+                      }`}
+                    >
+                      <span>{isMaxed ? 'Maximaal getraind' : `+1 voor ${selectedHydrated.name}`}</span>
+                      {!isMaxed && (
+                        <span className="font-mono-num inline-flex items-center gap-1 text-[#F4C430]">
+                          <Coins className="w-3.5 h-3.5" />
+                          {cost}
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={teamMaxed || !canAffordTeam}
+                      onClick={() => onUpgradeTeamStat(meta.key)}
+                      className={`min-h-[38px] w-full px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap flex items-center justify-between gap-2 border ${
+                        teamMaxed
+                          ? 'bg-slate-900/50 border-slate-800 text-slate-500 cursor-not-allowed'
+                          : canAffordTeam
+                            ? 'bg-[#0B1018] hover:bg-[#17251D] border-[#F4C430]/50 text-slate-100 active:scale-[0.98]'
+                            : 'bg-[#0B1018]/60 border-slate-800 text-slate-500 cursor-not-allowed'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5 text-[#F4C430] shrink-0" />
+                        <span>
+                          {teamMaxed
+                            ? 'Basis 8 maximaal'
+                            : `Hele Basis 8 (+1 · -15% korting)`}
+                        </span>
                       </span>
-                    )}
-                  </button>
+                      {!teamMaxed && (
+                        <span className="font-mono-num inline-flex items-center gap-1 text-[#F4C430] font-bold">
+                          <Coins className="w-3 h-3" />
+                          {teamQuote.totalCost}
+                        </span>
+                      )}
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -417,7 +492,7 @@ export const ShopView: React.FC<ShopViewProps> = ({
 
                   {/* Metadata & Actions */}
                   <div className="p-4 flex-1 flex flex-col justify-between gap-4">
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-semibold tracking-wider text-slate-400">
                           {categoryLabel}
@@ -430,6 +505,18 @@ export const ShopView: React.FC<ShopViewProps> = ({
                       <h3 className="font-display text-xl font-bold text-white leading-tight">
                         {item.name}
                       </h3>
+                      {formatStatBonuses(item.statBonuses).length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {formatStatBonuses(item.statBonuses).map((bonusLabel) => (
+                            <span
+                              key={bonusLabel}
+                              className="px-2 py-0.5 rounded bg-[#00A859]/15 border border-[#00A859]/40 font-mono-num text-[11px] font-bold text-[#34D399]"
+                            >
+                              {bonusLabel}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       <p className="text-xs text-slate-400 leading-relaxed">
                         {item.description}
                       </p>

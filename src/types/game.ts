@@ -40,6 +40,7 @@ export interface ShopItem {
   description: string;
   badge?: string;
   appliesTo: 'player' | 'goalkeeper';
+  statBonuses?: Partial<Record<StatKey, number>>;
   palette: {
     primary: string;
     secondary: string;
@@ -369,11 +370,13 @@ export interface MultiplayerMatchEvent {
   targetTeam?: 'home' | 'away';
 }
 
+export type TournamentStage = 'r16' | 'quarterfinal' | 'semifinal' | 'final';
+
 export interface TournamentMatch {
   id: string;
   roundLabel: string;
-  groupId?: 'A' | 'B';
-  stage: 'group' | 'quarterfinal' | 'semifinal' | 'final';
+  stage: TournamentStage;
+  recommendedOvr?: number;
   homeTeamId: string | null;
   awayTeamId: string | null;
   homeScore: number | null;
@@ -399,12 +402,12 @@ export interface TournamentState {
   id: string;
   name: string;
   season: string;
-  groupAIds: string[];
-  groupBIds: string[];
-  groupMatches: TournamentMatch[];
+  participantIds: string[];
   knockoutMatches: TournamentMatch[];
   championId: string | null;
-  status: 'active' | 'finished';
+  eliminatedAtRound?: TournamentStage | null;
+  cupsWon: number;
+  status: 'active' | 'eliminated' | 'finished';
 }
 
 export interface LeaderboardEntry {

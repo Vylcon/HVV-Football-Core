@@ -131,16 +131,27 @@ export function calculateMatchCoins(
   const cfg = AI_DIFFICULTY_CONFIGS[diff] || AI_DIFFICULTY_CONFIGS.normal;
   const won = state.homeScore > state.awayScore;
   const draw = state.homeScore === state.awayScore;
-
-  const resultCoins = won ? 75 : draw ? 35 : 15;
+  const wonByPenalties =
+    draw && state.penaltyShootout?.winner === 'home';
+  const isCupWin = won || wonByPenalties;
+  const resultCoins = won ? 80 : wonByPenalties ? 70 : draw ? 40 : 20;
   const goalCoins = Math.min(state.homeScore * 12, 120);
   const cleanSheetCoins = state.awayScore === 0 ? 25 : 0;
-  const tournamentCoins =
-    mode === 'tournament'
-      ? stage.toLowerCase().includes('finale')
-        ? 45
-        : 25
-      : 0;
+
+  let tournamentCoins = 0;
+  if (mode === 'tournament') {
+    const lowerStage = stage.toLowerCase();
+    if (lowerStage.includes('bekerfinale') || lowerStage === 'finale') {
+      tournamentCoins = isCupWin ? 350 : 140;
+    } else if (lowerStage.includes('halve finale')) {
+      tournamentCoins = isCupWin ? 140 : 65;
+    } else if (lowerStage.includes('kwartfinale')) {
+      tournamentCoins = isCupWin ? 85 : 40;
+    } else {
+      tournamentCoins = isCupWin ? 55 : 25;
+    }
+  }
+
   const skillBonusCoins = Math.max(0, Math.round(state.matchCoinsEarned || 0));
 
   const subtotal =

@@ -1541,7 +1541,7 @@ export class MatchEngine3D {
         facing: initFacing,
         prevFacing: initFacing,
         stamina: 100,
-        speedBase: 2.75 + ((profile.attributes.pace + bonus) / 100) * 0.90,
+        speedBase: 2.68 + ((profile.attributes.pace + bonus) / 100) * 1.12,
         shootStat: profile.attributes.shooting + bonus,
         passStat: profile.attributes.passing + bonus,
         defStat: profile.attributes.defending + bonus,
@@ -1633,7 +1633,7 @@ export class MatchEngine3D {
           facing: initFacing,
           prevFacing: initFacing,
           stamina: 100,
-          speedBase: 2.75 + ((profile.attributes.pace + bonus) / 100) * 0.90,
+          speedBase: 2.68 + ((profile.attributes.pace + bonus) / 100) * 1.12,
           shootStat: profile.attributes.shooting + bonus,
           passStat: profile.attributes.passing + bonus,
           defStat: profile.attributes.defending + bonus,
@@ -1709,6 +1709,7 @@ export class MatchEngine3D {
         this.scene.add(rig.group);
 
         const scaleRating = this.opponent.rating / 80;
+        const ratingBoost = Math.max(0, (this.opponent.rating - 80) * 0.016);
         const diffCfg = AI_DIFFICULTY_CONFIGS[this.difficulty];
         const gkMoveFactor = THREE.MathUtils.lerp(1, diffCfg.aiSpeedScale, 0.72);
         const sim: SimPlayer = {
@@ -1730,12 +1731,12 @@ export class MatchEngine3D {
           facing: initFacing,
           prevFacing: initFacing,
           stamina: 100,
-          speedBase: (2.58 + scaleRating * 0.85) * (isGK ? gkMoveFactor : diffCfg.aiSpeedScale),
-          shootStat: 74 * scaleRating * diffCfg.aiShotScale,
-          passStat: 75 * scaleRating * diffCfg.aiPressScale,
-          defStat: 74 * scaleRating * diffCfg.aiPressScale,
-          dribbleStat: 74 * scaleRating * diffCfg.aiSpeedScale,
-          physStat: 74 * scaleRating * diffCfg.aiPressScale,
+          speedBase: (2.56 + scaleRating * 0.88 + ratingBoost * 0.45) * (isGK ? gkMoveFactor : diffCfg.aiSpeedScale),
+          shootStat: (74 * scaleRating + ratingBoost * 24) * diffCfg.aiShotScale,
+          passStat: (75 * scaleRating + ratingBoost * 24) * diffCfg.aiPressScale,
+          defStat: (74 * scaleRating + ratingBoost * 26) * diffCfg.aiPressScale,
+          dribbleStat: (74 * scaleRating + ratingBoost * 24) * diffCfg.aiSpeedScale,
+          physStat: (74 * scaleRating + ratingBoost * 25) * diffCfg.aiPressScale,
           kickAnim: 0,
           tackleTimer: 0,
           tackleCooldown: 0,
@@ -3415,7 +3416,7 @@ export class MatchEngine3D {
     if (isGoalAim) {
       const powerNorm = THREE.MathUtils.clamp((pathLen - 2.5) / 18.5, 0.24, 1.0);
       const isSuper = this.comboCharged;
-      const shootScale = 1 + THREE.MathUtils.clamp(((actor?.shootStat ?? 78) - 75) * 0.005, -0.05, 0.14);
+      const shootScale = 1 + THREE.MathUtils.clamp(((actor?.shootStat ?? 78) - 75) * 0.009, -0.05, 0.24);
       const shotSpd = THREE.MathUtils.lerp(12.0, 19.4, powerNorm) * shootScale * (isSuper ? 1.22 : 1.0);
       const tx = goalX;
       const tz = this.drawGoalAimPt
@@ -3505,7 +3506,7 @@ export class MatchEngine3D {
     const pNx = -pUz;
     const pNz = pUx;
 
-    const passScale = 1 + THREE.MathUtils.clamp(((actor?.passStat ?? 78) - 75) * 0.005, -0.05, 0.14);
+    const passScale = 1 + THREE.MathUtils.clamp(((actor?.passStat ?? 78) - 75) * 0.008, -0.05, 0.20);
     const passSpd = THREE.MathUtils.clamp(
       (THREE.MathUtils.lerp(7.4, 15.6, powerNorm) + dist * 0.18) * passScale,
       7.4,
@@ -5025,7 +5026,7 @@ export class MatchEngine3D {
         : `Hoge lobpass van ${p.name}!`;
     } else {
       // Snappy assisted ground & through pass calibrated for effortless quick taps & crisp driven passes
-      const passStatScale = 1 + THREE.MathUtils.clamp((p.passStat - 78) * 0.005, -0.05, 0.12);
+      const passStatScale = 1 + THREE.MathUtils.clamp((p.passStat - 78) * 0.008, -0.05, 0.18);
       const distSpd = THREE.MathUtils.clamp(targetDist * 0.68 + 5.6, 8.2, 14.8);
       const chargeSpd = THREE.MathUtils.lerp(isThrough ? 9.6 : 8.6, isThrough ? 15.6 : 14.6, norm);
       const blendedSpd = THREE.MathUtils.lerp(distSpd, chargeSpd, 0.50);
@@ -5205,7 +5206,7 @@ export class MatchEngine3D {
         ]);
       } else if (isSuper) {
         const norm = THREE.MathUtils.clamp(power / 0.85, 0.55, 1.0);
-        shotSpeed = (14.2 + norm * 4.4 + (p.shootStat - 75) * 0.05) * 1.16;
+        shotSpeed = (14.2 + norm * 4.4 + (p.shootStat - 75) * 0.085) * 1.16;
         loft = isLob ? 3.1 : 1.10 + norm * 0.90;
         this.cameraShake = 0.28;
         this.spawnDust(this.ballPos.x, this.ballPos.y, this.ballPos.z, 18, 4.5);
@@ -5225,7 +5226,7 @@ export class MatchEngine3D {
       } else {
         const norm = THREE.MathUtils.clamp(power / 0.82, 0.12, 1.0);
         const isDriven = norm > 0.62;
-        shotSpeed = 8.8 + norm * 6.4 + (p.shootStat - 75) * 0.055;
+        shotSpeed = 8.8 + norm * 6.4 + (p.shootStat - 75) * 0.09;
         loft = isDriven ? 0.52 + norm * 1.48 : 0.62 + norm * 1.75;
         this.commentary =
           norm > 0.65
@@ -7304,8 +7305,12 @@ export class MatchEngine3D {
         const attackDir = this.getAttackDir(p.team);
         const goalLineX = -attackDir * PITCH_HALF_X;
         const diffCfg = AI_DIFFICULTY_CONFIGS[this.difficulty];
-        const gkStatFactor = 1 + THREE.MathUtils.clamp((p.defStat - 82) * 0.011, -0.06, 0.16);
-        const gkSkill = p.team === 'away' && !this.awayLineup ? diffCfg.gkSkillScale : 1.05 * gkStatFactor;
+        const gkStatFactor = 1 + THREE.MathUtils.clamp((p.defStat - 82) * 0.012, -0.06, 0.20);
+        const oppGkRatingScale = THREE.MathUtils.clamp(0.88 + (this.opponent.rating - 75) * 0.016, 0.85, 1.22);
+        const gkSkill =
+          p.team === 'away' && !this.awayLineup
+            ? diffCfg.gkSkillScale * oppGkRatingScale
+            : 1.05 * gkStatFactor;
 
         // Angle-bisector positioning: position on line between ball and goal center to cut down shooting angle
         const toBallX = this.ballPos.x - goalLineX;
@@ -8347,7 +8352,7 @@ export class MatchEngine3D {
       const d = Math.hypot(p.x - this.ballPos.x, p.z - this.ballPos.z);
       const isPassTarget = this.passTargetTimer > 0 && p === this.passTargetPlayer;
       const isCurrentCarrier = p === this.lastTouchPlayer;
-      const tackleReachBonus = THREE.MathUtils.clamp((p.defStat - 75) * 0.012, -0.06, 0.22);
+      const tackleReachBonus = THREE.MathUtils.clamp((p.defStat - 75) * 0.013, -0.06, 0.28);
       const range = isActiveTackler
         ? 1.76 + tackleReachBonus
         : isPassTarget

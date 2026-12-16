@@ -42,10 +42,12 @@ import {
 } from './services/coinsService';
 import {
   equipItemForSquad,
+  getTeamAverageOvr,
   hydrateSquadWithShop,
   loadShopState,
   purchasePlayerStatUpgrade,
   purchaseShopItem,
+  purchaseTeamStatUpgrade,
   toggleEquipItemForPlayer,
 } from './services/shopService';
 import {
@@ -183,6 +185,11 @@ export default function App() {
   const hydratedSquad = useMemo(
     () => hydrateSquadWithShop(HOUTHALEN_U12_SQUAD, shopState),
     [shopState]
+  );
+
+  const teamAvgOvr = useMemo(
+    () => getTeamAverageOvr(hydratedSquad, starterIds),
+    [hydratedSquad, starterIds]
   );
 
   const [tournament, setTournament] = useState<TournamentState>(() => loadTournamentState());
@@ -422,6 +429,19 @@ export default function App() {
     setShopState(res.nextState);
     setCoinsBalance(res.newBalance);
     showToast(`${basePlayer.name} getraind! Stat verhoogd naar ${res.newValue}.`);
+  };
+
+  const handleUpgradeTeamStat = (stat: StatKey) => {
+    matchAudio.unlock();
+    const res = purchaseTeamStatUpgrade(shopState, HOUTHALEN_U12_SQUAD, starterIds, stat);
+    if (!res.ok) {
+      showToast(res.reason || 'Onvoldoende munten.');
+      return;
+    }
+    matchAudio.playCoinPurchase();
+    setShopState(res.nextState);
+    setCoinsBalance(res.newBalance);
+    showToast(`Hele Basis 8 (+${res.upgradedCount} spelers) getraind!`);
   };
 
   const handleBuyShopItem = (item: ShopItem, equipPlayerId: string) => {
@@ -753,6 +773,7 @@ export default function App() {
                   coinsBalance={coinsBalance}
                   shopState={shopState}
                   onUpgradeStat={handleUpgradePlayerStat}
+                  onUpgradeTeamStat={handleUpgradeTeamStat}
                   onBuyItem={handleBuyShopItem}
                   onToggleEquipItem={handleToggleEquipShopItem}
                   onEquipItemForTeam={handleEquipShopItemForTeam}
@@ -764,16 +785,19 @@ export default function App() {
                 <TournamentView
                   tournament={tournament}
                   captainName={captainName}
+                  teamOvr={teamAvgOvr}
+                  coinsBalance={coinsBalance}
                   difficulty={difficulty}
                   playStyle={playStyle}
                   onSelectDifficulty={handleSelectDifficulty}
                   onSelectPlayStyle={handleSelectPlayStyle}
                   onPlayTournamentMatch={handlePlayTournamentMatch}
+                  onOpenShop={() => setActiveTab('shop')}
                   onResetTournament={() => {
-                    const fresh = createNewTournament();
+                    const fresh = createNewTournament(tournament.cupsWon);
                     saveTournamentState(fresh);
                     setTournament(fresh);
-                    showToast('Nieuwe Limburg U12 Cup gestart.');
+                    showToast('Nieuwe Beker van België U12 gestart.');
                   }}
                 />
               )}

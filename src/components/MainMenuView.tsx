@@ -104,7 +104,7 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
             </h1>
 
             <p className="text-sm sm:text-base text-slate-300 max-w-xl leading-relaxed">
-              Kies jouw kapitein uit de 14-koppige selectie, bepaal de basisformatie en neem het in 3D op tegen Limburgse U12-clubs op het kunstgras van het Mijnstadion.
+              Kies jouw kapitein uit de 14-koppige selectie, train je spelers in de Clubwinkel en strijd op het kunstgras van het Mijnstadion om de Beker van België U12.
             </p>
           </div>
 
@@ -381,7 +381,7 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
                 className="flex-1 sm:flex-none min-h-[46px] px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
               >
                 <Trophy className="w-4 h-4 text-[#F4C430]" />
-                Limburg Cup
+                Beker van België
               </button>
               <button
                 type="button"
