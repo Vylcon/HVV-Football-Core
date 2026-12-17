@@ -475,8 +475,8 @@ export const ShopView: React.FC<ShopViewProps> = ({
                   }`}
                 >
                   {/* Visual Showcase */}
-                  <div className="relative bg-[#0B1018] border-b border-white/5 py-5 px-4 flex items-center justify-center">
-                    <ShopItemArtwork item={item} size={146} />
+                  <div className="relative bg-[radial-gradient(circle_at_50%_45%,#172233_0%,#0B1018_78%)] border-b border-white/5 py-5 px-4 flex items-center justify-center min-h-[164px]">
+                    <ShopItemArtwork item={item} size={172} />
                     {item.badge && !equippedOnSelected && (
                       <span className="absolute top-3 right-3 text-[11px] font-semibold text-[#F4C430]">
                         {item.badge}

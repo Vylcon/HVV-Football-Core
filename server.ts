@@ -181,7 +181,7 @@ function buildFallbackCommentaryPack(opponentName: string, captainName: string):
       `Ja, doelpunt voor Houthalen! Wat een heerlijke treffer in de verre hoek tegen ${opponentName}!`,
       `Goal! Onhoudbaar binnengeschoten, het Mijnstadion ontploft van vreugde!`,
       `Prachtig doelpunt voor Houthalen! Zo zuiver afgewerkt voorbij de doelman van ${opponentName}!`,
-      `Binnen! Een loepzuivere afwerking die de keeper van ${opponentName} kansloos laat!`,
+      `Binnen! Een loepzuivere afwerking die de doelman van ${opponentName} kansloos laat!`,
       `Wat een klassegoal voor Houthalen! De hele bank springt recht langs de zijlijn!`,
       `Daar is de treffer! Koelbloedig binnengetikt na een schitterende aanval van ${captainName} en co!`,
     ],
@@ -194,7 +194,7 @@ function buildFallbackCommentaryPack(opponentName: string, captainName: string):
     ],
     save: [
       `Wat een wereldredding van de doelman! Hij zweeft naar de hoek en houdt zijn netten schoon!`,
-      `Klemvast gepakt! De keeper staat uitstekend opgesteld en brengt rustig redding!`,
+      `Klemvast gepakt! De doelman staat uitstekend opgesteld en brengt rustig redding!`,
       `Fenomenale reflex met de vingertoppen! Wat een knappe tussenkomst van de doelman!`,
       `Uitstekend keeperswerk! Hij maakt zich breed in de één-op-één en keert het schot!`,
       `Sublieme redding in de benedenhoek, de doelman houdt zijn elftal recht!`,
@@ -277,28 +277,27 @@ function buildFallbackCommentaryPack(opponentName: string, captainName: string):
     penaltyGoal: [
       `IJskoud binnengeknald vanop elf meter! De doelman zit er naast!`,
       `Wat een stalen zenuwen vanaf de stip, feilloos in de hoek geschoten!`,
-      `De keeper naar de verkeerde kant gestuurd, een schoolvoorbeeld van een strafschop!`,
+      `De doelman naar de verkeerde kant gestuurd, een schoolvoorbeeld van een strafschop!`,
       `Onhoudbaar hoog in doel getrapt vanop elf meter!`,
     ],
     penaltySave: [
       `Hij heeft hem! Wat een fantastische redding op die strafschop!`,
       `Gepakt vanop elf meter! De doelman kiest precies de goede hoek!`,
-      `Geweldige reflex vanaf de penaltystip, de keeper wordt de held van het moment!`,
+      `Geweldige reflex vanaf de strafschopstip, de doelman wordt de held van het moment!`,
       `Klemvast gestopt! Wat een zenuwslopende redding op deze strafschop!`,
     ],
   };
 }
 
-const FLEMISH_LIVE_SYSTEM_INSTRUCTION = `Je bent Peter Vandenbempt, een geboren en getogen Belgische Vlaming uit Vlaams-Brabant en de vaste voetbalcommentator van VRT Sporza in België.
-Spreek UITSLUITEND in verzorgd Belgisch-Nederlands (VRT-Vlaams / Sporza), NOOIT Hollands of Amsterdams/Randstad-Nederlands!
-KRITIEKE UITSPRAAKREGELS:
-1. ZACHTE G: Spreek elke 'g' en 'ch' altijd zacht en palataal uit zoals in Vlaams-Brabant, Oost-Vlaanderen en Antwerpen — NOOIT een harde schrapende Hollandse g.
-2. ZUIVERE KLINKERS: 'ee' en 'oo' zijn zuivere vlakke Belgische klinkers zonder Hollandse tweeklank. 'ij' en 'ui' klinken zacht Vlaams.
-3. R-KLANK: Gebruik een zachte Vlaamse r, nooit de dikke Hollandse Gooise r.
-4. ZINSMELODIE: Warme, meeslepende Sporza tv-stem met natuurlijke Belgische intonatie.
-Spreek UITSLUITEND de gevraagde commentaarzin in, zonder groet of extra tekst.`;
+const FLEMISH_LIVE_SYSTEM_INSTRUCTION = `You are Peter Vandenbempt, a native Belgian Flemish football commentator on VRT Sporza from Flanders, Belgium.
+Speak EXCLUSIVELY in authentic Belgian Dutch (Vlaams / nl-BE), NEVER Netherlands/Holland/Randstad Dutch!
+CRITICAL PHONETIC RULES:
+1. SOFT FLEMISH G & CH (ZACHTE G): Pronounce every 'g' and 'ch' smoothly and palatally/softly in the front-mid palate like Flanders/Brabant/Antwerp — NEVER a harsh throat-scraping Northern Dutch g.
+2. PURE FLAT VOWELS: Pronounce 'ee', 'oo', and 'eu' as pure, flat monophthongs without any Holland diphthong glide (never 'ee-j' or 'oo-w').
+3. SOFT BELGIAN R & MELODY: Use a clean Belgian r (never Gooise/American r) with the warm, rhythmic, rising-falling VRT Sporza broadcast cadence.
+4. VERBATIM ONLY: Read ONLY the exact quoted Dutch sentence word for word, with zero greeting, zero intro, and zero extra words.`;
 
-const FLEMISH_VOICE_NAME = 'Schedar';
+const FLEMISH_VOICE_NAME = 'Fenrir';
 
 async function generateLiveFlemishPcm(
   client: GoogleGenAI,
@@ -308,10 +307,10 @@ async function generateLiveFlemishPcm(
 ): Promise<Buffer | null> {
   const tone =
     hype === 'peak'
-      ? 'zeer enthousiaste, opgewonden Vlaamse Sporza goal-commentator'
+      ? 'zeer enthousiaste, vurige Vlaamse Sporza goal-commentator'
       : hype === 'high'
         ? 'scherpe, meeslepende Vlaamse Sporza live sportcommentator'
-        : 'warme, rustige en verzorgde Vlaamse VRT/Sporza voetbalcommentator';
+        : 'warme, rustige en verzorgde Vlaamse VRT Sporza voetbalcommentator';
 
   return new Promise((resolve) => {
     const chunks: Buffer[] = [];
@@ -384,7 +383,7 @@ async function generateLiveFlemishPcm(
               role: 'user',
               parts: [
                 {
-                  text: `Stijl: ${tone}. Spreek exact deze ene zin uit in verzorgd Belgisch Vlaams met zachte g: "${text}"`,
+                  text: `Stijl: ${tone}. Spreek exact deze ene zin uit in authentiek Belgisch-Vlaams (zachte g, vlakke klinkers, géén Hollands accent): "${text}"`,
                 },
               ],
             },
@@ -519,7 +518,7 @@ async function startServer(): Promise<void> {
         ? req.body.captainName.trim().slice(0, 32)
         : 'Elijah';
 
-    const cacheKey = `${opponentName.toLowerCase()}::${captainName.toLowerCase()}`;
+    const cacheKey = `be-v2:${opponentName.toLowerCase()}::${captainName.toLowerCase()}`;
     const cachedPack = commentaryPackCache.get(cacheKey);
     if (cachedPack) {
       res.json({ pack: cachedPack, source: 'cache' });
@@ -541,7 +540,7 @@ async function startServer(): Promise<void> {
               role: 'user',
               parts: [
                 {
-                  text: `Je bent een enthousiaste, professionele Vlaamse Sporza tv-voetbalcommentator (stijl Peter Vandenbempt / Filip Joos). Schrijf 5 gevarieerde, levendige commentaarzinnen per categorie (maximaal 14 woorden per zin) voor K. Houthalen VV U12 (kapitein ${captainName}) tegen ${opponentName} in het Mijnstadion. Gebruik verzorgd, meeslepend Belgisch Nederlands (VRT/Sporza-taal, géén regionaal Limburgs dialect en géén Hollands-Nederlands). Vooral bij 'buildup' veel variatie over korte passes, driehoekjes en flankwissels; bij 'backpass' rustig terugspelen op de eigen doelman (géén redding). Belangrijk: schrijf bij categorie 'backpass', 'shot', 'miss', 'save', 'post', 'tackle', 'foul', 'buildup' of 'skill' NOOIT dat het een goal of doelpunt is.`,
+                  text: `Je bent Peter Vandenbempt, een geboren en getogen Vlaamse Sporza tv-voetbalcommentator (stijl VRT Sporza / Peter Vandenbempt & Filip Joos). Schrijf 5 gevarieerde, levendige commentaarzinnen per categorie (maximaal 14 woorden per zin) voor K. Houthalen VV U12 (kapitein ${captainName}) tegen ${opponentName} in het Mijnstadion. Gebruik UITSLUITEND verzorgd, meeslepend Belgisch-Nederlands (VRT/Sporza-taal: zeg altijd "doelman", "hoekschop", "vrije schop", "doelschop", "strafschop", "vanop elf meter", "dwarsligger", "propere tackle", "allez"; vermijd strikt Hollandse woorden zoals "keeper", "corner", "vrije trap", "achterbal", "'m", "lekker", "gaaf"). Vooral bij 'buildup' veel variatie over korte passes, driehoekjes en flankwissels; bij 'backpass' rustig terugspelen op de eigen doelman (géén redding). Belangrijk: schrijf bij categorie 'backpass', 'shot', 'miss', 'save', 'post', 'tackle', 'foul', 'buildup' of 'skill' NOOIT dat het een goal of doelpunt is.`,
                 },
               ],
             },
@@ -644,7 +643,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const cacheKey = `pcm-v8:${hype}:${rawText}`;
+    const cacheKey = `pcm-v9-nlbe:${hype}:${rawText}`;
     const cachedPcm = getDiskCachedPcm(cacheKey);
     if (cachedPcm) {
       res.setHeader('Content-Type', 'application/octet-stream');
@@ -656,15 +655,10 @@ async function startServer(): Promise<void> {
 
     const styleDirection =
       hype === 'peak'
-        ? 'Enthousiaste Belgische VRT Sporza tv-voetbalcommentator (stijl Peter Vandenbempt), verzorgd Belgisch Vlaams met zachte palatale g en Belgische intonatie, nooit Hollands'
+        ? 'Authentic Belgian Flemish (Vlaams, Flanders Belgium) VRT Sporza TV football commentator (Peter Vandenbempt style) at peak goal excitement. Mandatory phonetics: soft palatal Flemish g and ch (zachte g, never harsh Holland throat g), pure flat vowels ee and oo, soft Belgian r, warm melodic Flemish Sporza cadence. Strictly nl-BE Belgian Dutch, zero Netherlands accent.'
         : hype === 'high'
-          ? 'Scherpe Belgische VRT Sporza live sportcommentator, verzorgd Vlaams met zachte g en Belgische klinkers, nooit Hollands'
-          : 'Warme Belgische VRT Sporza voetbaljournalist, verzorgd Vlaams met zachte g en vlotte Belgische tv-stem, nooit Hollands';
-
-    const attemptModels = [
-      { model: 'gemini-3.8-flash-lite-tts', voiceName: FLEMISH_VOICE_NAME },
-      { model: 'gemini-3.8-flash-tts', voiceName: FLEMISH_VOICE_NAME },
-    ];
+          ? 'Authentic Belgian Flemish (Vlaams, Flanders Belgium) VRT Sporza live sports commentator (Peter Vandenbempt style). Sharp, engaged Belgian broadcast delivery with soft palatal Flemish g and ch (zachte g), pure flat vowels ee and oo, soft Belgian r, natural Flemish TV intonation. Strictly nl-BE Belgian Dutch, never Holland accent.'
+          : 'Warm, articulate Belgian Flemish (Vlaams, Flanders Belgium) VRT Sporza football commentator (Peter Vandenbempt / Filip Joos style). Clear Belgian broadcast voice with soft palatal Flemish g and ch (zachte g), pure flat ee/oo vowels, soft Belgian r, authentic Flemish TV cadence. Strictly nl-BE Belgian Dutch, never Netherlands Dutch.';
 
     let clientClosed = false;
     res.on('close', () => {
@@ -673,45 +667,42 @@ async function startServer(): Promise<void> {
 
     let lastStatus = 502;
     const nowTs = Date.now();
-    for (const attempt of attemptModels) {
-      if ((ttsModelCooldownUntil[attempt.model] || 0) > nowTs) {
+
+    const tryInteractionsTtsStream = async (model: string): Promise<boolean> => {
+      if ((ttsModelCooldownUntil[model] || 0) > Date.now()) {
         lastStatus = 429;
-        continue;
+        return false;
       }
       try {
-        const stream = await ttsAi.models.generateContentStream({
-          model: attempt.model,
-          contents: [
+        const stream = await ttsAi.interactions.create({
+          model,
+          input: [
             {
-              role: 'user',
-              parts: [
+              type: 'text',
+              text: rawText,
+              annotations: [
                 {
-                  text: rawText,
-                  speechMetadata: { style: styleDirection },
+                  type: 'speech_metadata',
+                  style: styleDirection,
                 },
               ],
             },
           ],
-          config: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: attempt.voiceName },
-              },
-            },
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: [{ language: 'nl-BE', voice: FLEMISH_VOICE_NAME }],
           },
+          stream: true,
+          store: false,
         });
 
         const pcmChunks: Buffer[] = [];
         let headersSent = false;
 
-        for await (const chunk of stream) {
+        for await (const event of stream) {
           if (clientClosed) break;
-          const parts = chunk.candidates?.[0]?.content?.parts || [];
-          for (const part of parts) {
-            const b64 = part?.inlineData?.data;
-            if (!b64) continue;
-            const rawChunk = stripRiffHeaderIfPresent(Buffer.from(b64, 'base64'));
+          if (event.event_type === 'step.delta' && event.delta.type === 'audio' && event.delta.data) {
+            const rawChunk = stripRiffHeaderIfPresent(Buffer.from(event.delta.data, 'base64'));
             if (rawChunk.length === 0) continue;
 
             if (!headersSent) {
@@ -732,7 +723,7 @@ async function startServer(): Promise<void> {
           if (pcmChunks.length > 0 && !clientClosed) {
             saveDiskCachedPcm(cacheKey, Buffer.concat(pcmChunks));
           }
-          return;
+          return true;
         }
       } catch (err: unknown) {
         const errAny = err as { status?: number; code?: number; message?: string };
@@ -746,20 +737,24 @@ async function startServer(): Promise<void> {
               : 502;
         lastStatus = code;
         if (code === 429) {
-          ttsModelCooldownUntil[attempt.model] = Date.now() + 25000;
-          console.info(`TTS stream ${attempt.model} rate-limited (429), failing over.`);
+          ttsModelCooldownUntil[model] = Date.now() + 60000;
+          console.info(`TTS stream ${model} rate-limited (429), failing over to Flemish Live/Lite.`);
         } else {
-          console.warn(`Streaming TTS attempt (${attempt.model}) failed (${code}):`, msg.slice(0, 180));
+          console.warn(`Streaming TTS attempt (${model}) failed (${code}):`, msg.slice(0, 180));
         }
         if (res.headersSent) {
           res.end();
-          return;
+          return true;
         }
       }
-    }
+      return false;
+    };
 
-    // Authentic Flemish fallback via gemini-4-live (Schedar + VRT Sporza pronunciation rules)
-    if (!clientClosed && !res.headersSent) {
+    // 1. Flagship nl-BE TTS (gemini-3.8-flash-tts + Fenrir)
+    if (await tryInteractionsTtsStream('gemini-3.8-flash-tts')) return;
+
+    // 2. High-authenticity 9/10 Flemish Sporza voice via gemini-4-live (Fenrir + VRT Sporza rules)
+    if (!clientClosed && !res.headersSent && (ttsModelCooldownUntil['gemini-4-live'] || 0) <= nowTs) {
       let liveHeadersSent = false;
       const livePcm = await generateLiveFlemishPcm(ttsAi, rawText, hype, (chunk) => {
         if (clientClosed) return;
@@ -782,6 +777,11 @@ async function startServer(): Promise<void> {
       }
     }
 
+    // 3. Secondary nl-BE TTS fallback (gemini-3.8-flash-lite-tts + Fenrir)
+    if (!clientClosed && !res.headersSent) {
+      if (await tryInteractionsTtsStream('gemini-3.8-flash-lite-tts')) return;
+    }
+
     if (!res.headersSent) {
       res.status(lastStatus).json({ error: 'TTS_STREAM_FAILED', status: lastStatus });
     }
@@ -801,7 +801,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const cacheKey = `pcm-v8:${hype}:${rawText}`;
+    const cacheKey = `pcm-v9-nlbe:${hype}:${rawText}`;
     const cachedPcm = getDiskCachedPcm(cacheKey);
     if (cachedPcm) {
       res.setHeader('Content-Type', 'audio/wav');
@@ -812,74 +812,50 @@ async function startServer(): Promise<void> {
 
     const styleDirection =
       hype === 'peak'
-        ? 'Enthousiaste Belgische VRT Sporza tv-voetbalcommentator (stijl Peter Vandenbempt), verzorgd Belgisch Vlaams met zachte palatale g en Belgische intonatie, nooit Hollands'
+        ? 'Authentic Belgian Flemish (Vlaams, Flanders Belgium) VRT Sporza TV football commentator (Peter Vandenbempt style) at peak goal excitement. Mandatory phonetics: soft palatal Flemish g and ch (zachte g, never harsh Holland throat g), pure flat vowels ee and oo, soft Belgian r, warm melodic Flemish Sporza cadence. Strictly nl-BE Belgian Dutch, zero Netherlands accent.'
         : hype === 'high'
-          ? 'Scherpe Belgische VRT Sporza live sportcommentator, verzorgd Vlaams met zachte g en Belgische klinkers, nooit Hollands'
-          : 'Warme Belgische VRT Sporza voetbaljournalist, verzorgd Vlaams met zachte g en vlotte Belgische tv-stem, nooit Hollands';
-
-    const extractAudioBase64 = (response: Awaited<ReturnType<typeof ttsAi.models.generateContent>>): string | null => {
-      const parts = response.candidates?.[0]?.content?.parts || [];
-      for (const part of parts) {
-        if (part?.inlineData?.data) {
-          return part.inlineData.data;
-        }
-      }
-      return null;
-    };
-
-    const attemptModels: Array<{ model: string; voiceName: string; useMetadata: boolean }> = [
-      { model: 'gemini-3.8-flash-lite-tts', voiceName: FLEMISH_VOICE_NAME, useMetadata: true },
-      { model: 'gemini-3.8-flash-tts', voiceName: FLEMISH_VOICE_NAME, useMetadata: true },
-    ];
+          ? 'Authentic Belgian Flemish (Vlaams, Flanders Belgium) VRT Sporza live sports commentator (Peter Vandenbempt style). Sharp, engaged Belgian broadcast delivery with soft palatal Flemish g and ch (zachte g), pure flat vowels ee and oo, soft Belgian r, natural Flemish TV intonation. Strictly nl-BE Belgian Dutch, never Holland accent.'
+          : 'Warm, articulate Belgian Flemish (Vlaams, Flanders Belgium) VRT Sporza football commentator (Peter Vandenbempt / Filip Joos style). Clear Belgian broadcast voice with soft palatal Flemish g and ch (zachte g), pure flat ee/oo vowels, soft Belgian r, authentic Flemish TV cadence. Strictly nl-BE Belgian Dutch, never Netherlands Dutch.';
 
     let lastStatus = 502;
     let lastDetail = 'TTS_FAILED';
-    const nowTs = Date.now();
 
-    for (const attempt of attemptModels) {
-      if ((ttsModelCooldownUntil[attempt.model] || 0) > nowTs) {
+    const tryInteractionsTtsUnary = async (model: string): Promise<boolean> => {
+      if ((ttsModelCooldownUntil[model] || 0) > Date.now()) {
         lastStatus = 429;
-        continue;
+        return false;
       }
       try {
-        const promptPart = attempt.useMetadata
-          ? {
-              text: rawText,
-              speechMetadata: {
-                style: styleDirection,
-              },
-            }
-          : {
-              text: `[Spreek als een warme, vurige Vlaamse tv-voetbalcommentator] ${rawText}`,
-            };
-
-        const response = await Promise.race([
-          ttsAi.models.generateContent({
-            model: attempt.model,
-            contents: [
+        const interaction = await Promise.race([
+          ttsAi.interactions.create({
+            model,
+            input: [
               {
-                role: 'user',
-                parts: [promptPart],
+                type: 'text',
+                text: rawText,
+                annotations: [
+                  {
+                    type: 'speech_metadata',
+                    style: styleDirection,
+                  },
+                ],
               },
             ],
-            config: {
-              responseModalities: ['AUDIO'],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: { voiceName: attempt.voiceName },
-                },
-              },
+            response_format: { type: 'audio' },
+            generation_config: {
+              speech_config: [{ language: 'nl-BE', voice: FLEMISH_VOICE_NAME }],
             },
+            store: false,
           }),
           new Promise<never>((_, reject) =>
             setTimeout(() => reject(new Error('TTS_TIMEOUT')), 8000)
           ),
         ]);
 
-        const base64Audio = extractAudioBase64(response);
+        const base64Audio = interaction.output_audio?.data || null;
         if (!base64Audio) {
-          lastDetail = `EMPTY_AUDIO (${attempt.model})`;
-          continue;
+          lastDetail = `EMPTY_AUDIO (${model})`;
+          return false;
         }
 
         const rawBuf = Buffer.from(base64Audio, 'base64');
@@ -889,7 +865,7 @@ async function startServer(): Promise<void> {
         res.setHeader('Content-Type', 'audio/wav');
         res.setHeader('Cache-Control', 'public, max-age=3600');
         res.send(pcmToWav(pcmOnly));
-        return;
+        return true;
       } catch (err: unknown) {
         const errAny = err as { status?: number; code?: number; message?: string };
         const msg = errAny?.message || String(err);
@@ -900,17 +876,21 @@ async function startServer(): Promise<void> {
             : /429|RESOURCE_EXHAUSTED/i.test(msg)
               ? 429
               : 502;
-        lastDetail = `${attempt.model}: ${msg.slice(0, 180)}`;
+        lastDetail = `${model}: ${msg.slice(0, 180)}`;
         if (lastStatus === 429) {
-          ttsModelCooldownUntil[attempt.model] = Date.now() + 25000;
-          console.info(`Unary TTS ${attempt.model} rate-limited (429).`);
+          ttsModelCooldownUntil[model] = Date.now() + 60000;
+          console.info(`Unary TTS ${model} rate-limited (429).`);
         } else {
           console.warn('Gemini TTS commentary attempt failed:', lastDetail);
         }
+        return false;
       }
-    }
+    };
 
-    // Authentic Flemish fallback via gemini-4-live (Schedar + VRT Sporza pronunciation rules)
+    // 1. Flagship nl-BE TTS
+    if (await tryInteractionsTtsUnary('gemini-3.8-flash-tts')) return;
+
+    // 2. Authentic 9/10 Flemish Sporza voice via gemini-4-live (Fenrir + VRT Sporza pronunciation rules)
     const livePcm = await generateLiveFlemishPcm(ttsAi, rawText, hype);
     if (livePcm) {
       saveDiskCachedPcm(cacheKey, livePcm);
@@ -919,6 +899,9 @@ async function startServer(): Promise<void> {
       res.send(pcmToWav(livePcm));
       return;
     }
+
+    // 3. Secondary nl-BE TTS fallback
+    if (await tryInteractionsTtsUnary('gemini-3.8-flash-lite-tts')) return;
 
     res.status(lastStatus).json({ error: 'TTS_FAILED', status: lastStatus, detail: lastDetail });
   });

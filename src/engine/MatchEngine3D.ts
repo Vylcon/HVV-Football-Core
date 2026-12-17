@@ -5192,7 +5192,7 @@ export class MatchEngine3D {
           loft = (targetY - this.ballPos.y + 0.5 * 18.5 * tFlight * tFlight) / tFlight;
           this.commentary = this.nextLine('lob', [
             `Subtiele stiftbal van ${p.name} richting doel!`,
-            `${p.name} probeert de keeper te lobben!`,
+            `${p.name} probeert de doelman te lobben!`,
             `Handige chip van ${p.name} over de doelman!`,
           ]);
         }
@@ -5239,7 +5239,7 @@ export class MatchEngine3D {
             : this.nextLine('placedshot', [
                 `${p.name} plaatst de bal gericht op doel!`,
                 `${p.name} kiest de hoek en drukt af!`,
-                `Kans voor ${p.name}! Geplaatst schot richting de keeper.`,
+                `Kans voor ${p.name}! Geplaatst schot richting de doelman.`,
                 `${p.name} krult de bal gevaarlijk naar de verste paal!`,
               ]);
       }
@@ -6160,7 +6160,7 @@ export class MatchEngine3D {
       this.resetAwayPassStreak();
       this.matchCoinsEarned += 20;
       this.showHighlightToast('DOELPUNT!!', `${scorerName} scoort! +20 Munten`, 'emerald');
-      this.commentary = `GOOOAAAL!! ${scorerName} knalt 'm binnen! Trainer Marniq springt op langs de lijn!`;
+      this.commentary = `GOOOAAAL!! ${scorerName} knalt hem binnen! Trainer Marniq springt op langs de lijn!`;
       this.coachMood = 'happy';
       this.coachMoodTimer = 13.5;
       this.spawnDust(this.coachRig.baseX, 0, this.coachRig.baseZ, 10, 3.2);
@@ -7537,11 +7537,11 @@ export class MatchEngine3D {
               );
             } else {
               this.commentary = isHighTip
-                ? `De keeper van ${this.opponent.shortName} tikt 'm nog net over de lat!`
+                ? `De doelman van ${this.opponent.shortName} tikt hem nog net over de lat!`
                 : this.nextLine('save_away_tip', [
-                    `De keeper van ${this.opponent.shortName} weert de bal naar de flank!`,
+                    `De doelman van ${this.opponent.shortName} weert de bal naar de flank!`,
                     `Sterke redding van de ${this.opponent.shortName}-doelman!`,
-                    `Net geen doelpunt! De keeper duikt naar de goede hoek.`,
+                    `Net geen doelpunt! De doelman duikt naar de goede hoek.`,
                   ]);
               matchAudio.speakCommentary(
                 matchAudio.pickCommentaryLine('save', this.commentary),
@@ -7630,11 +7630,11 @@ export class MatchEngine3D {
             } else {
               this.commentary = this.nextLine('save_away_catch', [
                 `De doelman van ${this.opponent.shortName} pakt de bal klemvast.`,
-                `Geen goal! De keeper van ${this.opponent.shortName} zit er goed bij.`,
+                `Geen goal! De doelman van ${this.opponent.shortName} zit er goed bij.`,
                 `De poging wordt klemvast gepakt door ${this.opponent.shortName}.`,
               ]);
               matchAudio.speakCommentary(
-                matchAudio.pickCommentaryLine('save', `De keeper heeft hem klemvast!`),
+                matchAudio.pickCommentaryLine('save', `De doelman heeft hem klemvast!`),
                 true,
                 'save'
               );

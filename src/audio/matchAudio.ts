@@ -316,6 +316,8 @@ class MatchAudioEngine {
       .replace(/SUPERKNAL/gi, 'Superknal')
       .replace(/WAT EEN/gi, 'Wat een')
       .replace(/HOEKSCHOP/gi, 'Hoekschop')
+      .replace(/\s+'m\b/gi, ' hem')
+      .replace(/\bkeeper\b/gi, 'doelman')
       .replace(/!!+/g, '!');
 
     if (isPeak && !spoken.includes('!')) {
