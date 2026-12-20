@@ -1,4 +1,85 @@
-import { FormationId, OpponentTeam, PlayerProfile } from '../types/game';
+import { FormationId, MatchMode, OpponentTeam, PlayerProfile } from '../types/game';
+
+export interface MatchModeProfile {
+  mode: MatchMode;
+  label: string;
+  shortLabel: string;
+  venueName: string;
+  teamSize: number;
+  halfX: number;
+  halfZ: number;
+  goalHalfZ: number;
+  goalHeight: number;
+  goalDepth: number;
+  centerCircleR: number;
+  hasBoarding: boolean;
+  gravity: number;
+  ballBounce: number;
+  groundDrag: number; // velocity retained per second on floor (higher = faster parquet!)
+  spinGroundDrag: number;
+  passSpeedMul: number;
+  shotSpeedMul: number;
+  playerSpeedMul: number;
+  playerAccelMul: number;
+  boardingRestitution: number;
+}
+
+export const MATCH_MODE_PROFILES: Record<MatchMode, MatchModeProfile> = {
+  outdoor: {
+    mode: 'outdoor',
+    label: 'Veldvoetbal 8v8',
+    shortLabel: '8v8',
+    venueName: 'Mijnstadion',
+    teamSize: 8,
+    halfX: 30,
+    halfZ: 19,
+    goalHalfZ: 3.6,
+    goalHeight: 2.45,
+    goalDepth: 2.25,
+    centerCircleR: 6.2,
+    hasBoarding: false,
+    gravity: 18.5,
+    ballBounce: 0.45,
+    groundDrag: 0.46,
+    spinGroundDrag: 0.45,
+    passSpeedMul: 1.0,
+    shotSpeedMul: 1.0,
+    playerSpeedMul: 1.0,
+    playerAccelMul: 1.0,
+    boardingRestitution: 0.0,
+  },
+  futsal: {
+    mode: 'futsal',
+    label: 'Zaalvoetbal 5v5',
+    shortLabel: '5v5 Zaal',
+    venueName: 'Sporthal Houthalen',
+    teamSize: 5,
+    halfX: 20,
+    halfZ: 11,
+    goalHalfZ: 2.2,
+    goalHeight: 2.0,
+    goalDepth: 1.45,
+    centerCircleR: 3.2,
+    hasBoarding: true,
+    gravity: 23.8,
+    ballBounce: 0.24,
+    groundDrag: 0.69,
+    spinGroundDrag: 0.56,
+    passSpeedMul: 1.24,
+    shotSpeedMul: 1.12,
+    playerSpeedMul: 1.08,
+    playerAccelMul: 1.28,
+    boardingRestitution: 0.80,
+  },
+};
+
+export const DEFAULT_FUTSAL_STARTER_IDS: string[] = [
+  'robin',
+  'bram',
+  'ilyas',
+  'hanane',
+  'elijah',
+];
 
 export const HOUTHALEN_CLUB = {
   id: 'houthalen-vv',
@@ -466,6 +547,28 @@ export const FORMATION_COORDS: Record<FormationId, Array<{ label: string; x: num
     { label: 'LB', x: 0.35, z: -0.52 },
     { label: 'SP', x: 0.48, z: 0.0 },
     { label: 'RB', x: 0.35, z: 0.52 },
+  ],
+  // 5v5 Zaalvoetbal (Futsal) formations
+  '1-2-1': [
+    { label: 'DM', x: -0.88, z: 0.0 },
+    { label: 'CV', x: -0.52, z: 0.0 },
+    { label: 'LM', x: -0.05, z: -0.52 },
+    { label: 'RM', x: -0.05, z: 0.52 },
+    { label: 'SP', x: 0.42, z: 0.0 },
+  ],
+  '1-2-2': [
+    { label: 'DM', x: -0.88, z: 0.0 },
+    { label: 'LV', x: -0.48, z: -0.38 },
+    { label: 'RV', x: -0.48, z: 0.38 },
+    { label: 'LA', x: 0.30, z: -0.38 },
+    { label: 'RA', x: 0.30, z: 0.38 },
+  ],
+  '1-3-1': [
+    { label: 'DM', x: -0.88, z: 0.0 },
+    { label: 'LV', x: -0.46, z: -0.52 },
+    { label: 'CV', x: -0.56, z: 0.0 },
+    { label: 'RV', x: -0.46, z: 0.52 },
+    { label: 'SP', x: 0.38, z: 0.0 },
   ],
 };
 

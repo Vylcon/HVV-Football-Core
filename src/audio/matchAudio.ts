@@ -1474,6 +1474,43 @@ class MatchAudioEngine {
     }
   }
 
+  public playBoardingBounce(power = 0.65): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const amp = Math.min(0.42, Math.max(0.08, power * 0.34));
+    // Warm hollow wood-panel thud
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(148 + power * 42, now);
+    osc.frequency.exponentialRampToValueAtTime(62, now + 0.14);
+    gain.gain.setValueAtTime(amp, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.18);
+
+    // Subtle crisp surface slap
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(520, now);
+      bp.Q.setValueAtTime(1.6, now);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(amp * 0.45, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(ctx.destination);
+      src.start(now);
+      src.stop(now + 0.09);
+    }
+  }
+
   public playGoalCelebration(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;

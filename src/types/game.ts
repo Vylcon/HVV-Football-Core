@@ -1,6 +1,10 @@
 export type PositionRole = 'DM' | 'VER' | 'MID' | 'AAN';
 
-export type FormationId = '1-2-3-2' | '1-3-2-2' | '1-2-2-3';
+export type MatchMode = 'outdoor' | 'futsal';
+
+export type OutdoorFormationId = '1-2-3-2' | '1-3-2-2' | '1-2-2-3';
+export type FutsalFormationId = '1-2-1' | '1-2-2' | '1-3-1';
+export type FormationId = OutdoorFormationId | FutsalFormationId;
 
 export interface PlayerAttributes {
   pace: number;
@@ -170,6 +174,7 @@ export interface LiveScoreboardState {
   totalMatchSeconds: number;
   half: 1 | 2;
   status: 'playing' | 'paused' | 'halftime' | 'fulltime';
+  matchMode?: MatchMode;
   playStyle: PlayStyleMode;
   drawFreezeActive: boolean;
   drawFreezeReason: 'reception' | 'tackle' | 'setpiece' | 'manual' | null;
@@ -259,6 +264,7 @@ export interface MultiplayerRoomState {
   roomCode: string;
   status: 'waiting' | 'ready' | 'playing' | 'finished';
   mode: MultiplayerMode;
+  matchMode?: MatchMode;
   difficulty?: AiDifficulty;
   opponentId?: string;
   durationSeconds: number;
@@ -302,6 +308,7 @@ export interface MultiplayerSnapshotPlayer {
 export interface MultiplayerSnapshot {
   seq: number;
   st: 'playing' | 'paused' | 'halftime' | 'fulltime';
+  mm?: MatchMode;
   h: 1 | 2;
   sec: number;
   hs: number;

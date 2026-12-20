@@ -2,8 +2,11 @@ import * as THREE from 'three';
 import { matchAudio } from '../audio/matchAudio';
 import {
   assignStartersToFormation,
+  DEFAULT_FUTSAL_STARTER_IDS,
   FORMATION_COORDS,
   HOUTHALEN_CLUB,
+  MATCH_MODE_PROFILES,
+  MatchModeProfile,
 } from '../data/houthalenSquad';
 import {
   AiDifficulty,
@@ -13,6 +16,7 @@ import {
   GoalEvent,
   LiveScoreboardState,
   MatchHighlightToast,
+  MatchMode,
   MultiplayerActionPayload,
   MultiplayerInputPayload,
   MultiplayerMatchEvent,
@@ -52,6 +56,7 @@ import {
   createFifacherAthlete,
   FifacherPlayerRig,
 } from './fifacher/playerModel';
+import { createFutsalArena } from './fifacher/futsalHall';
 import { createFifacherPostFX, PostFxController } from './fifacher/postFxPipeline';
 
 export interface AwayMultiplayerLineup {
@@ -69,6 +74,7 @@ export interface MatchEngineOptions {
   opponent: OpponentTeam;
   totalMatchSeconds: number;
   difficulty?: AiDifficulty;
+  matchMode?: MatchMode;
   playStyle?: PlayStyleMode;
   startPaused?: boolean;
   multiplayerRole?: MultiplayerRole | null;
@@ -587,6 +593,14 @@ export class MatchEngine3D {
 
   private starters: PlayerProfile[];
   private formation: FormationId;
+  private matchMode: MatchMode = 'outdoor';
+  private modeProfile: MatchModeProfile = MATCH_MODE_PROFILES.outdoor;
+  private pitchHalfX = PITCH_HALF_X;
+  private pitchHalfZ = PITCH_HALF_Z;
+  private goalHalfZ = GOAL_HALF_Z;
+  private goalHeight = GOAL_HEIGHT;
+  private coachMinX = COACH_MIN_X;
+  private coachMaxX = COACH_MAX_X;
   private captainId: string;
   private opponent: OpponentTeam;
   private totalMatchSeconds: number;
@@ -855,13 +869,25 @@ export class MatchEngine3D {
 
   constructor(options: MatchEngineOptions) {
     this.container = options.container;
-    this.starters = options.starters.slice(0, 8);
-    this.formation = options.formation;
+    this.matchMode = options.matchMode || 'outdoor';
+    this.modeProfile = MATCH_MODE_PROFILES[this.matchMode];
+    this.pitchHalfX = this.modeProfile.halfX;
+    this.pitchHalfZ = this.modeProfile.halfZ;
+    this.goalHalfZ = this.modeProfile.goalHalfZ;
+    this.goalHeight = this.modeProfile.goalHeight;
+    this.coachMinX = this.matchMode === 'futsal' ? -10.5 : COACH_MIN_X;
+    this.coachMaxX = this.matchMode === 'futsal' ? -1.5 : COACH_MAX_X;
+    this.starters = this.resolveModeStarters(options.starters);
+    this.formation = this.resolveModeFormation(options.formation);
     this.captainId = options.captainId;
     this.opponent = options.opponent;
     this.totalMatchSeconds = options.totalMatchSeconds;
     this.difficulty = options.difficulty || 'normal';
     this.playStyle = options.multiplayerRole ? 'classic' : options.playStyle || 'classic';
+    this.commentary =
+      this.matchMode === 'futsal'
+        ? 'Aftrap in Sporthal Houthalen · 5 tegen 5 met boarding op het parket!'
+        : 'Aftrap in het Mijnstadion · Houthalen VV U12 aan de bal!';
     this.onScoreboardUpdate = options.onScoreboardUpdate;
     this.multiplayerRole = options.multiplayerRole || null;
     this.multiplayerMode = options.multiplayerMode || (options.multiplayerRole ? '1v1' : null);
@@ -917,8 +943,31 @@ export class MatchEngine3D {
     const fov = aspect < 0.9 ? 43 : 37;
     this.dynamicFovSmooth = fov;
     this.camera = new THREE.PerspectiveCamera(fov, aspect, 0.4, 650);
-    this.camera.position.set(0, aspect < 0.9 ? 14.0 : 10.6, aspect < 0.9 ? 21.6 : 18.2);
+    if (this.matchMode === 'futsal') {
+      this.camera.position.set(0, aspect < 0.9 ? 10.6 : 8.2, aspect < 0.9 ? 16.5 : 13.8);
+    } else {
+      this.camera.position.set(0, aspect < 0.9 ? 14.0 : 10.6, aspect < 0.9 ? 21.6 : 18.2);
+    }
     this.camera.lookAt(0, 0.8, 0);
+  }
+
+  private resolveModeStarters(starters: PlayerProfile[]): PlayerProfile[] {
+    const teamSize = this.modeProfile.teamSize;
+    if (this.matchMode === 'futsal' && starters.length > teamSize) {
+      const preferred = DEFAULT_FUTSAL_STARTER_IDS.map((id) => starters.find((p) => p.id === id)).filter(
+        (p): p is PlayerProfile => Boolean(p)
+      );
+      if (preferred.length === teamSize) return preferred;
+    }
+    return starters.slice(0, teamSize);
+  }
+
+  private resolveModeFormation(formation: FormationId): FormationId {
+    const valid =
+      this.matchMode === 'futsal'
+        ? (['1-2-1', '1-2-2', '1-3-1'] as FormationId[])
+        : (['1-2-3-2', '1-3-2-2', '1-2-2-3'] as FormationId[]);
+    return valid.includes(formation) ? formation : valid[0];
   }
 
   public isInitialized(): boolean {
@@ -983,30 +1032,56 @@ export class MatchEngine3D {
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
 
-    onProgress?.(14, 'Stadionverlichting en avondlucht opbouwen...');
-    await this.yieldPaintFrame();
-    if (this.disposed) return false;
-    this.lightingCtrl = createFifacherLighting(this.scene, this.renderer, this.qualityTier);
+    if (this.matchMode === 'futsal') {
+      onProgress?.(22, 'Belgische sporthal en parketvloer opbouwen...');
+      await this.yieldPaintFrame();
+      if (this.disposed) return false;
+      const arena = createFutsalArena(
+        this.scene,
+        this.renderer,
+        maxAniso,
+        this.qualityTier,
+        this.opponent.name,
+        this.opponent.shortName,
+        this.opponent.primaryColor
+      );
+      this.lightingCtrl = arena.lightingCtrl;
+      this.pitchCtrl = arena.pitchCtrl;
+      this.stadiumCtrl = arena.stadiumCtrl;
+      onProgress?.(60, 'Boarding, lijnen en zaaldoelen plaatsen...');
+      await this.yieldPaintFrame();
+      if (this.disposed) return false;
+    } else {
+      onProgress?.(14, 'Stadionverlichting en avondlucht opbouwen...');
+      await this.yieldPaintFrame();
+      if (this.disposed) return false;
+      this.lightingCtrl = createFifacherLighting(this.scene, this.renderer, this.qualityTier);
 
-    onProgress?.(36, 'Kunstgras en doelnetten aanleggen...');
-    await this.yieldPaintFrame();
-    if (this.disposed) return false;
-    this.pitchCtrl = createFifacherPitch(this.scene, maxAniso, this.qualityTier);
+      onProgress?.(36, 'Kunstgras en doelnetten aanleggen...');
+      await this.yieldPaintFrame();
+      if (this.disposed) return false;
+      this.pitchCtrl = createFifacherPitch(this.scene, maxAniso, this.qualityTier);
 
-    onProgress?.(58, 'Mijnstadion, tribunes en publiek vullen...');
-    await this.yieldPaintFrame();
-    if (this.disposed) return false;
-    this.stadiumCtrl = createFifacherStadium(
-      this.scene,
-      this.renderer,
-      this.qualityTier,
-      this.opponent.name,
-      this.opponent.shortName,
-      this.opponent.primaryColor
-    );
+      onProgress?.(58, 'Mijnstadion, tribunes en publiek vullen...');
+      await this.yieldPaintFrame();
+      if (this.disposed) return false;
+      this.stadiumCtrl = createFifacherStadium(
+        this.scene,
+        this.renderer,
+        this.qualityTier,
+        this.opponent.name,
+        this.opponent.shortName,
+        this.opponent.primaryColor
+      );
+    }
     this.postFx = createFifacherPostFX(this.renderer, this.scene, this.camera, this.qualityTier);
 
-    onProgress?.(78, 'Selecties van Houthalen VV U12 het veld op...');
+    onProgress?.(
+      78,
+      this.matchMode === 'futsal'
+        ? 'Vijftallen het parket opsturen...'
+        : 'Selecties van Houthalen VV U12 het veld op...'
+    );
     await this.yieldPaintFrame();
     if (this.disposed) return false;
     this.buildDustParticles();
@@ -1179,8 +1254,8 @@ export class MatchEngine3D {
 
     // 3b. Center-circle highlight ring shown while kickoff team awaits first touch
     const koRingGeo = new THREE.RingGeometry(
-      PITCH_DIMS.centerCircleR - 0.14,
-      PITCH_DIMS.centerCircleR + 0.12,
+      this.modeProfile.centerCircleR - 0.14,
+      this.modeProfile.centerCircleR + 0.12,
       64
     );
     const koRingMat = new THREE.MeshBasicMaterial({
@@ -1518,8 +1593,8 @@ export class MatchEngine3D {
     rig.group.add(nameplate);
     rig.group.add(speechSprite);
 
-    const baseX = -7.2;
-    const baseZ = -(PITCH_HALF_Z + 1.45);
+    const baseX = this.matchMode === 'futsal' ? -6.0 : -7.2;
+    const baseZ = -(this.pitchHalfZ + (this.matchMode === 'futsal' ? 1.35 : 1.45));
     rig.updatePose(0.016, baseX, baseZ, 0, 0, 0, this.ballPos);
     this.scene.add(rig.group);
 
@@ -1607,11 +1682,11 @@ export class MatchEngine3D {
     r.prevZ = r.z;
     r.prevFacing = r.facing;
 
-    const targetX = THREE.MathUtils.clamp(this.ballPos.x * 0.72, -21, 21);
+    const targetX = THREE.MathUtils.clamp(this.ballPos.x * 0.72, -this.pitchHalfX + 3, this.pitchHalfX - 3);
     const targetZ = THREE.MathUtils.clamp(
       this.ballPos.z + (this.ballPos.z >= 0 ? -5.8 : 5.8),
-      -PITCH_HALF_Z + 2,
-      PITCH_HALF_Z - 2
+      -this.pitchHalfZ + 2,
+      this.pitchHalfZ - 2
     );
     const dx = targetX - r.x;
     const dz = targetZ - r.z;
@@ -1716,8 +1791,8 @@ export class MatchEngine3D {
         this.status === 'playing' && this.setPiece.type === 'none'
           ? Math.sin(this.animTime * 0.52) * 1.65
           : 0;
-      const ballFollowX = this.ballPos.x * 0.42 - 6.8 + paceWave;
-      c.targetX = THREE.MathUtils.clamp(ballFollowX, COACH_MIN_X, COACH_MAX_X);
+      const ballFollowX = this.ballPos.x * 0.42 + (this.matchMode === 'futsal' ? -5.6 : -6.8) + paceWave;
+      c.targetX = THREE.MathUtils.clamp(ballFollowX, this.coachMinX, this.coachMaxX);
 
       // Stand firm & express clearly during strong reactions or halftime
       const holdPosition =
@@ -1730,12 +1805,12 @@ export class MatchEngine3D {
       const maxWalkSpd = 1.95;
       const desiredVx = Math.abs(dx) > 0.14 ? THREE.MathUtils.clamp(dx * 1.55, -maxWalkSpd, maxWalkSpd) : 0;
       c.vx = THREE.MathUtils.damp(c.vx, desiredVx, 5.2, dt);
-      c.x = THREE.MathUtils.clamp(c.x + c.vx * dt, COACH_MIN_X, COACH_MAX_X);
+      c.x = THREE.MathUtils.clamp(c.x + c.vx * dt, this.coachMinX, this.coachMaxX);
     } else {
       const dx = c.targetX - c.x;
       const desiredVx = Math.abs(dx) > 0.08 ? THREE.MathUtils.clamp(dx * 4.5, -2.5, 2.5) : 0;
       c.vx = THREE.MathUtils.damp(c.vx, desiredVx, 7.0, dt);
-      c.x = THREE.MathUtils.clamp(c.x + c.vx * dt, COACH_MIN_X, COACH_MAX_X);
+      c.x = THREE.MathUtils.clamp(c.x + c.vx * dt, this.coachMinX, this.coachMaxX);
     }
 
     // Keep cutscene light aligned with Marniq's live position in the coaching box
@@ -1761,10 +1836,13 @@ export class MatchEngine3D {
         const atkDir = this.getAttackDir('home');
         const ballProgress = this.ballPos.x * atkDir;
         const homePoss = this.lastTouchTeam === 'home';
-        if (homePoss && ballProgress > PITCH_HALF_X - 14) {
+        const isFutsal = this.matchMode === 'futsal';
+        if (homePoss && ballProgress > this.pitchHalfX - (isFutsal ? 9.5 : 14)) {
           this.triggerCoachReaction('point', {
             category: 'amb_attack',
-            lines: ['Schiet!', 'Naar doel, jongens!', 'Afwerken nu!'],
+            lines: isFutsal
+              ? ['Schiet!', 'Snel kaatsen en afwerken!', 'Via de boarding!']
+              : ['Schiet!', 'Naar doel, jongens!', 'Afwerken nu!'],
             duration: 2.6,
             priority: 2,
             cooldown: 14,
@@ -1772,15 +1850,19 @@ export class MatchEngine3D {
         } else if (homePoss && ballProgress > -4) {
           this.triggerCoachReaction('clap', {
             category: 'amb_buildup',
-            lines: ['Knap zo!', 'Naar de flank!', 'Goed gewerkt!', 'Blijven gaan!'],
+            lines: isFutsal
+              ? ['Gebruik de boarding!', 'Snel kaatsen!', 'Knap combinatiespel!', 'Blijven bewegen!']
+              : ['Knap zo!', 'Naar de flank!', 'Goed gewerkt!', 'Blijven gaan!'],
             duration: 2.4,
             priority: 2,
             cooldown: 14,
           });
-        } else if (!homePoss && ballProgress < -8) {
+        } else if (!homePoss && ballProgress < (isFutsal ? -5 : -8)) {
           this.triggerCoachReaction('angry', {
             category: 'amb_defend',
-            lines: ['Druk zetten!', 'Scherper verdedigen!', 'Kort erop zitten!'],
+            lines: isFutsal
+              ? ['Kort houden op het parket!', 'Blokken nu!', 'Dicht erop!']
+              : ['Druk zetten!', 'Scherper verdedigen!', 'Kort erop zitten!'],
             duration: 2.5,
             priority: 2,
             cooldown: 15,
@@ -1788,7 +1870,9 @@ export class MatchEngine3D {
         } else {
           this.triggerCoachReaction('tactic', {
             category: 'amb_tactic',
-            lines: ['Rustig opbouwen!', 'Hou de lijnen kort!', 'Vrijlopen, jongens!'],
+            lines: isFutsal
+              ? ['Snel rondspelen!', 'Ruit openhouden!', 'Eén keer raken!']
+              : ['Rustig opbouwen!', 'Hou de lijnen kort!', 'Vrijlopen, jongens!'],
             duration: 3.1,
             priority: 2,
             cooldown: 16,
@@ -1870,8 +1954,8 @@ export class MatchEngine3D {
       if (nameplate.material.map) this.disposables.push(nameplate.material.map);
       this.disposables.push(nameplate.material);
 
-      const startX = slot.x * PITCH_HALF_X;
-      const startZ = slot.z * PITCH_HALF_Z;
+      const startX = slot.x * this.pitchHalfX;
+      const startZ = slot.z * this.pitchHalfZ;
       const initX = this.half === 2 ? -startX : startX;
       const initZ = this.half === 2 ? -startZ : startZ;
       const initFacing = this.getAttackDir('home') > 0 ? Math.PI / 2 : -Math.PI / 2;
@@ -1897,7 +1981,7 @@ export class MatchEngine3D {
         facing: initFacing,
         prevFacing: initFacing,
         stamina: 100,
-        speedBase: 2.68 + ((profile.attributes.pace + bonus) / 100) * 1.12,
+        speedBase: (2.68 + ((profile.attributes.pace + bonus) / 100) * 1.12) * this.modeProfile.playerSpeedMul,
         shootStat: profile.attributes.shooting + bonus,
         passStat: profile.attributes.passing + bonus,
         defStat: profile.attributes.defending + bonus,
@@ -1919,10 +2003,11 @@ export class MatchEngine3D {
       this.players.push(sim);
     });
 
-    if (this.awayLineup && this.awayLineup.starters.length >= 8) {
+    const teamSize = this.modeProfile.teamSize;
+    if (this.awayLineup && this.awayLineup.starters.length >= teamSize) {
       const assignedAway = assignStartersToFormation(
-        this.awayLineup.starters.slice(0, 8),
-        this.awayLineup.formation
+        this.awayLineup.starters.slice(0, teamSize),
+        this.resolveModeFormation(this.awayLineup.formation)
       );
       assignedAway.forEach(({ profile, slot, slotIndex, isGK }) => {
         const isCap = profile.id === this.awayLineup!.captainId;
@@ -1963,8 +2048,8 @@ export class MatchEngine3D {
         if (nameplate.material.map) this.disposables.push(nameplate.material.map);
         this.disposables.push(nameplate.material);
 
-        const startX = -slot.x * PITCH_HALF_X;
-        const startZ = -slot.z * PITCH_HALF_Z;
+        const startX = -slot.x * this.pitchHalfX;
+        const startZ = -slot.z * this.pitchHalfZ;
         const initX = this.half === 2 ? -startX : startX;
         const initZ = this.half === 2 ? -startZ : startZ;
         const initFacing = this.getAttackDir('away') > 0 ? Math.PI / 2 : -Math.PI / 2;
@@ -1989,7 +2074,7 @@ export class MatchEngine3D {
           facing: initFacing,
           prevFacing: initFacing,
           stamina: 100,
-          speedBase: 2.68 + ((profile.attributes.pace + bonus) / 100) * 1.12,
+          speedBase: (2.68 + ((profile.attributes.pace + bonus) / 100) * 1.12) * this.modeProfile.playerSpeedMul,
           shootStat: profile.attributes.shooting + bonus,
           passStat: profile.attributes.passing + bonus,
           defStat: profile.attributes.defending + bonus,
@@ -2010,7 +2095,7 @@ export class MatchEngine3D {
         });
       });
     } else {
-      const oppCoords = FORMATION_COORDS['1-2-3-2'];
+      const oppCoords = FORMATION_COORDS[this.matchMode === 'futsal' ? '1-2-1' : '1-2-3-2'];
       const oppHairStyles = ['short', 'fade', 'curly', 'spiky'] as const;
       const oppHairColors = ['#1F2937', '#78350F', '#18181B', '#B45309'];
       const oppBootColors = ['#111827', '#EF4444', '#2563EB', '#F59E0B'];
@@ -2056,8 +2141,8 @@ export class MatchEngine3D {
         if (nameplate.material.map) this.disposables.push(nameplate.material.map);
         this.disposables.push(nameplate.material);
 
-        const startX = -slot.x * PITCH_HALF_X;
-        const startZ = -slot.z * PITCH_HALF_Z;
+        const startX = -slot.x * this.pitchHalfX;
+        const startZ = -slot.z * this.pitchHalfZ;
         const initX = this.half === 2 ? -startX : startX;
         const initZ = this.half === 2 ? -startZ : startZ;
         const initFacing = this.getAttackDir('away') > 0 ? Math.PI / 2 : -Math.PI / 2;
@@ -2087,7 +2172,10 @@ export class MatchEngine3D {
           facing: initFacing,
           prevFacing: initFacing,
           stamina: 100,
-          speedBase: (2.56 + scaleRating * 0.88 + ratingBoost * 0.45) * (isGK ? gkMoveFactor : diffCfg.aiSpeedScale),
+          speedBase:
+            (2.56 + scaleRating * 0.88 + ratingBoost * 0.45) *
+            (isGK ? gkMoveFactor : diffCfg.aiSpeedScale) *
+            this.modeProfile.playerSpeedMul,
           shootStat: (74 * scaleRating + ratingBoost * 24) * diffCfg.aiShotScale,
           passStat: (75 * scaleRating + ratingBoost * 24) * diffCfg.aiPressScale,
           defStat: (74 * scaleRating + ratingBoost * 26) * diffCfg.aiPressScale,
@@ -2139,8 +2227,8 @@ export class MatchEngine3D {
     captainId: string
   ): void {
     if (!this.initialized || this.disposed) return;
-    this.starters = starters.slice(0, 8);
-    this.formation = formation;
+    this.starters = this.resolveModeStarters(starters);
+    this.formation = this.resolveModeFormation(formation);
     this.captainId = captainId;
 
     for (const p of this.starters) {
@@ -2322,7 +2410,7 @@ export class MatchEngine3D {
     this.lastTouchPlayer = null;
     this.stadiumCtrl?.setExcitement(0.18);
 
-    const minKeepOutR = PITCH_DIMS.centerCircleR + 0.65;
+    const minKeepOutR = this.modeProfile.centerCircleR + 0.65;
     for (const p of this.players) {
       const attackDir = this.getAttackDir(p.team);
       let tx = this.getTargetHomeX(p);
@@ -2611,6 +2699,7 @@ export class MatchEngine3D {
 
     return {
       seq: this.snapshotSeq,
+      mm: this.matchMode,
       st: this.status,
       h: this.half,
       sec: Math.round(this.elapsedSeconds),
@@ -2716,7 +2805,7 @@ export class MatchEngine3D {
       this.coachCalloutTimer = this.coachCallout ? 0.5 : 0;
     }
     if (this.coachRig && typeof snap.cx === 'number' && Number.isFinite(snap.cx)) {
-      this.coachRig.targetX = THREE.MathUtils.clamp(snap.cx, COACH_MIN_X, COACH_MAX_X);
+      this.coachRig.targetX = THREE.MathUtils.clamp(snap.cx, this.coachMinX, this.coachMaxX);
     }
 
     this.commentary = snap.com;
@@ -2775,13 +2864,13 @@ export class MatchEngine3D {
     }
 
     const safeBx = Number.isFinite(snap.bx)
-      ? THREE.MathUtils.clamp(snap.bx, -PITCH_HALF_X - 2.5, PITCH_HALF_X + 2.5)
+      ? THREE.MathUtils.clamp(snap.bx, -this.pitchHalfX - 2.5, this.pitchHalfX + 2.5)
       : this.guestTargetBallPos.x;
     const safeBy = Number.isFinite(snap.by)
       ? THREE.MathUtils.clamp(snap.by, BALL_RADIUS, 24)
       : this.guestTargetBallPos.y;
     const safeBz = Number.isFinite(snap.bz)
-      ? THREE.MathUtils.clamp(snap.bz, -PITCH_HALF_Z - 2.5, PITCH_HALF_Z + 2.5)
+      ? THREE.MathUtils.clamp(snap.bz, -this.pitchHalfZ - 2.5, this.pitchHalfZ + 2.5)
       : this.guestTargetBallPos.z;
     const safeBvx = Number.isFinite(snap.bvx) ? THREE.MathUtils.clamp(snap.bvx, -65, 65) : 0;
     const safeBvy = Number.isFinite(snap.bvy) ? THREE.MathUtils.clamp(snap.bvy, -45, 45) : 0;
@@ -2790,8 +2879,8 @@ export class MatchEngine3D {
     if (snap.spT !== 'none') {
       this.setPiece.type = snap.spT;
       this.setPiece.team = snap.spTeam;
-      this.setPiece.spotX = THREE.MathUtils.clamp(safeBx, -PITCH_HALF_X - 1.5, PITCH_HALF_X + 1.5);
-      this.setPiece.spotZ = THREE.MathUtils.clamp(safeBz, -PITCH_HALF_Z - 1.5, PITCH_HALF_Z + 1.5);
+      this.setPiece.spotX = THREE.MathUtils.clamp(safeBx, -this.pitchHalfX - 1.5, this.pitchHalfX + 1.5);
+      this.setPiece.spotZ = THREE.MathUtils.clamp(safeBz, -this.pitchHalfZ - 1.5, this.pitchHalfZ + 1.5);
     } else {
       this.setPiece.type = 'none';
     }
@@ -2845,10 +2934,10 @@ export class MatchEngine3D {
           const fallback = this.players[idx];
           return {
             x: Number.isFinite(sp?.x)
-              ? THREE.MathUtils.clamp(sp.x, -PITCH_HALF_X - 3, PITCH_HALF_X + 3)
+              ? THREE.MathUtils.clamp(sp.x, -this.pitchHalfX - 3, this.pitchHalfX + 3)
               : fallback?.x ?? 0,
             z: Number.isFinite(sp?.z)
-              ? THREE.MathUtils.clamp(sp.z, -PITCH_HALF_Z - 3, PITCH_HALF_Z + 3)
+              ? THREE.MathUtils.clamp(sp.z, -this.pitchHalfZ - 3, this.pitchHalfZ + 3)
               : fallback?.z ?? 0,
             vx: Number.isFinite(sp?.vx) ? THREE.MathUtils.clamp(sp.vx, -25, 25) : 0,
             vz: Number.isFinite(sp?.vz) ? THREE.MathUtils.clamp(sp.vz, -25, 25) : 0,
@@ -3578,22 +3667,22 @@ export class MatchEngine3D {
     _raycaster.setFromCamera(_ndcVec, this.camera);
 
     const attackDir = this.getAttackDir('home');
-    const goalX = attackDir * PITCH_HALF_X;
+    const goalX = attackDir * this.pitchHalfX;
     _goalNormal.set(attackDir, 0, 0);
-    _goalPlane.set(_goalNormal, -PITCH_HALF_X);
+    _goalPlane.set(_goalNormal, -this.pitchHalfX);
 
     this.drawGoalAimPt = null;
     if (_raycaster.ray.intersectPlane(_goalPlane, _goalHit)) {
       if (
         _goalHit.y >= -0.25 &&
-        _goalHit.y <= GOAL_HEIGHT + 2.6 &&
-        Math.abs(_goalHit.z) <= GOAL_HALF_Z + 4.4 &&
+        _goalHit.y <= this.goalHeight + 2.6 &&
+        Math.abs(_goalHit.z) <= this.goalHalfZ + 4.4 &&
         this.ballPos.x * attackDir > -16.0
       ) {
         this.drawGoalAimPt = {
           x: goalX,
-          y: THREE.MathUtils.clamp(_goalHit.y, 0.28, GOAL_HEIGHT + 1.1),
-          z: THREE.MathUtils.clamp(_goalHit.z, -GOAL_HALF_Z - 2.0, GOAL_HALF_Z + 2.0),
+          y: THREE.MathUtils.clamp(_goalHit.y, 0.28, this.goalHeight + 1.1),
+          z: THREE.MathUtils.clamp(_goalHit.z, -this.goalHalfZ - 2.0, this.goalHalfZ + 2.0),
         };
       }
     }
@@ -3610,9 +3699,9 @@ export class MatchEngine3D {
     }
     if (!hitOk) return;
 
-    let ptX = THREE.MathUtils.clamp(_rayHit.x, -PITCH_HALF_X - 2.5, PITCH_HALF_X + 2.5);
-    let ptZ = THREE.MathUtils.clamp(_rayHit.z, -PITCH_HALF_Z - 2.2, PITCH_HALF_Z + 2.2);
-    if (this.drawGoalAimPt && ptX * attackDir > PITCH_HALF_X - 2.0) {
+    let ptX = THREE.MathUtils.clamp(_rayHit.x, -this.pitchHalfX - 2.5, this.pitchHalfX + 2.5);
+    let ptZ = THREE.MathUtils.clamp(_rayHit.z, -this.pitchHalfZ - 2.2, this.pitchHalfZ + 2.2);
+    if (this.drawGoalAimPt && ptX * attackDir > this.pitchHalfX - 2.0) {
       ptX = goalX;
       ptZ = this.drawGoalAimPt.z;
     }
@@ -3668,12 +3757,12 @@ export class MatchEngine3D {
       this.outOfBoundsCooldown = 0.50;
       if (wasSetPieceType === 'throwin') {
         const signZ = actor.z >= 0 ? 1 : -1;
-        actor.z = signZ * (PITCH_HALF_Z - 0.12);
+        actor.z = signZ * (this.pitchHalfZ - 0.12);
         actor.prevZ = actor.z;
         this.ballPos.set(
-          THREE.MathUtils.clamp(actor.x + (plan.vx / hSpd) * 0.45, -PITCH_HALF_X + 1.0, PITCH_HALF_X - 1.0),
+          THREE.MathUtils.clamp(actor.x + (plan.vx / hSpd) * 0.45, -this.pitchHalfX + 1.0, this.pitchHalfX - 1.0),
           1.64,
-          signZ * (PITCH_HALF_Z - 0.48)
+          signZ * (this.pitchHalfZ - 0.48)
         );
         this.prevBallPos.copy(this.ballPos);
       } else if (wasSetPieceType === 'freekick') {
@@ -3727,7 +3816,7 @@ export class MatchEngine3D {
       actor.touchCooldown = Math.max(actor.touchCooldown, 0.38);
       this.lastShotTimestamp = performance.now();
       this.homeShots++;
-      if (Math.abs(plan.landingZ) <= GOAL_HALF_Z && plan.landingY <= GOAL_HEIGHT + 0.15) {
+      if (Math.abs(plan.landingZ) <= this.goalHalfZ && plan.landingY <= this.goalHeight + 0.15) {
         this.homeShotsOnTarget++;
       }
       const st = this.playerStatsMap.get(actor.id);
@@ -3739,7 +3828,7 @@ export class MatchEngine3D {
         : plan.isLob
           ? `Slimme stiftbal van ${actor.name} over de doelman!`
           : `Geplaatst schot van ${actor.name} richting doel!`;
-      if (Math.abs(plan.landingZ) <= GOAL_HALF_Z) {
+      if (Math.abs(plan.landingZ) <= this.goalHalfZ) {
         matchAudio.speakCommentary(matchAudio.pickCommentaryLine('shot', this.commentary), false, 'shot');
       }
     } else {
@@ -3874,10 +3963,10 @@ export class MatchEngine3D {
     const bendRatio = THREE.MathUtils.clamp(effectivePerp / bendScale, -1, 1);
 
     const attackDir = this.getAttackDir('home');
-    const goalX = attackDir * PITCH_HALF_X;
+    const goalX = attackDir * this.pitchHalfX;
     const isGoalAim =
       this.drawGoalAimPt !== null ||
-      (ex * attackDir >= PITCH_HALF_X - 4.0 && Math.abs(ez) <= GOAL_HALF_Z + 3.4);
+      (ex * attackDir >= this.pitchHalfX - 4.0 && Math.abs(ez) <= this.goalHalfZ + 3.4);
 
     const actor = this.getDrawActor() || this.controlledPlayer;
     const isLob = this.drawLobEnabled;
@@ -3891,7 +3980,7 @@ export class MatchEngine3D {
       const tx = goalX;
       const tz = this.drawGoalAimPt
         ? this.drawGoalAimPt.z
-        : THREE.MathUtils.clamp(ez, -GOAL_HALF_Z - 1.4, GOAL_HALF_Z + 1.4);
+        : THREE.MathUtils.clamp(ez, -this.goalHalfZ - 1.4, this.goalHalfZ + 1.4);
       const ty = this.drawGoalAimPt
         ? this.drawGoalAimPt.y
         : isLob
@@ -3909,7 +3998,7 @@ export class MatchEngine3D {
       const tFlight = THREE.MathUtils.clamp(dist / Math.max(8.8, shotSpd * 0.89), 0.28, 1.55);
       const targetPeakY = isLob ? Math.max(ty, 2.35) : ty;
       const vy = THREE.MathUtils.clamp(
-        (targetPeakY - this.ballPos.y + 0.5 * 18.5 * tFlight * tFlight) / tFlight,
+        (targetPeakY - this.ballPos.y + 0.5 * this.modeProfile.gravity * tFlight * tFlight) / tFlight,
         1.1,
         12.4
       );
@@ -3962,11 +4051,11 @@ export class MatchEngine3D {
     const targetX =
       bestMate && bestMateDist < 2.8
         ? THREE.MathUtils.lerp(ex, bestMate.x + bestMate.vx * 0.25, 0.58)
-        : THREE.MathUtils.clamp(ex, -PITCH_HALF_X + 0.7, PITCH_HALF_X - 0.7);
+        : THREE.MathUtils.clamp(ex, -this.pitchHalfX + 0.7, this.pitchHalfX - 0.7);
     const targetZ =
       bestMate && bestMateDist < 2.8
         ? THREE.MathUtils.lerp(ez, bestMate.z + bestMate.vz * 0.25, 0.58)
-        : THREE.MathUtils.clamp(ez, -PITCH_HALF_Z + 0.7, PITCH_HALF_Z - 0.7);
+        : THREE.MathUtils.clamp(ez, -this.pitchHalfZ + 0.7, this.pitchHalfZ - 0.7);
 
     const pdx = targetX - sx;
     const pdz = targetZ - sz;
@@ -3984,7 +4073,7 @@ export class MatchEngine3D {
     );
     const tFlight = THREE.MathUtils.clamp(dist / Math.max(6.4, passSpd * 0.88), 0.22, 1.75);
     const vy = isLob
-      ? THREE.MathUtils.clamp((1.55 - this.ballPos.y + 0.5 * 18.5 * tFlight * tFlight) / tFlight, 4.6, 12.2)
+      ? THREE.MathUtils.clamp((1.55 - this.ballPos.y + 0.5 * this.modeProfile.gravity * tFlight * tFlight) / tFlight, 4.6, 12.2)
       : 0.36 + powerNorm * 0.52;
     const spinY = bendRatio * 9.0;
     const topSpin = isLob ? -4.8 : 1.6;
@@ -4437,7 +4526,7 @@ export class MatchEngine3D {
       pen.awaitingUserDive = defendTeam === 'home';
     }
 
-    const spotX = PITCH_HALF_X - 9.15;
+    const spotX = this.pitchHalfX - (this.matchMode === 'futsal' ? 6.0 : 9.15);
     this.ballPos.set(spotX, BALL_RADIUS, 0);
     this.prevBallPos.copy(this.ballPos);
     this.ballVel.set(0, 0, 0);
@@ -4454,7 +4543,7 @@ export class MatchEngine3D {
         pl.z = -0.35;
         pl.facing = Math.PI / 2;
       } else if (pl === keeper) {
-        pl.x = PITCH_HALF_X - 0.35;
+        pl.x = this.pitchHalfX - 0.35;
         pl.z = 0;
         pl.facing = -Math.PI / 2;
       } else {
@@ -4480,7 +4569,7 @@ export class MatchEngine3D {
       ballTravelTime: 0,
       resolved: false,
       outcome: 'scored',
-      targetX: PITCH_HALF_X + 0.6,
+      targetX: this.pitchHalfX + 0.6,
       targetY: 1.05,
       targetZ: 0,
     };
@@ -4501,20 +4590,20 @@ export class MatchEngine3D {
 
     const shotZone = plan.shotZone || 'center';
     const diveZone = plan.diveZone || 'center';
-    const spotX = PITCH_HALF_X - 9.15;
+    const spotX = this.pitchHalfX - (this.matchMode === 'futsal' ? 6.0 : 9.15);
 
     const zMap: Record<PenaltyZone, number> = {
-      left: -GOAL_HALF_Z + 0.68,
+      left: -this.goalHalfZ + 0.68,
       center: (Math.random() - 0.5) * 0.65,
-      right: GOAL_HALF_Z - 0.68,
+      right: this.goalHalfZ - 0.68,
     };
     const isOverpowered = plan.power > 0.94 && Math.random() < 0.45;
     const targetZ = zMap[shotZone] + (Math.random() - 0.5) * 0.36;
-    const targetY = isOverpowered ? GOAL_HEIGHT + 0.65 : 0.75 + plan.power * 1.15;
+    const targetY = isOverpowered ? this.goalHeight + 0.65 : 0.75 + plan.power * 1.15;
     const saved = !isOverpowered && shotZone === diveZone;
 
     plan.outcome = isOverpowered ? 'missed' : saved ? 'saved' : 'scored';
-    plan.targetX = PITCH_HALF_X + 0.5;
+    plan.targetX = this.pitchHalfX + 0.5;
     plan.targetY = targetY;
     plan.targetZ = targetZ;
     plan.resolved = false;
@@ -4551,7 +4640,7 @@ export class MatchEngine3D {
 
     if (pen.phase === 'running') {
       plan.phaseTimer -= dt;
-      const spotX = PITCH_HALF_X - 9.15;
+      const spotX = this.pitchHalfX - (this.matchMode === 'futsal' ? 6.0 : 9.15);
       const shooter = plan.shooter;
       const dx = spotX - 0.48 - shooter.x;
       const dz = -shooter.z;
@@ -4572,7 +4661,7 @@ export class MatchEngine3D {
         const kdz = plan.targetZ - this.ballPos.z;
         const kd = Math.hypot(kdx, kdz) || 1;
         const tFlight = kd / shotSpd;
-        const vy = (plan.targetY - BALL_RADIUS + 0.5 * 18.5 * tFlight * tFlight) / Math.max(0.25, tFlight);
+        const vy = (plan.targetY - BALL_RADIUS + 0.5 * this.modeProfile.gravity * tFlight * tFlight) / Math.max(0.25, tFlight);
         this.kickBall(shooter, (kdx / kd) * shotSpd, vy, (kdz / kd) * shotSpd, 0.96, 'shoot', {
           spinY: plan.shotZone === 'left' ? -5.0 : plan.shotZone === 'right' ? 5.0 : 0,
           topSpin: 4.0,
@@ -4598,7 +4687,7 @@ export class MatchEngine3D {
 
     if (pen.phase === 'flight') {
       plan.ballTravelTime += dt;
-      this.ballVel.y -= 18.5 * dt;
+      this.ballVel.y -= this.modeProfile.gravity * dt;
       this.ballPos.addScaledVector(this.ballVel, dt);
       if (this.ballPos.y < BALL_RADIUS) {
         this.ballPos.y = BALL_RADIUS;
@@ -4609,18 +4698,18 @@ export class MatchEngine3D {
       if (gk.diveTimer > 0) {
         gk.diveTimer = Math.max(0, gk.diveTimer - dt);
         if (gk.diveTimer > 0.35) {
-          gk.z = THREE.MathUtils.clamp(gk.z + (gk.diveVz || 0) * dt, -GOAL_HALF_Z + 0.4, GOAL_HALF_Z - 0.4);
+          gk.z = THREE.MathUtils.clamp(gk.z + (gk.diveVz || 0) * dt, -this.goalHalfZ + 0.4, this.goalHalfZ - 0.4);
         }
       }
 
-      if (!plan.resolved && this.ballPos.x >= PITCH_HALF_X - 0.55) {
+      if (!plan.resolved && this.ballPos.x >= this.pitchHalfX - 0.55) {
         plan.resolved = true;
         if (plan.outcome === 'saved') {
           this.ballVel.set(-5.8, 2.8, (plan.diveZone === 'left' ? -1 : 1) * 4.5);
           matchAudio.playGkCatch();
           matchAudio.playCrowdOoh();
           this.onSendEvent?.({ type: 'catch' });
-        } else if (plan.outcome === 'scored' && this.ballPos.y < GOAL_HEIGHT) {
+        } else if (plan.outcome === 'scored' && this.ballPos.y < this.goalHeight) {
           this.pitchCtrl?.triggerGoalNetRipple(1, this.ballPos.z, this.ballPos.y, 1.15);
           this.pitchCtrl?.triggerGoalCelebrationFx(
             1,
@@ -4639,7 +4728,7 @@ export class MatchEngine3D {
     }
 
     if (pen.phase === 'result') {
-      this.ballVel.y -= 18.5 * dt;
+      this.ballVel.y -= this.modeProfile.gravity * dt;
       this.ballPos.addScaledVector(this.ballVel, dt);
       if (this.ballPos.y < BALL_RADIUS) {
         this.ballPos.y = BALL_RADIUS;
@@ -4993,7 +5082,7 @@ export class MatchEngine3D {
 
   private performAiShot(actor: SimPlayer): void {
     const attackDir = this.getAttackDir(actor.team);
-    const goalX = attackDir * PITCH_HALF_X;
+    const goalX = attackDir * this.pitchHalfX;
     const oppGk = this.players.find((pl) => pl.team !== actor.team && pl.isGK);
     const gkZ = oppGk ? oppGk.z : 0;
     const cornerSign = gkZ >= 0 ? -1 : 1;
@@ -5008,8 +5097,8 @@ export class MatchEngine3D {
       : 0;
     const aimZ = THREE.MathUtils.clamp(
       cornerSign * (1.35 + Math.random() * 1.65) + aimSpread,
-      -GOAL_HALF_Z - 0.5,
-      GOAL_HALF_Z + 0.5
+      -this.goalHalfZ - 0.5,
+      this.goalHalfZ + 0.5
     );
 
     const sdx = goalX - this.ballPos.x;
@@ -5023,7 +5112,7 @@ export class MatchEngine3D {
     this.lastShotTimestamp = performance.now();
     if (actor.team === 'home') {
       this.homeShots++;
-      if (Math.abs(aimZ) <= GOAL_HALF_Z) this.homeShotsOnTarget++;
+      if (Math.abs(aimZ) <= this.goalHalfZ) this.homeShotsOnTarget++;
       const st = this.playerStatsMap.get(actor.id);
       if (st) st.shots++;
       this.addPlayerRating(actor.id, 0.12);
@@ -5033,7 +5122,7 @@ export class MatchEngine3D {
         `${actor.name} zoekt de ruimte en trapt scherp op het kader!`,
         `Snelle draai van ${actor.name} en meteen gevuurd!`,
       ]);
-      if (Math.abs(aimZ) <= GOAL_HALF_Z) {
+      if (Math.abs(aimZ) <= this.goalHalfZ) {
         matchAudio.speakCommentary(
           matchAudio.pickCommentaryLine('shot', this.commentary),
           false,
@@ -5042,13 +5131,13 @@ export class MatchEngine3D {
       }
     } else {
       this.awayShots++;
-      if (Math.abs(aimZ) <= GOAL_HALF_Z) this.awayShotsOnTarget++;
+      if (Math.abs(aimZ) <= this.goalHalfZ) this.awayShotsOnTarget++;
       this.commentary = this.nextLine('ai_away_shot', [
         `Gevaarlijk schot van ${this.opponent.shortName}!`,
         `Opletten! Poging op doel van ${this.opponent.shortName}.`,
         `${this.opponent.shortName} probeert het vanuit de tweede lijn!`,
       ]);
-      if (Math.abs(aimZ) <= GOAL_HALF_Z) {
+      if (Math.abs(aimZ) <= this.goalHalfZ) {
         matchAudio.speakCommentary(this.commentary, false, 'shot');
       }
     }
@@ -5063,12 +5152,25 @@ export class MatchEngine3D {
     action: 'pass' | 'shoot' | 'header' | 'gk_punt' | 'throw_in' = 'pass',
     spinOpts?: { spinY?: number; topSpin?: number }
   ): void {
-    this.ballVel.set(vx, vy, vz);
-    const hSpd = Math.hypot(vx, vz) || 1;
+    let effVx = vx;
+    let effVy = vy;
+    let effVz = vz;
+    if (this.matchMode === 'futsal') {
+      if (action === 'pass' && effVy < 3.4) {
+        effVx *= this.modeProfile.passSpeedMul;
+        effVz *= this.modeProfile.passSpeedMul;
+        if (effVy > 0) effVy *= 0.82;
+      } else if (action === 'shoot' && effVy < 6.0) {
+        effVx *= this.modeProfile.shotSpeedMul;
+        effVz *= this.modeProfile.shotSpeedMul;
+      }
+    }
+    this.ballVel.set(effVx, effVy, effVz);
+    const hSpd = Math.hypot(effVx, effVz) || 1;
     const topSpin = spinOpts?.topSpin ?? 0;
     const spinY = spinOpts?.spinY ?? 0;
     // Topspin / backspin vector is perpendicular to horizontal velocity in XZ plane
-    this.ballSpin.set((-vz / hSpd) * topSpin, spinY, (vx / hSpd) * topSpin);
+    this.ballSpin.set((-effVz / hSpd) * topSpin, spinY, (effVx / hSpd) * topSpin);
 
     actor.kickAnim = 0.42;
     actor.touchCooldown = 0.28;
@@ -5107,7 +5209,7 @@ export class MatchEngine3D {
 
     if (this.ballPos.y > 0.65 || this.ballVel.y > 1.35) {
       // Solve 0.5 * g * t^2 - vy * t - (y - 0.35) = 0 for remaining air flight to chest/foot height
-      const g = 18.5;
+      const g = this.modeProfile.gravity;
       const dy = Math.max(0, this.ballPos.y - 0.35);
       const disc = this.ballVel.y * this.ballVel.y + 2 * g * dy;
       const tLand = (this.ballVel.y + Math.sqrt(Math.max(0, disc))) / g;
@@ -5118,8 +5220,8 @@ export class MatchEngine3D {
     }
 
     const drag = this.ballPos.y > 0.55 ? 0.96 : 0.88;
-    const ix = THREE.MathUtils.clamp(this.ballPos.x + vx * t * drag, -PITCH_HALF_X + 0.7, PITCH_HALF_X - 0.7);
-    const iz = THREE.MathUtils.clamp(this.ballPos.z + vz * t * drag, -PITCH_HALF_Z + 0.7, PITCH_HALF_Z - 0.7);
+    const ix = THREE.MathUtils.clamp(this.ballPos.x + vx * t * drag, -this.pitchHalfX + 0.7, this.pitchHalfX - 0.7);
+    const iz = THREE.MathUtils.clamp(this.ballPos.z + vz * t * drag, -this.pitchHalfZ + 0.7, this.pitchHalfZ - 0.7);
     return { x: ix, z: iz, dist: Math.hypot(ix - p.x, iz - p.z), t };
   }
 
@@ -5367,7 +5469,7 @@ export class MatchEngine3D {
     }
     const sprayZ = overcharged ? (Math.random() - 0.5) * (1.8 + excess * 2.6) : 0;
 
-    const dx = attackDir * (PITCH_HALF_X + 0.5) - this.ballPos.x;
+    const dx = attackDir * (this.pitchHalfX + 0.5) - this.ballPos.x;
     const dz = aimZ + sprayZ - this.ballPos.z;
     const dist = Math.hypot(dx, dz) || 1;
     const shotSpeed =
@@ -5381,13 +5483,13 @@ export class MatchEngine3D {
     });
     if (team === 'home') {
       this.homeShots++;
-      if (!overcharged && Math.abs(aimZ) <= GOAL_HALF_Z) this.homeShotsOnTarget++;
+      if (!overcharged && Math.abs(aimZ) <= this.goalHalfZ) this.homeShotsOnTarget++;
       const st = this.playerStatsMap.get(p.id);
       if (st) st.shots++;
       this.addPlayerRating(p.id, overcharged ? 0.04 : isSuper ? 0.28 : 0.16);
     } else {
       this.awayShots++;
-      if (!overcharged && Math.abs(aimZ) <= GOAL_HALF_Z) this.awayShotsOnTarget++;
+      if (!overcharged && Math.abs(aimZ) <= this.goalHalfZ) this.awayShotsOnTarget++;
     }
     matchAudio.triggerHaptic(isSuper ? [25, 25, 35] : 22);
     this.lastShotTimestamp = performance.now();
@@ -5468,8 +5570,8 @@ export class MatchEngine3D {
       const tFlight = THREE.MathUtils.clamp(baseDist / estSpd, 0.14, 1.2);
       const leadX = (isThrough ? attackDir * 2.5 : 0) + target.vx * tFlight * 0.54;
       const leadZ = target.vz * tFlight * 0.54;
-      const aimX = THREE.MathUtils.clamp(target.x + leadX, -PITCH_HALF_X + 1.0, PITCH_HALF_X - 1.0);
-      const aimZ = THREE.MathUtils.clamp(target.z + leadZ, -PITCH_HALF_Z + 1.0, PITCH_HALF_Z - 1.0);
+      const aimX = THREE.MathUtils.clamp(target.x + leadX, -this.pitchHalfX + 1.0, this.pitchHalfX - 1.0);
+      const aimZ = THREE.MathUtils.clamp(target.z + leadZ, -this.pitchHalfZ + 1.0, this.pitchHalfZ - 1.0);
       const dx = aimX - this.ballPos.x;
       const dz = aimZ - this.ballPos.z;
       const dist = Math.hypot(dx, dz) || 1;
@@ -5495,7 +5597,7 @@ export class MatchEngine3D {
       speed = THREE.MathUtils.clamp(6.4 + norm * 5.6 + targetDist * 0.14, 6.8, 12.8);
       const tFlight = THREE.MathUtils.clamp(targetDist / Math.max(5.6, speed * 0.90), 0.52, 1.68);
       vy = THREE.MathUtils.clamp(
-        (1.48 - this.ballPos.y + 0.5 * 18.5 * tFlight * tFlight) / tFlight,
+        (1.48 - this.ballPos.y + 0.5 * this.modeProfile.gravity * tFlight * tFlight) / tFlight,
         5.5,
         12.4
       );
@@ -5648,7 +5750,7 @@ export class MatchEngine3D {
         ? (Math.random() - 0.5) * (2.0 + excess * 3.0)
         : pressureJitter;
 
-      const dx = attackDir * (PITCH_HALF_X + 0.5) - this.ballPos.x;
+      const dx = attackDir * (this.pitchHalfX + 0.5) - this.ballPos.x;
       const dz = aimZ + sprayZ - this.ballPos.z;
       const dist = Math.hypot(dx, dz) || 1;
 
@@ -5660,7 +5762,7 @@ export class MatchEngine3D {
           shotSpeed = 11.4 + excess * 3.2;
           const tFlight = THREE.MathUtils.clamp(dist / (shotSpeed * 0.9), 0.62, 1.45);
           const targetY = 3.1 + excess * 2.3;
-          loft = (targetY - this.ballPos.y + 0.5 * 18.5 * tFlight * tFlight) / tFlight;
+          loft = (targetY - this.ballPos.y + 0.5 * this.modeProfile.gravity * tFlight * tFlight) / tFlight;
           this.commentary = `Te lang ingehouden! De lob van ${p.name} vliegt over!`;
         } else {
           // Realistic lob physics: close 1v1 chips drop neatly behind an out-of-goal GK,
@@ -5670,7 +5772,7 @@ export class MatchEngine3D {
           shotSpeed = (isLongLob ? 9.2 : 7.6) + norm * 3.8;
           const tFlight = THREE.MathUtils.clamp(dist / Math.max(5.8, shotSpeed * 0.92), 0.60, 1.54);
           const targetY = isLongLob ? 2.15 + norm * 0.65 : norm < 0.30 ? 1.15 : 1.72;
-          loft = (targetY - this.ballPos.y + 0.5 * 18.5 * tFlight * tFlight) / tFlight;
+          loft = (targetY - this.ballPos.y + 0.5 * this.modeProfile.gravity * tFlight * tFlight) / tFlight;
           this.commentary = this.nextLine('lob', [
             `Subtiele stiftbal van ${p.name} richting doel!`,
             `${p.name} probeert de doelman te lobben!`,
@@ -5748,15 +5850,15 @@ export class MatchEngine3D {
       this.lastShotTimestamp = performance.now();
       if (team === 'home') {
         this.homeShots++;
-        if (!overcharged && Math.abs(aimZ) <= GOAL_HALF_Z) this.homeShotsOnTarget++;
+        if (!overcharged && Math.abs(aimZ) <= this.goalHalfZ) this.homeShotsOnTarget++;
         const st = this.playerStatsMap.get(p.id);
         if (st) st.shots++;
         this.addPlayerRating(p.id, overcharged ? 0.02 : isSuper ? 0.25 : 0.12);
       } else {
         this.awayShots++;
-        if (!overcharged && Math.abs(aimZ) <= GOAL_HALF_Z) this.awayShotsOnTarget++;
+        if (!overcharged && Math.abs(aimZ) <= this.goalHalfZ) this.awayShotsOnTarget++;
       }
-      if (!overcharged && Math.abs(aimZ) <= GOAL_HALF_Z && (!isLob || dist <= 16.5)) {
+      if (!overcharged && Math.abs(aimZ) <= this.goalHalfZ && (!isLob || dist <= 16.5)) {
         const spoken = matchAudio.pickCommentaryLine('shot', this.commentary);
         matchAudio.speakCommentary(spoken, false, 'shot');
       }
@@ -5882,8 +5984,8 @@ export class MatchEngine3D {
 
   private startThrowIn(team: 'home' | 'away', spotX: number, spotZ: number, withWhistle = true): void {
     const signZ = spotZ >= 0 ? 1 : -1;
-    const clampedX = THREE.MathUtils.clamp(spotX, -PITCH_HALF_X + 1.8, PITCH_HALF_X - 1.8);
-    const lineZ = signZ * PITCH_HALF_Z;
+    const clampedX = THREE.MathUtils.clamp(spotX, -this.pitchHalfX + 1.8, this.pitchHalfX - 1.8);
+    const lineZ = signZ * this.pitchHalfZ;
 
     const taker = this.findClosestPlayerToPoint(team, clampedX, lineZ, false);
     const isHumanTeam = team === 'home' || this.is1v1Host();
@@ -5903,15 +6005,15 @@ export class MatchEngine3D {
       if (p !== taker && !p.isGK) {
         const dSpot = Math.hypot(p.x - clampedX, p.z - lineZ);
         if (dSpot < 3.4) {
-          p.z = signZ * (PITCH_HALF_Z - 3.6);
+          p.z = signZ * (this.pitchHalfZ - 3.6);
         }
       }
     }
 
     taker.x = clampedX;
-    taker.z = signZ * (PITCH_HALF_Z + 0.36);
+    taker.z = signZ * (this.pitchHalfZ + 0.36);
     taker.facing = signZ > 0 ? Math.PI : 0;
-    this.ballPos.set(taker.x, 1.66, signZ * (PITCH_HALF_Z + 0.14));
+    this.ballPos.set(taker.x, 1.66, signZ * (this.pitchHalfZ + 0.14));
     this.ballVel.set(0, 0, 0);
     this.ballSpin.set(0, 0, 0);
     this.advantageState = null;
@@ -5924,12 +6026,12 @@ export class MatchEngine3D {
       .filter((p) => p.team === team && !p.isGK && p !== taker)
       .sort((a, b) => Math.hypot(a.x - clampedX, a.z - lineZ) - Math.hypot(b.x - clampedX, b.z - lineZ));
     if (mates[0]) {
-      mates[0].x = THREE.MathUtils.clamp(clampedX + attackDir * 5.2, -PITCH_HALF_X + 2.5, PITCH_HALF_X - 2.5);
-      mates[0].z = signZ * (PITCH_HALF_Z - 4.4);
+      mates[0].x = THREE.MathUtils.clamp(clampedX + attackDir * 5.2, -this.pitchHalfX + 2.5, this.pitchHalfX - 2.5);
+      mates[0].z = signZ * (this.pitchHalfZ - 4.4);
     }
     if (mates[1]) {
-      mates[1].x = THREE.MathUtils.clamp(clampedX - attackDir * 4.5, -PITCH_HALF_X + 2.5, PITCH_HALF_X - 2.5);
-      mates[1].z = signZ * (PITCH_HALF_Z - 6.8);
+      mates[1].x = THREE.MathUtils.clamp(clampedX - attackDir * 4.5, -this.pitchHalfX + 2.5, this.pitchHalfX - 2.5);
+      mates[1].z = signZ * (this.pitchHalfZ - 6.8);
     }
 
     for (const p of this.players) {
@@ -5977,8 +6079,8 @@ export class MatchEngine3D {
   private startCornerKick(team: 'home' | 'away', spotX: number, spotZ: number, withWhistle = true): void {
     const signX = spotX >= 0 ? 1 : -1;
     const signZ = spotZ >= 0 ? 1 : -1;
-    const cX = signX * (PITCH_HALF_X - 0.45);
-    const cZ = signZ * (PITCH_HALF_Z - 0.45);
+    const cX = signX * (this.pitchHalfX - 0.45);
+    const cZ = signZ * (this.pitchHalfZ - 0.45);
 
     const outfield = this.players.filter((p) => p.team === team && !p.isGK);
     const taker =
@@ -5998,7 +6100,7 @@ export class MatchEngine3D {
     taker.z = cZ + signZ * 0.42;
     taker.vx = 0;
     taker.vz = 0;
-    taker.facing = Math.atan2(signX * (PITCH_HALF_X - 6.5) - taker.x, -taker.z);
+    taker.facing = Math.atan2(signX * (this.pitchHalfX - 6.5) - taker.x, -taker.z);
     this.ballPos.set(cX, BALL_RADIUS, cZ);
     this.ballVel.set(0, 0, 0);
     this.ballSpin.set(0, 0, 0);
@@ -6025,12 +6127,12 @@ export class MatchEngine3D {
         x:
           attTactic === 'defensive'
             ? signX * 3.5
-            : signX * (PITCH_HALF_X - 13.8),
+            : signX * (this.pitchHalfX - 13.8),
         z: -signZ * 1.8,
       },
-      { x: signX * (PITCH_HALF_X - 8.2), z: -signZ * 3.4 },
-      { x: signX * (PITCH_HALF_X - 5.8), z: -signZ * 1.1 },
-      { x: signX * (PITCH_HALF_X - 4.7), z: signZ * 2.1 },
+      { x: signX * (this.pitchHalfX - 8.2), z: -signZ * 3.4 },
+      { x: signX * (this.pitchHalfX - 5.8), z: -signZ * 1.1 },
+      { x: signX * (this.pitchHalfX - 4.7), z: signZ * 2.1 },
     ];
     attSorted.forEach((p, idx) => {
       const t = attTargets[Math.min(idx, attTargets.length - 1)];
@@ -6038,7 +6140,7 @@ export class MatchEngine3D {
       p.z = t.z;
       p.vx = 0;
       p.vz = 0;
-      p.facing = Math.atan2(signX * PITCH_HALF_X - p.x, -p.z);
+      p.facing = Math.atan2(signX * this.pitchHalfX - p.x, -p.z);
     });
 
     // Defending team sorted from deepest defender -> highest striker along defAttackDir (-signX):
@@ -6049,11 +6151,11 @@ export class MatchEngine3D {
       .filter((p) => p.team !== team && !p.isGK)
       .sort((a, b) => this.getTargetHomeX(a) * defAttackDir - this.getTargetHomeX(b) * defAttackDir);
     const defTargets = [
-      { x: signX * (PITCH_HALF_X - 2.6), z: signZ * 1.6 },
-      { x: signX * (PITCH_HALF_X - 4.4), z: -0.2 },
-      { x: signX * (PITCH_HALF_X - 6.2), z: -signZ * 2.4 },
-      { x: signX * (PITCH_HALF_X - 7.8), z: signZ * 2.2 },
-      { x: signX * (PITCH_HALF_X - 10.6), z: signZ * 4.2 },
+      { x: signX * (this.pitchHalfX - 2.6), z: signZ * 1.6 },
+      { x: signX * (this.pitchHalfX - 4.4), z: -0.2 },
+      { x: signX * (this.pitchHalfX - 6.2), z: -signZ * 2.4 },
+      { x: signX * (this.pitchHalfX - 7.8), z: signZ * 2.2 },
+      { x: signX * (this.pitchHalfX - 10.6), z: signZ * 4.2 },
       { x: signX * 7.5, z: -signZ * 3.6 },
       { x: signX * 1.5, z: signZ * 2.4 },
     ];
@@ -6068,7 +6170,7 @@ export class MatchEngine3D {
 
     const defGk = this.players.find((p) => p.team !== team && p.isGK);
     if (defGk) {
-      defGk.x = signX * (PITCH_HALF_X - 1.25);
+      defGk.x = signX * (this.pitchHalfX - 1.25);
       defGk.z = signZ * 0.65;
       defGk.vx = 0;
       defGk.vz = 0;
@@ -6125,7 +6227,7 @@ export class MatchEngine3D {
   private startGoalKick(team: 'home' | 'away', withWhistle = false): void {
     const attackDir = this.getAttackDir(team);
     const signX = -attackDir;
-    const spotX = signX * (PITCH_HALF_X - 4.6);
+    const spotX = signX * (this.pitchHalfX - 4.6);
     const spotZ = this.ballPos.z >= 0 ? 2.2 : -2.2;
     const gk = this.players.find((p) => p.team === team && p.isGK) || this.players.find((p) => p.team === team)!;
 
@@ -6154,13 +6256,13 @@ export class MatchEngine3D {
     for (const p of this.players) {
       if (p === gk || p.isGK) continue;
       if (p.team === team) {
-        p.x = THREE.MathUtils.clamp(this.getTargetHomeX(p) * 0.85, -PITCH_HALF_X + 9.0, PITCH_HALF_X - 9.0);
+        p.x = THREE.MathUtils.clamp(this.getTargetHomeX(p) * 0.85, -this.pitchHalfX + 9.0, this.pitchHalfX - 9.0);
         p.z = this.getTargetHomeZ(p);
       } else {
         // Push opponents outside penalty box
         p.x = signX === -1
-          ? Math.max(p.x, -PITCH_HALF_X + 12.0)
-          : Math.min(p.x, PITCH_HALF_X - 12.0);
+          ? Math.max(p.x, -this.pitchHalfX + 12.0)
+          : Math.min(p.x, this.pitchHalfX - 12.0);
       }
       p.vx = 0;
       p.vz = 0;
@@ -6214,9 +6316,9 @@ export class MatchEngine3D {
     giveYellow = false
   ): void {
     const attackDir = this.getAttackDir(team);
-    const targetGoalX = attackDir * PITCH_HALF_X;
-    let spotX = THREE.MathUtils.clamp(rawSpotX, -PITCH_HALF_X + 3.2, PITCH_HALF_X - 3.2);
-    let spotZ = THREE.MathUtils.clamp(rawSpotZ, -PITCH_HALF_Z + 2.2, PITCH_HALF_Z - 2.2);
+    const targetGoalX = attackDir * this.pitchHalfX;
+    let spotX = THREE.MathUtils.clamp(rawSpotX, -this.pitchHalfX + 3.2, this.pitchHalfX - 3.2);
+    let spotZ = THREE.MathUtils.clamp(rawSpotZ, -this.pitchHalfZ + 2.2, this.pitchHalfZ - 2.2);
 
     // If foul occurred right inside the penalty box, place a thrilling direct free kick on the edge of the box
     const distFromTargetLine = (targetGoalX - spotX) * attackDir;
@@ -6281,18 +6383,18 @@ export class MatchEngine3D {
     defOutfield.forEach((def, idx) => {
       if (idx < wallCount) {
         const offset = (idx - (wallCount - 1) * 0.5) * 0.72;
-        def.x = THREE.MathUtils.clamp(spotX + gxDir * wallDist + perpX * offset, -PITCH_HALF_X + 1.5, PITCH_HALF_X - 1.5);
-        def.z = THREE.MathUtils.clamp(spotZ + gzDir * wallDist + perpZ * offset, -PITCH_HALF_Z + 1.5, PITCH_HALF_Z - 1.5);
+        def.x = THREE.MathUtils.clamp(spotX + gxDir * wallDist + perpX * offset, -this.pitchHalfX + 1.5, this.pitchHalfX - 1.5);
+        def.z = THREE.MathUtils.clamp(spotZ + gzDir * wallDist + perpZ * offset, -this.pitchHalfZ + 1.5, this.pitchHalfZ - 1.5);
         def.facing = Math.atan2(spotX - def.x, spotZ - def.z);
         def.isWallPlayer = true;
       } else {
         // Keep defenders at least 7.2m from the ball while marking goal-side
-        const markX = THREE.MathUtils.clamp(this.getTargetHomeX(def) * 0.7 + spotX * 0.3, -PITCH_HALF_X + 3.0, PITCH_HALF_X - 3.0);
-        const markZ = THREE.MathUtils.clamp(this.getTargetHomeZ(def), -PITCH_HALF_Z + 2.0, PITCH_HALF_Z - 2.0);
+        const markX = THREE.MathUtils.clamp(this.getTargetHomeX(def) * 0.7 + spotX * 0.3, -this.pitchHalfX + 3.0, this.pitchHalfX - 3.0);
+        const markZ = THREE.MathUtils.clamp(this.getTargetHomeZ(def), -this.pitchHalfZ + 2.0, this.pitchHalfZ - 2.0);
         const md = Math.hypot(markX - spotX, markZ - spotZ);
         if (md < 7.4) {
           def.x = spotX + gxDir * 7.6;
-          def.z = THREE.MathUtils.clamp(markZ, -PITCH_HALF_Z + 2.0, PITCH_HALF_Z - 2.0);
+          def.z = THREE.MathUtils.clamp(markZ, -this.pitchHalfZ + 2.0, this.pitchHalfZ - 2.0);
         } else {
           def.x = markX;
           def.z = markZ;
@@ -6306,14 +6408,14 @@ export class MatchEngine3D {
     for (const mate of outfield) {
       if (mate === taker) continue;
       if (attSlot === 0) {
-        mate.x = THREE.MathUtils.clamp(spotX - gxDir * 2.2 + perpX * 4.4, -PITCH_HALF_X + 2.5, PITCH_HALF_X - 2.5);
-        mate.z = THREE.MathUtils.clamp(spotZ - gzDir * 2.2 + perpZ * 4.4, -PITCH_HALF_Z + 2.0, PITCH_HALF_Z - 2.0);
+        mate.x = THREE.MathUtils.clamp(spotX - gxDir * 2.2 + perpX * 4.4, -this.pitchHalfX + 2.5, this.pitchHalfX - 2.5);
+        mate.z = THREE.MathUtils.clamp(spotZ - gzDir * 2.2 + perpZ * 4.4, -this.pitchHalfZ + 2.0, this.pitchHalfZ - 2.0);
       } else if (needWall && attSlot <= 2) {
-        mate.x = THREE.MathUtils.clamp(targetGoalX - attackDir * (4.5 + attSlot * 2.2), -PITCH_HALF_X + 2.5, PITCH_HALF_X - 2.5);
+        mate.x = THREE.MathUtils.clamp(targetGoalX - attackDir * (4.5 + attSlot * 2.2), -this.pitchHalfX + 2.5, this.pitchHalfX - 2.5);
         mate.z = attSlot === 1 ? -2.6 : 2.6;
       } else {
-        mate.x = THREE.MathUtils.clamp(this.getTargetHomeX(mate) * 0.55 + spotX * 0.45, -PITCH_HALF_X + 3.5, PITCH_HALF_X - 3.5);
-        mate.z = THREE.MathUtils.clamp(this.getTargetHomeZ(mate), -PITCH_HALF_Z + 2.0, PITCH_HALF_Z - 2.0);
+        mate.x = THREE.MathUtils.clamp(this.getTargetHomeX(mate) * 0.55 + spotX * 0.45, -this.pitchHalfX + 3.5, this.pitchHalfX - 3.5);
+        mate.z = THREE.MathUtils.clamp(this.getTargetHomeZ(mate), -this.pitchHalfZ + 2.0, this.pitchHalfZ - 2.0);
       }
       mate.facing = Math.atan2(targetGoalX - mate.x, -mate.z);
       attSlot++;
@@ -6322,7 +6424,7 @@ export class MatchEngine3D {
     const defGk = this.players.find((pl) => pl.team !== team && pl.isGK);
     if (defGk) {
       defGk.x = targetGoalX - attackDir * 1.1;
-      defGk.z = THREE.MathUtils.clamp(-Math.sign(spotZ || 1) * 1.15, -GOAL_HALF_Z + 0.6, GOAL_HALF_Z - 0.6);
+      defGk.z = THREE.MathUtils.clamp(-Math.sign(spotZ || 1) * 1.15, -this.goalHalfZ + 0.6, this.goalHalfZ - 0.6);
       defGk.facing = Math.atan2(spotX - defGk.x, spotZ - defGk.z);
     }
 
@@ -6451,12 +6553,12 @@ export class MatchEngine3D {
       dirZ /= d;
 
       const spd = THREE.MathUtils.lerp(8.2, 12.2, norm);
-      taker.z = signZ * (PITCH_HALF_Z - 0.12);
+      taker.z = signZ * (this.pitchHalfZ - 0.12);
       taker.prevZ = taker.z;
       this.ballPos.set(
-        THREE.MathUtils.clamp(taker.x + dirX * 0.45, -PITCH_HALF_X + 1.0, PITCH_HALF_X - 1.0),
+        THREE.MathUtils.clamp(taker.x + dirX * 0.45, -this.pitchHalfX + 1.0, this.pitchHalfX - 1.0),
         1.64,
-        signZ * (PITCH_HALF_Z - 0.48)
+        signZ * (this.pitchHalfZ - 0.48)
       );
       this.prevBallPos.copy(this.ballPos);
       this.kickBall(taker, dirX * spd, 2.5 + norm * 1.6, dirZ * spd, 0.48, 'throw_in');
@@ -6477,7 +6579,7 @@ export class MatchEngine3D {
       const isShortLow = action === 'pass' && !isLob && norm < 0.45;
       const targetY = isShortLow ? 0.55 : 1.58;
       const vy = THREE.MathUtils.clamp(
-        (targetY - this.ballPos.y + 0.5 * 18.5 * tFlight * tFlight) / tFlight,
+        (targetY - this.ballPos.y + 0.5 * this.modeProfile.gravity * tFlight * tFlight) / tFlight,
         4.2,
         14.6
       );
@@ -6520,7 +6622,7 @@ export class MatchEngine3D {
           pl.rig.playAction('header');
         }
       }
-      const targetGoalX = attackDir * PITCH_HALF_X;
+      const targetGoalX = attackDir * this.pitchHalfX;
       const distToGoal = Math.hypot(targetGoalX - this.ballPos.x, -this.ballPos.z);
       const wantShoot =
         action === 'shot' ||
@@ -6538,7 +6640,7 @@ export class MatchEngine3D {
         const tFlight = THREE.MathUtils.clamp(d / (spd * 0.92), 0.55, 1.45);
         const apexY = isLob ? 2.65 : 2.15;
         const vy = THREE.MathUtils.clamp(
-          (apexY - this.ballPos.y + 0.5 * 18.5 * tFlight * tFlight) / tFlight,
+          (apexY - this.ballPos.y + 0.5 * this.modeProfile.gravity * tFlight * tFlight) / tFlight,
           3.4,
           10.5
         );
@@ -6551,10 +6653,10 @@ export class MatchEngine3D {
         taker.touchCooldown = 0.45;
         if (team === 'home') {
           this.homeShots++;
-          if (Math.abs(aimZ) <= GOAL_HALF_Z) this.homeShotsOnTarget++;
+          if (Math.abs(aimZ) <= this.goalHalfZ) this.homeShotsOnTarget++;
         } else {
           this.awayShots++;
-          if (Math.abs(aimZ) <= GOAL_HALF_Z) this.awayShotsOnTarget++;
+          if (Math.abs(aimZ) <= this.goalHalfZ) this.awayShotsOnTarget++;
         }
         this.lastShotTimestamp = performance.now();
         this.commentary = `Vrije schop van ${taker.name} met veel effect over de muur!`;
@@ -6627,14 +6729,14 @@ export class MatchEngine3D {
     const boxSign = spotX >= 0 ? 1 : -1;
     const hasStickAim = Boolean(stick && Math.hypot(stick.x, stick.z) > 0.14);
     const aimX = THREE.MathUtils.clamp(
-      boxSign * (PITCH_HALF_X - 5.4) + (hasStickAim && stick ? stick.x * 2.8 : 0),
-      -PITCH_HALF_X + 2.4,
-      PITCH_HALF_X - 2.4
+      boxSign * (this.pitchHalfX - 5.4) + (hasStickAim && stick ? stick.x * 2.8 : 0),
+      -this.pitchHalfX + 2.4,
+      this.pitchHalfX - 2.4
     );
     const aimZ = THREE.MathUtils.clamp(
       hasStickAim && stick ? stick.z * 5.2 : 0.2,
-      -PITCH_HALF_Z + 3.2,
-      PITCH_HALF_Z - 3.2
+      -this.pitchHalfZ + 3.2,
+      this.pitchHalfZ - 3.2
     );
     return { aimX, aimZ };
   }
@@ -6997,7 +7099,7 @@ export class MatchEngine3D {
             progress * (this.replayPlaybackFrames.length - 1)
           );
           const fCur = this.replayPlaybackFrames[Math.floor(this.replayIndex)];
-          if (fCur && !this.replayNetRippleTriggered && Math.abs(fCur.ballX) >= PITCH_HALF_X) {
+          if (fCur && !this.replayNetRippleTriggered && Math.abs(fCur.ballX) >= this.pitchHalfX) {
             this.replayNetRippleTriggered = true;
             this.pitchCtrl?.triggerGoalNetRipple(
               fCur.ballX > 0 ? 1 : -1,
@@ -7116,19 +7218,19 @@ export class MatchEngine3D {
 
       if (this.goalResetTimer > 12.35) {
         // Continue ball-in-net physics & coasting players so replay shows the shot follow-through & net ripple!
-        this.ballVel.y -= 18.5 * dt;
+        this.ballVel.y -= this.modeProfile.gravity * dt;
         this.ballPos.addScaledVector(this.ballVel, dt);
         if (this.ballPos.y < BALL_RADIUS) {
           this.ballPos.y = BALL_RADIUS;
           this.ballVel.y = Math.abs(this.ballVel.y) > 1.2 ? -this.ballVel.y * 0.38 : 0;
         }
-        const netMaxX = PITCH_HALF_X + 2.05;
+        const netMaxX = this.pitchHalfX + 2.05;
         if (Math.abs(this.ballPos.x) > netMaxX) {
           this.ballPos.x = Math.sign(this.ballPos.x) * netMaxX;
           this.ballVel.x *= -0.22;
         }
-        if (Math.abs(this.ballPos.z) > GOAL_HALF_Z - BALL_RADIUS) {
-          this.ballPos.z = Math.sign(this.ballPos.z) * (GOAL_HALF_Z - BALL_RADIUS);
+        if (Math.abs(this.ballPos.z) > this.goalHalfZ - BALL_RADIUS) {
+          this.ballPos.z = Math.sign(this.ballPos.z) * (this.goalHalfZ - BALL_RADIUS);
           this.ballVel.z *= -0.25;
         }
         this.ballVel.x *= Math.pow(0.28, dt);
@@ -7142,8 +7244,8 @@ export class MatchEngine3D {
         for (const pl of this.players) {
           pl.vx *= Math.pow(0.18, dt);
           pl.vz *= Math.pow(0.18, dt);
-          pl.x = THREE.MathUtils.clamp(pl.x + pl.vx * dt, -PITCH_HALF_X - 1.5, PITCH_HALF_X + 1.5);
-          pl.z = THREE.MathUtils.clamp(pl.z + pl.vz * dt, -PITCH_HALF_Z - 1.5, PITCH_HALF_Z + 1.5);
+          pl.x = THREE.MathUtils.clamp(pl.x + pl.vx * dt, -this.pitchHalfX - 1.5, this.pitchHalfX + 1.5);
+          pl.z = THREE.MathUtils.clamp(pl.z + pl.vz * dt, -this.pitchHalfZ - 1.5, this.pitchHalfZ + 1.5);
         }
         this.recordReplaySnapshot();
       } else if (this.replayCapturePending) {
@@ -7174,7 +7276,7 @@ export class MatchEngine3D {
           progress * (this.replayPlaybackFrames.length - 1)
         );
         const fCur = this.replayPlaybackFrames[Math.floor(this.replayIndex)];
-        if (fCur && !this.replayNetRippleTriggered && Math.abs(fCur.ballX) >= PITCH_HALF_X) {
+        if (fCur && !this.replayNetRippleTriggered && Math.abs(fCur.ballX) >= this.pitchHalfX) {
           this.replayNetRippleTriggered = true;
           this.pitchCtrl?.triggerGoalNetRipple(
             fCur.ballX > 0 ? 1 : -1,
@@ -7230,7 +7332,7 @@ export class MatchEngine3D {
       this.crowdTensionTimer = 0;
       let tension = 0.16;
       const inBoxDanger =
-        Math.abs(this.ballPos.x) > PITCH_HALF_X - 11.5 && Math.abs(this.ballPos.z) < 11.5;
+        Math.abs(this.ballPos.x) > this.pitchHalfX - 11.5 && Math.abs(this.ballPos.z) < 11.5;
       if (inBoxDanger) tension += 0.34;
       if (this.ballVel.lengthSq() > 140 || this.activeChargeType === 'shot') tension += 0.22;
       if (this.setPiece.type === 'corner' || this.setPiece.type === 'freekick') tension += 0.26;
@@ -7343,7 +7445,7 @@ export class MatchEngine3D {
           this.ballPos.set(
             taker.x + Math.sin(taker.facing) * 0.20,
             1.66,
-            signZ * (PITCH_HALF_Z + 0.14)
+            signZ * (this.pitchHalfZ + 0.14)
           );
         } else {
           this.ballPos.set(this.setPiece.spotX, BALL_RADIUS, this.setPiece.spotZ);
@@ -7369,7 +7471,7 @@ export class MatchEngine3D {
       const gk = this.gkHolder;
       this.gkHoldTimer -= dt;
       const attackDir = this.getAttackDir(gk.team);
-      const edgeX = -attackDir * (PITCH_HALF_X - 7.2);
+      const edgeX = -attackDir * (this.pitchHalfX - 7.2);
       const edgeZ = THREE.MathUtils.clamp(gk.z * 0.6, -3.5, 3.5);
       const dx = edgeX - gk.x;
       const dz = edgeZ - gk.z;
@@ -7407,13 +7509,13 @@ export class MatchEngine3D {
         let destX = this.getTargetHomeX(p);
         const destZ = this.getTargetHomeZ(p);
         if (p.team === gk.team) {
-          const minX = attackDir > 0 ? -PITCH_HALF_X + 6.5 : -PITCH_HALF_X + 3.5;
-          const maxX = attackDir > 0 ? PITCH_HALF_X - 3.5 : PITCH_HALF_X - 6.5;
+          const minX = attackDir > 0 ? -this.pitchHalfX + 6.5 : -this.pitchHalfX + 3.5;
+          const maxX = attackDir > 0 ? this.pitchHalfX - 3.5 : this.pitchHalfX - 6.5;
           destX = THREE.MathUtils.clamp(destX + attackDir * 5.0, minX, maxX);
         } else {
           destX = attackDir > 0
-            ? Math.max(destX, -PITCH_HALF_X + 12.0)
-            : Math.min(destX, PITCH_HALF_X - 12.0);
+            ? Math.max(destX, -this.pitchHalfX + 12.0)
+            : Math.min(destX, this.pitchHalfX - 12.0);
         }
         const pdx = destX - p.x;
         const pdz = destZ - p.z;
@@ -7449,7 +7551,7 @@ export class MatchEngine3D {
     // Smooth whistle + roll-out transition after ball crosses endline or sideline
     if (this.pendingRestart) {
       this.pendingRestart.timer -= dt;
-      this.ballVel.y -= 18.5 * dt;
+      this.ballVel.y -= this.modeProfile.gravity * dt;
       this.ballPos.addScaledVector(this.ballVel, dt);
       if (this.ballPos.y < BALL_RADIUS) {
         this.ballPos.y = BALL_RADIUS;
@@ -7457,8 +7559,8 @@ export class MatchEngine3D {
       }
       this.ballVel.x *= Math.pow(0.24, dt);
       this.ballVel.z *= Math.pow(0.24, dt);
-      this.ballPos.x = THREE.MathUtils.clamp(this.ballPos.x, -PITCH_HALF_X - 2.4, PITCH_HALF_X + 2.4);
-      this.ballPos.z = THREE.MathUtils.clamp(this.ballPos.z, -PITCH_HALF_Z - 2.0, PITCH_HALF_Z + 2.0);
+      this.ballPos.x = THREE.MathUtils.clamp(this.ballPos.x, -this.pitchHalfX - 2.4, this.pitchHalfX + 2.4);
+      this.ballPos.z = THREE.MathUtils.clamp(this.ballPos.z, -this.pitchHalfZ - 2.0, this.pitchHalfZ + 2.0);
       const outSpd = Math.hypot(this.ballVel.x, this.ballVel.z);
       if (outSpd > 0.05) {
         _rollAxis.set(this.ballVel.z / outSpd, 0, -this.ballVel.x / outSpd);
@@ -7505,8 +7607,8 @@ export class MatchEngine3D {
           pl.vx *= Math.pow(0.10, dt);
           pl.vz *= Math.pow(0.10, dt);
         }
-        pl.x = THREE.MathUtils.clamp(pl.x + pl.vx * dt, -PITCH_HALF_X - 1.2, PITCH_HALF_X + 1.2);
-        pl.z = THREE.MathUtils.clamp(pl.z + pl.vz * dt, -PITCH_HALF_Z - 1.2, PITCH_HALF_Z + 1.2);
+        pl.x = THREE.MathUtils.clamp(pl.x + pl.vx * dt, -this.pitchHalfX - 1.2, this.pitchHalfX + 1.2);
+        pl.z = THREE.MathUtils.clamp(pl.z + pl.vz * dt, -this.pitchHalfZ - 1.2, this.pitchHalfZ + 1.2);
       }
       this.recordReplaySnapshot();
       if (this.pendingRestart.timer <= 0) {
@@ -7678,13 +7780,13 @@ export class MatchEngine3D {
     // Predicted ball intercept location so players run into the path of moving balls
     const ballPredX = THREE.MathUtils.clamp(
       this.ballPos.x + this.ballVel.x * 0.42,
-      -PITCH_HALF_X + 1.2,
-      PITCH_HALF_X - 1.2
+      -this.pitchHalfX + 1.2,
+      this.pitchHalfX - 1.2
     );
     const ballPredZ = THREE.MathUtils.clamp(
       this.ballPos.z + this.ballVel.z * 0.42,
-      -PITCH_HALF_Z + 1.2,
-      PITCH_HALF_Z - 1.2
+      -this.pitchHalfZ + 1.2,
+      this.pitchHalfZ - 1.2
     );
 
     const homeInPossession = activeOwner
@@ -7825,12 +7927,12 @@ export class MatchEngine3D {
           if (homeHasBall && distBall < 1.95) {
             // Smart idle attack: composed EA FC dribble steering around defenders
             const attackDir = this.getAttackDir('home');
-            const destX = attackDir * (PITCH_HALF_X - 2.5);
+            const destX = attackDir * (this.pitchHalfX - 2.5);
             let destZ = THREE.MathUtils.clamp(p.z * 0.45, -6.0, 6.0);
             const nearOpp = this.findNearestOpponentInfo(p.x, p.z, 'home');
             if (nearOpp.player && nearOpp.dist < 4.2 && (nearOpp.player.x - p.x) * attackDir > -0.6) {
               const avoidSign = p.z >= nearOpp.player.z ? 1 : -1;
-              destZ = THREE.MathUtils.clamp(nearOpp.player.z + avoidSign * 3.6, -PITCH_HALF_Z + 2.4, PITCH_HALF_Z - 2.4);
+              destZ = THREE.MathUtils.clamp(nearOpp.player.z + avoidSign * 3.6, -this.pitchHalfZ + 2.4, this.pitchHalfZ - 2.4);
             }
             const dx = destX - p.x;
             const dz = destZ - p.z;
@@ -7927,7 +8029,7 @@ export class MatchEngine3D {
         }
       } else if (p.isGK) {
         const attackDir = this.getAttackDir(p.team);
-        const goalLineX = -attackDir * PITCH_HALF_X;
+        const goalLineX = -attackDir * this.pitchHalfX;
         const diffCfg = AI_DIFFICULTY_CONFIGS[this.difficulty];
         const gkStatFactor = 1 + THREE.MathUtils.clamp((p.defStat - 82) * 0.012, -0.06, 0.20);
         const oppGkRatingScale = THREE.MathUtils.clamp(0.88 + (this.opponent.rating - 75) * 0.016, 0.85, 1.22);
@@ -7985,8 +8087,8 @@ export class MatchEngine3D {
           );
           const zAtLine = this.ballPos.z + this.ballVel.z * tLine;
           const yAtLine =
-            this.ballPos.y + this.ballVel.y * tLine - 0.5 * 18.5 * tLine * tLine;
-          if (Math.abs(zAtLine) < GOAL_HALF_Z + 1.5 && yAtLine < GOAL_HEIGHT + 1.45) {
+            this.ballPos.y + this.ballVel.y * tLine - 0.5 * this.modeProfile.gravity * tLine * tLine;
+          if (Math.abs(zAtLine) < this.goalHalfZ + 1.5 && yAtLine < this.goalHeight + 1.45) {
             lobThreat = true;
           }
         }
@@ -8000,14 +8102,14 @@ export class MatchEngine3D {
           );
           const zPredLine = this.ballPos.z + this.ballVel.z * tGkLine;
           destX = goalLineX + attackDir * 0.68;
-          desiredZ = THREE.MathUtils.clamp(zPredLine, -GOAL_HALF_Z + 0.42, GOAL_HALF_Z - 0.42);
+          desiredZ = THREE.MathUtils.clamp(zPredLine, -this.goalHalfZ + 0.42, this.goalHalfZ - 0.42);
         } else if (rush1v1) {
           // Close down 1v1 attacker angle aggressively and force K-block saves
           destX = THREE.MathUtils.lerp(goalLineX + attackDir * 0.85, this.ballPos.x, 0.36);
           desiredZ = THREE.MathUtils.clamp(
             this.ballPos.z * 0.46,
-            -GOAL_HALF_Z + 0.45,
-            GOAL_HALF_Z - 0.45
+            -this.goalHalfZ + 0.45,
+            this.goalHalfZ - 0.45
           );
         } else if (comeOutSweep) {
           destX = ballPredX;
@@ -8015,12 +8117,12 @@ export class MatchEngine3D {
         } else {
           destX = goalLineX + (toBallX / ballGoalDist) * stepOut;
           destX = attackDir > 0
-            ? THREE.MathUtils.clamp(destX, -PITCH_HALF_X + 0.72, -PITCH_HALF_X + 3.45)
-            : THREE.MathUtils.clamp(destX, PITCH_HALF_X - 3.45, PITCH_HALF_X - 0.72);
+            ? THREE.MathUtils.clamp(destX, -this.pitchHalfX + 0.72, -this.pitchHalfX + 3.45)
+            : THREE.MathUtils.clamp(destX, this.pitchHalfX - 3.45, this.pitchHalfX - 0.72);
           desiredZ = THREE.MathUtils.clamp(
             (toBallZ / ballGoalDist) * (stepOut * 0.90 + 0.42),
-            -GOAL_HALF_Z + 0.45,
-            GOAL_HALF_Z - 0.45
+            -this.goalHalfZ + 0.45,
+            this.goalHalfZ - 0.45
           );
         }
 
@@ -8043,9 +8145,9 @@ export class MatchEngine3D {
           const tGoal = Math.abs((p.x - this.ballPos.x) / Math.max(0.1, Math.abs(this.ballVel.x)));
           if (tGoal > 0.05 && tGoal < 0.98) {
             const zPred = this.ballPos.z + this.ballVel.z * tGoal;
-            const yPred = Math.max(BALL_RADIUS, this.ballPos.y + this.ballVel.y * tGoal - 0.5 * 18.5 * tGoal * tGoal);
+            const yPred = Math.max(BALL_RADIUS, this.ballPos.y + this.ballVel.y * tGoal - 0.5 * this.modeProfile.gravity * tGoal * tGoal);
             const dzGoal = zPred - p.z;
-            if (Math.abs(zPred) < GOAL_HALF_Z + 1.25 && yPred < GOAL_HEIGHT + 0.95 && Math.abs(dzGoal) > 0.48) {
+            if (Math.abs(zPred) < this.goalHalfZ + 1.25 && yPred < this.goalHeight + 0.95 && Math.abs(dzGoal) > 0.48) {
               p.diveTimer = 1.08;
               p.facing = Math.atan2(this.ballPos.x - p.x, this.ballPos.z - p.z);
               const diveSpd = THREE.MathUtils.clamp(
@@ -8296,8 +8398,8 @@ export class MatchEngine3D {
 
         const homeU = THREE.MathUtils.clamp(
           targetHomeX * attackDir + tacticShift,
-          -PITCH_HALF_X + 3.2,
-          PITCH_HALF_X - 2.6
+          -this.pitchHalfX + 3.2,
+          this.pitchHalfX - 2.6
         );
         const ballU = this.ballPos.x * attackDir;
         const isDefender = homeU < -7;
@@ -8316,10 +8418,10 @@ export class MatchEngine3D {
           this.ballPos.y <= 2.45 &&
           distBall < 1.72
         ) {
-          const nearAttBox = (p.x - attackDir * PITCH_HALF_X) * attackDir > -14.5 && Math.abs(p.z) < 9.5;
-          const nearDefBox = (p.x + attackDir * PITCH_HALF_X) * attackDir < 11.5 && Math.abs(p.z) < 10.5;
+          const nearAttBox = (p.x - attackDir * this.pitchHalfX) * attackDir > -14.5 && Math.abs(p.z) < 9.5;
+          const nearDefBox = (p.x + attackDir * this.pitchHalfX) * attackDir < 11.5 && Math.abs(p.z) < 10.5;
           if (nearAttBox && (myTeamHasBall || this.lastTouchTeam === p.team || Math.random() < 0.7)) {
-            const goalX = attackDir * PITCH_HALF_X;
+            const goalX = attackDir * this.pitchHalfX;
             const aimZ = (Math.random() - 0.5) * 3.8;
             const sdx = goalX - this.ballPos.x;
             const sdz = aimZ - this.ballPos.z;
@@ -8329,7 +8431,7 @@ export class MatchEngine3D {
             this.kickBall(p, (sdx / sd) * spd, 0.75, (sdz / sd) * spd, 0.9, 'header');
             if (p.team === 'home') {
               this.homeShots++;
-              if (Math.abs(aimZ) <= GOAL_HALF_Z) this.homeShotsOnTarget++;
+              if (Math.abs(aimZ) <= this.goalHalfZ) this.homeShotsOnTarget++;
               const st = this.playerStatsMap.get(p.id);
               if (st) st.shots++;
               this.lastShotTimestamp = performance.now();
@@ -8341,7 +8443,7 @@ export class MatchEngine3D {
               matchAudio.speakCommentary(this.commentary, false, 'shot');
             } else {
               this.awayShots++;
-              if (Math.abs(aimZ) <= GOAL_HALF_Z) this.awayShotsOnTarget++;
+              if (Math.abs(aimZ) <= this.goalHalfZ) this.awayShotsOnTarget++;
             }
           } else if (nearDefBox && this.lastTouchTeam !== p.team && Math.random() < 0.65) {
             const clearZ = Math.sign(p.z || 1) * 7.0;
@@ -8367,24 +8469,24 @@ export class MatchEngine3D {
                   : 0.92 + Math.random() * 0.62;
           }
 
-          destX = attackDir * (PITCH_HALF_X - 2.4);
+          destX = attackDir * (this.pitchHalfX - 2.4);
           destZ = THREE.MathUtils.clamp(p.z * 0.42, -5.8, 5.8);
           const nearOpp = this.findNearestOpponentInfo(p.x, p.z, p.team);
           if (nearOpp.player && nearOpp.dist < 4.5 && (nearOpp.player.x - p.x) * attackDir > -0.6) {
             const evadeSign = p.z >= nearOpp.player.z ? 1 : -1;
             destZ = THREE.MathUtils.clamp(
               nearOpp.player.z + evadeSign * 3.8,
-              -PITCH_HALF_Z + 2.4,
-              PITCH_HALF_Z - 2.4
+              -this.pitchHalfZ + 2.4,
+              this.pitchHalfZ - 2.4
             );
           }
           maxSpdMult = p.aiHoldTimer > 0 ? 0.76 : 0.84;
 
           const underUrgentPressure = nearOpp.dist < 2.35;
           if (allowAiAction && p.touchCooldown <= 0 && this.ballPos.y < 1.25 && (p.aiHoldTimer <= 0 || underUrgentPressure)) {
-            const distGoal = Math.hypot(p.x - attackDir * PITCH_HALF_X, p.z);
+            const distGoal = Math.hypot(p.x - attackDir * this.pitchHalfX, p.z);
             const isWingCrossZone =
-              Math.abs(p.z) > 7.4 && (p.x - attackDir * PITCH_HALF_X) * attackDir > -13.0;
+              Math.abs(p.z) > 7.4 && (p.x - attackDir * this.pitchHalfX) * attackDir > -13.0;
             if (distGoal < 16.0 && Math.abs(p.z) < 10.5) {
               this.performAiShot(p);
             } else if (isWingCrossZone && Math.random() < 0.54) {
@@ -8472,18 +8574,18 @@ export class MatchEngine3D {
                   : 0;
               destX = THREE.MathUtils.clamp(
                 this.ballPos.x + this.ballVel.x * tRay,
-                -PITCH_HALF_X + 0.8,
-                PITCH_HALF_X - 0.8
+                -this.pitchHalfX + 0.8,
+                this.pitchHalfX - 0.8
               );
               destZ = THREE.MathUtils.clamp(
                 this.ballPos.z + this.ballVel.z * tRay,
-                -PITCH_HALF_Z + 0.8,
-                PITCH_HALF_Z - 0.8
+                -this.pitchHalfZ + 0.8,
+                this.pitchHalfZ - 0.8
               );
             }
             // Jockey slightly goal-side when closing down an opponent carrier so defender doesn't overrun
             if (!myTeamHasBall && activeOwner && distBall < 2.6) {
-              destX = THREE.MathUtils.clamp(destX - attackDir * 0.36, -PITCH_HALF_X + 0.8, PITCH_HALF_X - 0.8);
+              destX = THREE.MathUtils.clamp(destX - attackDir * 0.36, -this.pitchHalfX + 0.8, this.pitchHalfX - 0.8);
             }
             maxSpdMult = isPassReceiver
               ? 0.96
@@ -8525,14 +8627,14 @@ export class MatchEngine3D {
             let targetZ = targetHomeZ * 0.84 + this.ballPos.z * 0.24;
             if (isAttacker) {
               if (isWideCrossPos) {
-                targetU = PITCH_HALF_X - 5.2;
+                targetU = this.pitchHalfX - 5.2;
                 targetZ = p.slotIndex % 2 === 0 ? -carrierZSign * 2.8 : carrierZSign * 1.5;
               } else {
                 // Diagonal runs in behind into open half-spaces
                 targetU = THREE.MathUtils.clamp(
                   Math.max(homeU + 5.6, ballU + 6.0),
                   -2.0,
-                  PITCH_HALF_X - 2.0
+                  this.pitchHalfX - 2.0
                 );
                 if (Math.abs(targetHomeZ) > 3.5) {
                   targetZ = targetHomeZ * 0.92;
@@ -8545,25 +8647,25 @@ export class MatchEngine3D {
               targetU = THREE.MathUtils.clamp(
                 Math.max(homeU + 3.6, ballU - 3.4),
                 -11.0,
-                PITCH_HALF_X - 4.8
+                this.pitchHalfX - 4.8
               );
               targetZ = THREE.MathUtils.clamp(
                 this.ballPos.z - carrierZSign * 5.2,
-                -PITCH_HALF_Z + 2.4,
-                PITCH_HALF_Z - 2.4
+                -this.pitchHalfZ + 2.4,
+                this.pitchHalfZ - 2.4
               );
             } else {
               targetU = THREE.MathUtils.clamp(
                 Math.max(homeU + 3.2, ballU - 11.2),
-                -PITCH_HALF_X + 5.0,
+                -this.pitchHalfX + 5.0,
                 4.5
               );
             }
             destX = targetU * attackDir;
             destZ = THREE.MathUtils.clamp(
               targetZ,
-              -PITCH_HALF_Z + 2.2,
-              PITCH_HALF_Z - 2.2
+              -this.pitchHalfZ + 2.2,
+              this.pitchHalfZ - 2.2
             );
 
             // Prevent crowding the ball carrier — peel into open half-space/wing
@@ -8572,8 +8674,8 @@ export class MatchEngine3D {
               const pushSign = destZ >= this.ballPos.z ? 1 : -1;
               destZ = THREE.MathUtils.clamp(
                 this.ballPos.z + pushSign * 5.4,
-                -PITCH_HALF_Z + 2.2,
-                PITCH_HALF_Z - 2.2
+                -this.pitchHalfZ + 2.2,
+                this.pitchHalfZ - 2.2
               );
             }
 
@@ -8582,7 +8684,7 @@ export class MatchEngine3D {
               let bestOpenZ = destZ;
               let bestOpenScore = -Infinity;
               for (const zShift of [0, -3.4, 3.4]) {
-                const candZ = THREE.MathUtils.clamp(destZ + zShift, -PITCH_HALF_Z + 2.2, PITCH_HALF_Z - 2.2);
+                const candZ = THREE.MathUtils.clamp(destZ + zShift, -this.pitchHalfZ + 2.2, this.pitchHalfZ - 2.2);
                 const oppDist = this.findNearestOpponentInfo(destX, candZ, p.team).dist;
                 const clear = !this.isPointPassLaneBlocked(this.ballPos.x, this.ballPos.z, destX, candZ, p.team);
                 const candScore = (clear ? 4.0 : 0) + Math.min(oppDist, 6.0) - Math.abs(zShift) * 0.22;
@@ -8603,27 +8705,27 @@ export class MatchEngine3D {
             if (isCover) {
               const coverU = THREE.MathUtils.clamp(
                 ballU - 3.8,
-                -PITCH_HALF_X + 3.5,
-                PITCH_HALF_X - 4.0
+                -this.pitchHalfX + 3.5,
+                this.pitchHalfX - 4.0
               );
               destX = coverU * attackDir;
               destZ = THREE.MathUtils.clamp(
                 this.ballPos.z * 0.54,
-                -PITCH_HALF_Z + 2.6,
-                PITCH_HALF_Z - 2.6
+                -this.pitchHalfZ + 2.6,
+                this.pitchHalfZ - 2.6
               );
               maxSpdMult = p.x * attackDir > ballU ? 0.86 : 0.80;
             } else if (isDefender) {
               // Goal-side between ball/threat and own goal
               let defU = THREE.MathUtils.clamp(
                 Math.min(homeU + ballU * 0.45, ballU - 2.4),
-                -PITCH_HALF_X + 3.0,
+                -this.pitchHalfX + 3.0,
                 -1.2
               );
               let defZ = THREE.MathUtils.clamp(
                 targetHomeZ * 0.52 + this.ballPos.z * 0.48,
-                -PITCH_HALF_Z + 2.4,
-                PITCH_HALF_Z - 2.4
+                -this.pitchHalfZ + 2.4,
+                this.pitchHalfZ - 2.4
               );
               // Track nearest dangerous opponent attacker in defensive half goal-side
               for (const opp of this.players) {
@@ -8632,7 +8734,7 @@ export class MatchEngine3D {
                 if (oppU < 2.0 && Math.abs(opp.z - targetHomeZ) < 8.5) {
                   defU = THREE.MathUtils.clamp(
                     Math.min(defU, oppU - 1.7),
-                    -PITCH_HALF_X + 2.8,
+                    -this.pitchHalfX + 2.8,
                     -1.2
                   );
                   defZ = THREE.MathUtils.lerp(defZ, opp.z * 0.90, 0.35);
@@ -8646,14 +8748,14 @@ export class MatchEngine3D {
               // Compact midfield block behind/around ball
               const midU = THREE.MathUtils.clamp(
                 homeU + ballU * 0.48 - 2.2,
-                -PITCH_HALF_X + 6.5,
+                -this.pitchHalfX + 6.5,
                 Math.max(1.0, ballU - 1.4)
               );
               destX = midU * attackDir;
               destZ = THREE.MathUtils.clamp(
                 targetHomeZ * 0.64 + this.ballPos.z * 0.36,
-                -PITCH_HALF_Z + 2.2,
-                PITCH_HALF_Z - 2.2
+                -this.pitchHalfZ + 2.2,
+                this.pitchHalfZ - 2.2
               );
               maxSpdMult = 0.74;
             } else {
@@ -8661,13 +8763,13 @@ export class MatchEngine3D {
               const attU = THREE.MathUtils.clamp(
                 homeU * 0.50 + ballU * 0.46,
                 -5.5,
-                Math.min(PITCH_HALF_X - 4.0, ballU + 4.5)
+                Math.min(this.pitchHalfX - 4.0, ballU + 4.5)
               );
               destX = attU * attackDir;
               destZ = THREE.MathUtils.clamp(
                 targetHomeZ * 0.72 + this.ballPos.z * 0.25,
-                -PITCH_HALF_Z + 2.2,
-                PITCH_HALF_Z - 2.2
+                -this.pitchHalfZ + 2.2,
+                this.pitchHalfZ - 2.2
               );
               maxSpdMult = 0.72;
             }
@@ -8724,10 +8826,12 @@ export class MatchEngine3D {
           velRate = (isHumanControlled && isDribblingBall ? 8.2 : 6.5) + agilityBonus;
         }
       }
-      p.vx = THREE.MathUtils.damp(p.vx, targetVx, velRate, dt);
-      p.vz = THREE.MathUtils.damp(p.vz, targetVz, velRate, dt);
-      p.x = THREE.MathUtils.clamp(p.x + p.vx * dt, -PITCH_HALF_X - 1.5, PITCH_HALF_X + 1.5);
-      p.z = THREE.MathUtils.clamp(p.z + p.vz * dt, -PITCH_HALF_Z - 1.5, PITCH_HALF_Z + 1.5);
+      const accelScale = this.modeProfile.playerAccelMul;
+      p.vx = THREE.MathUtils.damp(p.vx, targetVx, velRate * accelScale, dt);
+      p.vz = THREE.MathUtils.damp(p.vz, targetVz, velRate * accelScale, dt);
+      const pPad = this.modeProfile.hasBoarding ? -0.35 : 1.5;
+      p.x = THREE.MathUtils.clamp(p.x + p.vx * dt, -this.pitchHalfX - pPad, this.pitchHalfX + pPad);
+      p.z = THREE.MathUtils.clamp(p.z + p.vz * dt, -this.pitchHalfZ - pPad, this.pitchHalfZ + pPad);
 
       if (this.kickoffAwaitingTouch && !p.isGK && p.team !== this.kickoffTeam) {
         const oppAtkDir = this.getAttackDir(p.team);
@@ -8739,7 +8843,7 @@ export class MatchEngine3D {
           p.x = ownHalfLimit;
           if (p.vx < 0) p.vx = 0;
         }
-        const minLiveR = PITCH_DIMS.centerCircleR + 0.25;
+        const minLiveR = this.modeProfile.centerCircleR + 0.25;
         const dc = Math.hypot(p.x, p.z);
         if (dc < minLiveR) {
           const nx = dc > 0.05 ? p.x / dc : -oppAtkDir;
@@ -9269,7 +9373,7 @@ export class MatchEngine3D {
       _spinCross.crossVectors(this.ballSpin, this.ballVel);
       this.ballVel.addScaledVector(_spinCross, 0.042 * dt);
     }
-    this.ballVel.y -= 18.5 * dt;
+    this.ballVel.y -= this.modeProfile.gravity * dt;
     this.ballPos.addScaledVector(this.ballVel, dt);
 
     if (this.ballVel.lengthSq() > 260 && Math.random() < 0.24) {
@@ -9279,16 +9383,16 @@ export class MatchEngine3D {
     if (this.ballPos.y <= BALL_RADIUS) {
       this.ballPos.y = BALL_RADIUS;
       if (this.ballVel.y < -1.8) {
-        this.ballVel.y = -this.ballVel.y * 0.45;
-        // Spin grabs the turf slightly on bounce
+        this.ballVel.y = -this.ballVel.y * this.modeProfile.ballBounce;
+        // Spin grabs the surface slightly on bounce
         this.ballVel.x += this.ballSpin.z * 0.035;
         this.ballVel.z -= this.ballSpin.x * 0.035;
       } else {
         this.ballVel.y = 0;
       }
-      this.ballVel.x *= Math.pow(0.46, dt);
-      this.ballVel.z *= Math.pow(0.46, dt);
-      this.ballSpin.multiplyScalar(Math.pow(0.45, dt));
+      this.ballVel.x *= Math.pow(this.modeProfile.groundDrag, dt);
+      this.ballVel.z *= Math.pow(this.modeProfile.groundDrag, dt);
+      this.ballSpin.multiplyScalar(Math.pow(this.modeProfile.spinGroundDrag, dt));
     } else {
       this.ballVel.x *= Math.pow(0.86, dt);
       this.ballVel.z *= Math.pow(0.86, dt);
@@ -9309,13 +9413,13 @@ export class MatchEngine3D {
       this.ballQuat.premultiply(_rollQuat).normalize();
     }
 
-    const inGoalMouthZ = Math.abs(this.ballPos.z) < GOAL_HALF_Z - 0.15;
-    const underCrossbar = this.ballPos.y < GOAL_HEIGHT;
+    const inGoalMouthZ = Math.abs(this.ballPos.z) < this.goalHalfZ - 0.15;
+    const underCrossbar = this.ballPos.y < this.goalHeight;
 
-    for (const gx of [-PITCH_HALF_X, PITCH_HALF_X]) {
-      for (const gz of [-GOAL_HALF_Z, GOAL_HALF_Z]) {
+    for (const gx of [-this.pitchHalfX, this.pitchHalfX]) {
+      for (const gz of [-this.goalHalfZ, this.goalHalfZ]) {
         const pd = Math.hypot(this.ballPos.x - gx, this.ballPos.z - gz);
-        if (pd < BALL_RADIUS + 0.12 && this.ballPos.y < GOAL_HEIGHT + 0.1) {
+        if (pd < BALL_RADIUS + 0.12 && this.ballPos.y < this.goalHeight + 0.1) {
           this.ballVel.x *= -0.7;
           this.ballVel.z *= -0.7;
           this.ballPos.x = gx + (gx > 0 ? -0.45 : 0.45);
@@ -9344,7 +9448,48 @@ export class MatchEngine3D {
       }
     }
 
-    if (this.ballPos.x > PITCH_HALF_X + BALL_RADIUS * 0.4) {
+    if (this.modeProfile.hasBoarding) {
+      // Zaalvoetbal boarding: continuous rebound play on sidelines & around goal frames
+      const e = this.modeProfile.boardingRestitution;
+      if (Math.abs(this.ballPos.z) > this.pitchHalfZ - BALL_RADIUS) {
+        const signZ = Math.sign(this.ballPos.z) || 1;
+        this.ballPos.z = signZ * (this.pitchHalfZ - BALL_RADIUS - 0.02);
+        const impactSpd = Math.abs(this.ballVel.z);
+        if (impactSpd > 0.35) {
+          this.ballVel.z = -this.ballVel.z * e;
+          this.ballVel.x *= 0.94;
+          if (impactSpd > 1.8) {
+            matchAudio.playBoardingBounce(THREE.MathUtils.clamp(impactSpd / 18, 0.25, 1.0));
+            this.spawnDust(this.ballPos.x, this.ballPos.y, signZ * this.pitchHalfZ, 3, 1.6);
+            if (impactSpd > 9) this.cameraShake = Math.max(this.cameraShake, 0.08);
+          }
+        } else {
+          this.ballVel.z = 0;
+        }
+      }
+      if (this.ballPos.x > this.pitchHalfX + BALL_RADIUS * 0.4 && inGoalMouthZ && underCrossbar) {
+        const attackingTeam: 'home' | 'away' = this.getAttackDir('home') === 1 ? 'home' : 'away';
+        this.handleGoalScored(attackingTeam);
+      } else if (this.ballPos.x < -this.pitchHalfX - BALL_RADIUS * 0.4 && inGoalMouthZ && underCrossbar) {
+        const attackingTeam: 'home' | 'away' = this.getAttackDir('home') === 1 ? 'away' : 'home';
+        this.handleGoalScored(attackingTeam);
+      } else if (Math.abs(this.ballPos.x) > this.pitchHalfX - BALL_RADIUS && (!inGoalMouthZ || !underCrossbar)) {
+        const signX = Math.sign(this.ballPos.x) || 1;
+        this.ballPos.x = signX * (this.pitchHalfX - BALL_RADIUS - 0.02);
+        const impactSpd = Math.abs(this.ballVel.x);
+        if (impactSpd > 0.35) {
+          this.ballVel.x = -this.ballVel.x * e;
+          this.ballVel.z *= 0.94;
+          if (impactSpd > 1.8) {
+            matchAudio.playBoardingBounce(THREE.MathUtils.clamp(impactSpd / 18, 0.25, 1.0));
+            this.spawnDust(signX * this.pitchHalfX, this.ballPos.y, this.ballPos.z, 3, 1.6);
+            if (impactSpd > 9) this.cameraShake = Math.max(this.cameraShake, 0.1);
+          }
+        } else {
+          this.ballVel.x = 0;
+        }
+      }
+    } else if (this.ballPos.x > this.pitchHalfX + BALL_RADIUS * 0.4) {
       const defendingTeam: 'home' | 'away' = this.getAttackDir('home') === 1 ? 'away' : 'home';
       const attackingTeam: 'home' | 'away' = defendingTeam === 'away' ? 'home' : 'away';
       if (inGoalMouthZ && underCrossbar) {
@@ -9360,8 +9505,8 @@ export class MatchEngine3D {
         this.pendingRestart = {
           kind: isCorner ? 'corner' : 'goalkick',
           team: restartTeam,
-          spotX: PITCH_HALF_X - 0.45,
-          spotZ: this.ballPos.z >= 0 ? PITCH_HALF_Z - 0.45 : -PITCH_HALF_Z + 0.45,
+          spotX: this.pitchHalfX - 0.45,
+          spotZ: this.ballPos.z >= 0 ? this.pitchHalfZ - 0.45 : -this.pitchHalfZ + 0.45,
           timer: 0.95,
         };
         matchAudio.playWhistle(false);
@@ -9396,7 +9541,7 @@ export class MatchEngine3D {
         }
         this.emitHud(true);
       }
-    } else if (this.ballPos.x < -PITCH_HALF_X - BALL_RADIUS * 0.4) {
+    } else if (this.ballPos.x < -this.pitchHalfX - BALL_RADIUS * 0.4) {
       const defendingTeam: 'home' | 'away' = this.getAttackDir('home') === 1 ? 'home' : 'away';
       const attackingTeam: 'home' | 'away' = defendingTeam === 'home' ? 'away' : 'home';
       if (inGoalMouthZ && underCrossbar) {
@@ -9412,8 +9557,8 @@ export class MatchEngine3D {
         this.pendingRestart = {
           kind: isCorner ? 'corner' : 'goalkick',
           team: restartTeam,
-          spotX: -PITCH_HALF_X + 0.45,
-          spotZ: this.ballPos.z >= 0 ? PITCH_HALF_Z - 0.45 : -PITCH_HALF_Z + 0.45,
+          spotX: -this.pitchHalfX + 0.45,
+          spotZ: this.ballPos.z >= 0 ? this.pitchHalfZ - 0.45 : -this.pitchHalfZ + 0.45,
           timer: 0.95,
         };
         matchAudio.playWhistle(false);
@@ -9448,7 +9593,7 @@ export class MatchEngine3D {
         }
         this.emitHud(true);
       }
-    } else if (Math.abs(this.ballPos.z) > PITCH_HALF_Z + BALL_RADIUS * 0.35 && !this.pendingRestart && this.outOfBoundsCooldown <= 0) {
+    } else if (Math.abs(this.ballPos.z) > this.pitchHalfZ + BALL_RADIUS * 0.35 && !this.pendingRestart && this.outOfBoundsCooldown <= 0) {
       const takerTeam = this.lastTouchTeam === 'home' ? 'away' : 'home';
       this.clearPendingCharges();
       this.advantageState = null;
@@ -9854,7 +9999,7 @@ export class MatchEngine3D {
       const spd = THREE.MathUtils.lerp(11.4, 14.8, norm);
       const tFlight = THREE.MathUtils.clamp(d / Math.max(8.5, spd * 0.90), 0.78, 1.65);
       const vy = THREE.MathUtils.clamp(
-        (1.58 - BALL_RADIUS + 0.5 * 18.5 * tFlight * tFlight) / tFlight,
+        (1.58 - BALL_RADIUS + 0.5 * this.modeProfile.gravity * tFlight * tFlight) / tFlight,
         4.2,
         14.6
       );
@@ -9865,7 +10010,7 @@ export class MatchEngine3D {
       _arcSpin.set((-_arcVel.z / hSpd) * 2.2, cornerCurl, (_arcVel.x / hSpd) * 2.2);
     } else {
       const attackDir = this.getAttackDir(myTeam);
-      const targetGoalX = attackDir * PITCH_HALF_X;
+      const targetGoalX = attackDir * this.pitchHalfX;
       const aimZ = hasStickAim
         ? THREE.MathUtils.clamp(aimZIn * 3.1, -3.1, 3.1)
         : (spotZ >= 0 ? -2.2 : 2.2);
@@ -9876,7 +10021,7 @@ export class MatchEngine3D {
       const tFlight = THREE.MathUtils.clamp(d / (spd * 0.92), 0.55, 1.45);
       const apexY = isLob ? 2.65 : 2.15;
       const vy = THREE.MathUtils.clamp(
-        (apexY - BALL_RADIUS + 0.5 * 18.5 * tFlight * tFlight) / tFlight,
+        (apexY - BALL_RADIUS + 0.5 * this.modeProfile.gravity * tFlight * tFlight) / tFlight,
         3.4,
         10.5
       );
@@ -9901,21 +10046,21 @@ export class MatchEngine3D {
           _arcCross.crossVectors(_arcSpin, _arcVel);
           _arcVel.addScaledVector(_arcCross, 0.042 * (simStep * 0.5));
         }
-        _arcVel.y -= 18.5 * (simStep * 0.5);
+        _arcVel.y -= this.modeProfile.gravity * (simStep * 0.5);
         _arcPos.addScaledVector(_arcVel, simStep * 0.5);
         _arcVel.x *= Math.pow(0.86, simStep * 0.5);
         _arcVel.z *= Math.pow(0.86, simStep * 0.5);
         _arcSpin.multiplyScalar(Math.pow(0.88, simStep * 0.5));
         if (_arcPos.y <= BALL_RADIUS && !landed) {
           landed = true;
-          landingX = THREE.MathUtils.clamp(_arcPos.x, -PITCH_HALF_X, PITCH_HALF_X);
-          landingZ = THREE.MathUtils.clamp(_arcPos.z, -PITCH_HALF_Z, PITCH_HALF_Z);
+          landingX = THREE.MathUtils.clamp(_arcPos.x, -this.pitchHalfX, this.pitchHalfX);
+          landingZ = THREE.MathUtils.clamp(_arcPos.z, -this.pitchHalfZ, this.pitchHalfZ);
         }
       }
 
       if (!landed) {
-        landingX = THREE.MathUtils.clamp(_arcPos.x, -PITCH_HALF_X, PITCH_HALF_X);
-        landingZ = THREE.MathUtils.clamp(_arcPos.z, -PITCH_HALF_Z, PITCH_HALF_Z);
+        landingX = THREE.MathUtils.clamp(_arcPos.x, -this.pitchHalfX, this.pitchHalfX);
+        landingZ = THREE.MathUtils.clamp(_arcPos.z, -this.pitchHalfZ, this.pitchHalfZ);
       }
 
       const frac = i / (ARC_POINTS - 1);
@@ -10051,7 +10196,7 @@ export class MatchEngine3D {
           _drawTmpCross.crossVectors(_drawTmpSpin, _drawTmpVel);
           _drawTmpVel.addScaledVector(_drawTmpCross, 0.042 * dtSub);
         }
-        _drawTmpVel.y -= 18.5 * dtSub;
+        _drawTmpVel.y -= this.modeProfile.gravity * dtSub;
         _drawTmpPos.addScaledVector(_drawTmpVel, dtSub);
         _drawTmpVel.x *= Math.pow(0.86, dtSub);
         _drawTmpVel.z *= Math.pow(0.86, dtSub);
@@ -10062,7 +10207,7 @@ export class MatchEngine3D {
             _drawTmpPos.y = BALL_RADIUS;
             if (_drawTmpVel.y < 0) _drawTmpVel.y = -_drawTmpVel.y * 0.55;
           }
-          if (_drawTmpPos.x * attackDir >= PITCH_HALF_X) {
+          if (_drawTmpPos.x * attackDir >= this.pitchHalfX) {
             stopped = true;
           }
         } else if (plan.isLob) {
@@ -10235,8 +10380,8 @@ export class MatchEngine3D {
         adjusted = true;
       }
 
-      camTarget.x = THREE.MathUtils.clamp(camTarget.x, -PITCH_HALF_X + 1.5, PITCH_HALF_X - 1.5);
-      camTarget.z = THREE.MathUtils.clamp(camTarget.z, -PITCH_HALF_Z + 1.5, PITCH_HALF_Z - 1.5);
+      camTarget.x = THREE.MathUtils.clamp(camTarget.x, -this.pitchHalfX + 1.5, this.pitchHalfX - 1.5);
+      camTarget.z = THREE.MathUtils.clamp(camTarget.z, -this.pitchHalfZ + 1.5, this.pitchHalfZ - 1.5);
       this.clampCameraInsideBowl(camPos);
 
       if (!adjusted) break;
@@ -10244,6 +10389,13 @@ export class MatchEngine3D {
   }
 
   private clampCameraInsideBowl(pos: THREE.Vector3): void {
+    if (this.matchMode === 'futsal') {
+      // Keep camera cleanly inside the Belgian sports hall (trusses/walls open on South side)
+      pos.x = THREE.MathUtils.clamp(pos.x, -22.5, 22.5);
+      pos.z = THREE.MathUtils.clamp(pos.z, -14.8, 24.0);
+      pos.y = THREE.MathUtils.clamp(pos.y, 2.0, 9.6);
+      return;
+    }
     // Keep camera strictly inside open stadium bowl:
     // - West/East stands & corner towers (±32.8 boards / ±33.5 roof / ±36.2 corners)
     // - North stand wall (-22.8) and South stand tiers (start +27.8, rising slope ~0.66)
@@ -10279,15 +10431,16 @@ export class MatchEngine3D {
       const i0 = Math.min(this.replayPlaybackFrames.length - 1, Math.max(0, Math.floor(this.replayIndex)));
       const frame = this.replayPlaybackFrames[i0] || this.replayPlaybackFrames[0];
       const goalSign = this.getAttackDir(this.goalCelebrationTeam || 'home');
-      const camX = goalSign * (PITCH_HALF_X - 8.2);
+      const isFutsalCam = this.matchMode === 'futsal';
+      const camX = goalSign * (this.pitchHalfX - (isFutsalCam ? 5.6 : 8.2));
       const rbx = Number.isFinite(frame?.ballX) ? frame.ballX : 0;
       const rby = Number.isFinite(frame?.ballY) ? frame.ballY : 0.85;
       const rbz = Number.isFinite(frame?.ballZ) ? frame.ballZ : 0;
-      _camPos.set(camX, 4.65, 15.2);
+      _camPos.set(camX, isFutsalCam ? 3.8 : 4.65, isFutsalCam ? 10.6 : 15.2);
       _camTarget.set(
-        THREE.MathUtils.clamp(rbx, -PITCH_HALF_X, PITCH_HALF_X),
+        THREE.MathUtils.clamp(rbx, -this.pitchHalfX, this.pitchHalfX),
         Math.max(0.85, rby),
-        THREE.MathUtils.clamp(rbz, -PITCH_HALF_Z * 0.7, PITCH_HALF_Z * 0.7)
+        THREE.MathUtils.clamp(rbz, -this.pitchHalfZ * 0.7, this.pitchHalfZ * 0.7)
       );
     } else if (this.goalResetTimer > 4.8 && this.goalResetTimer <= 9.4 && this.coachRig) {
       nextPhase = 'coach';
@@ -10304,43 +10457,53 @@ export class MatchEngine3D {
     } else if (this.goalResetTimer > 0 && this.goalCelebrationTeam) {
       nextPhase = 'scorer';
       const goalSign = this.getAttackDir(this.goalCelebrationTeam);
-      const goalX = goalSign * (PITCH_HALF_X - 3.0);
+      const goalX = goalSign * (this.pitchHalfX - 3.0);
       const focusX = this.goalResetTimer > 12.2 || !this.goalScorerPlayer
-        ? goalSign * (PITCH_HALF_X + 0.6)
+        ? goalSign * (this.pitchHalfX + 0.6)
         : this.goalScorerPlayer.x;
       const focusZ = this.goalResetTimer > 12.2 || !this.goalScorerPlayer
         ? this.ballPos.z * 0.5
         : this.goalScorerPlayer.z;
-      _camPos.set(goalX, 3.8, focusZ * 0.4 + 8.6);
+      _camPos.set(goalX, 3.8, focusZ * 0.4 + (this.matchMode === 'futsal' ? 6.4 : 8.6));
       _camTarget.set(focusX, 1.18, focusZ);
     } else if (this.introTimer > 0) {
       nextPhase = 'intro';
       const p = THREE.MathUtils.clamp(1 - this.introTimer / 6.5, 0, 1);
       const angle = THREE.MathUtils.lerp(-0.92, 0.0, p);
-      const radius = THREE.MathUtils.lerp(31.0, 20.5, p);
-      _camPos.set(
-        Math.sin(angle) * radius * 0.65,
-        THREE.MathUtils.lerp(18.5, isPortrait ? 14.5 : 11.2, p),
-        Math.cos(angle) * radius
-      );
+      if (this.matchMode === 'futsal') {
+        const radius = THREE.MathUtils.lerp(20.5, 14.2, p);
+        _camPos.set(
+          Math.sin(angle) * radius * 0.55,
+          THREE.MathUtils.lerp(8.8, isPortrait ? 8.2 : 7.4, p),
+          Math.cos(angle) * radius
+        );
+      } else {
+        const radius = THREE.MathUtils.lerp(31.0, 20.5, p);
+        _camPos.set(
+          Math.sin(angle) * radius * 0.65,
+          THREE.MathUtils.lerp(18.5, isPortrait ? 14.5 : 11.2, p),
+          Math.cos(angle) * radius
+        );
+      }
       _camTarget.set(0, 0.85, 0);
     } else if (this.penaltyShootout?.active) {
       nextPhase = 'penalty';
-      const spotX = PITCH_HALF_X - 9.15;
-      _camPos.set(spotX - 7.4, isPortrait ? 3.25 : 2.50, 1.10);
-      _camTarget.set(PITCH_HALF_X - 1.5, 1.15, 0);
+      const isFutsalPen = this.matchMode === 'futsal';
+      const spotX = this.pitchHalfX - (isFutsalPen ? 6.0 : 9.15);
+      _camPos.set(spotX - (isFutsalPen ? 5.6 : 7.4), isPortrait ? 3.25 : 2.50, 1.10);
+      _camTarget.set(this.pitchHalfX - 1.5, 1.15, 0);
       _penSpotPt.set(spotX, 0.6, 0);
-      _penGoalPt.set(PITCH_HALF_X, 1.5, 0);
+      _penGoalPt.set(this.pitchHalfX, 1.5, 0);
       this.ensurePointsInSafeFrustum([_penSpotPt, _penGoalPt], _camPos, _camTarget, 0.82, -0.58, 0.80);
     } else if (this.setPiece.type === 'corner') {
       const signX = this.setPiece.spotX >= 0 ? 1 : -1;
       const signZ = this.setPiece.spotZ >= 0 ? 1 : -1;
-      const boxTargetX = signX * (PITCH_HALF_X - 6.2);
+      const boxTargetX = signX * (this.pitchHalfX - 6.2);
       if (signZ > 0) {
         // High South TV angle framing bottom corner flag/taker and penalty box clear of stand risers & roof
         _camTarget.set(boxTargetX, 0.9, 7.6);
         _camPos.set(
-          signX * (PITCH_HALF_X - 11.8),
+          signX * (this.pitchHalfX - 11.8),
           isPortrait ? 18.4 : 16.2,
           isPortrait ? 33.0 : 30.8
         );
@@ -10348,7 +10511,7 @@ export class MatchEngine3D {
         // High South TV angle framing top corner flag/taker and penalty box
         _camTarget.set(boxTargetX, 0.9, -6.2);
         _camPos.set(
-          signX * (PITCH_HALF_X - 11.8),
+          signX * (this.pitchHalfX - 11.8),
           isPortrait ? 17.8 : 15.6,
           isPortrait ? 24.4 : 21.8
         );
@@ -10387,21 +10550,36 @@ export class MatchEngine3D {
     } else if (this.setPiece.type === 'freekick') {
       // Elevated, stable South-sideline TV camera showing ball, taker, wall, keeper & goal with zero obstacles
       const attackDir = this.getAttackDir(this.setPiece.team);
-      const targetGoalX = attackDir * PITCH_HALF_X;
-      const spotX = THREE.MathUtils.clamp(this.setPiece.spotX, -PITCH_HALF_X + 2.0, PITCH_HALF_X - 2.0);
-      const spotZ = THREE.MathUtils.clamp(this.setPiece.spotZ, -PITCH_HALF_Z + 1.5, PITCH_HALF_Z - 1.5);
-      const targetX = THREE.MathUtils.clamp(
-        THREE.MathUtils.lerp(spotX, targetGoalX, 0.38),
-        -22.5,
-        22.5
-      );
-      const targetZ = THREE.MathUtils.clamp(spotZ * 0.42, -9.5, 10.5);
-      _camTarget.set(targetX, 1.0, targetZ);
-      _camPos.set(
-        THREE.MathUtils.clamp(targetX * 0.88 - attackDir * 2.4, -28.0, 28.0),
-        isPortrait ? 16.6 : 14.6,
-        THREE.MathUtils.clamp(targetZ + (isPortrait ? 25.0 : 21.8), 18.5, 31.8)
-      );
+      const targetGoalX = attackDir * this.pitchHalfX;
+      const spotX = THREE.MathUtils.clamp(this.setPiece.spotX, -this.pitchHalfX + 2.0, this.pitchHalfX - 2.0);
+      const spotZ = THREE.MathUtils.clamp(this.setPiece.spotZ, -this.pitchHalfZ + 1.5, this.pitchHalfZ - 1.5);
+      if (this.matchMode === 'futsal') {
+        const targetX = THREE.MathUtils.clamp(
+          THREE.MathUtils.lerp(spotX, targetGoalX, 0.38),
+          -14.5,
+          14.5
+        );
+        const targetZ = THREE.MathUtils.clamp(spotZ * 0.42, -5.5, 5.5);
+        _camTarget.set(targetX, 1.0, targetZ);
+        _camPos.set(
+          THREE.MathUtils.clamp(targetX * 0.88 - attackDir * 1.8, -18.5, 18.5),
+          isPortrait ? 9.2 : 8.4,
+          THREE.MathUtils.clamp(targetZ + (isPortrait ? 17.5 : 15.2), 12.5, 22.0)
+        );
+      } else {
+        const targetX = THREE.MathUtils.clamp(
+          THREE.MathUtils.lerp(spotX, targetGoalX, 0.38),
+          -22.5,
+          22.5
+        );
+        const targetZ = THREE.MathUtils.clamp(spotZ * 0.42, -9.5, 10.5);
+        _camTarget.set(targetX, 1.0, targetZ);
+        _camPos.set(
+          THREE.MathUtils.clamp(targetX * 0.88 - attackDir * 2.4, -28.0, 28.0),
+          isPortrait ? 16.6 : 14.6,
+          THREE.MathUtils.clamp(targetZ + (isPortrait ? 25.0 : 21.8), 18.5, 31.8)
+        );
+      }
       _freeKickPt.set(targetGoalX, 1.3, 0);
       this.ensurePointsInSafeFrustum([_visBallPos, _freeKickPt], _camPos, _camTarget, 0.84, -0.58, 0.82);
     } else if (this.playStyle === 'draw3d') {
@@ -10424,7 +10602,7 @@ export class MatchEngine3D {
 
       const ax = camActor?.x ?? _visBallPos.x;
       const az = camActor?.z ?? _visBallPos.z;
-      const goalX = attackDir * PITCH_HALF_X;
+      const goalX = attackDir * this.pitchHalfX;
 
       const distBallSq = (_visBallPos.x - ax) ** 2 + (_visBallPos.z - az) ** 2;
       const distGoal = Math.hypot(goalX - ax, -az);
@@ -10463,8 +10641,8 @@ export class MatchEngine3D {
 
       const chaseBack = isPortrait ? 7.2 : 6.4;
       const ownGoalClearBoost =
-        ax * attackDir < -PITCH_HALF_X + 7.5
-          ? THREE.MathUtils.clamp((-PITCH_HALF_X + 7.5 - ax * attackDir) / 7.5, 0, 1) * 2.8
+        ax * attackDir < -this.pitchHalfX + 7.5
+          ? THREE.MathUtils.clamp((-this.pitchHalfX + 7.5 - ax * attackDir) / 7.5, 0, 1) * 2.8
           : 0;
       const chaseH = (isPortrait ? 4.1 : 3.35) + ownGoalClearBoost;
       const chasePosX = ax - fwdX * chaseBack;
@@ -10485,13 +10663,13 @@ export class MatchEngine3D {
       const drawPosZ = az - fwdZ * drawBack;
       const drawLookX = THREE.MathUtils.clamp(
         ax + fwdX * 12.2,
-        -PITCH_HALF_X + 2.0,
-        PITCH_HALF_X - 2.0
+        -this.pitchHalfX + 2.0,
+        this.pitchHalfX - 2.0
       );
       const drawLookZ = THREE.MathUtils.clamp(
         az + fwdZ * 12.2,
-        -PITCH_HALF_Z + 1.5,
-        PITCH_HALF_Z - 1.5
+        -this.pitchHalfZ + 1.5,
+        this.pitchHalfZ - 1.5
       );
 
       _camPos.set(
@@ -10522,11 +10700,21 @@ export class MatchEngine3D {
       this.camLookAhead.x = THREE.MathUtils.damp(this.camLookAhead.x, leadTargetX, 3.2, dt);
       this.camLookAhead.z = THREE.MathUtils.damp(this.camLookAhead.z, leadTargetZ, 3.2, dt);
 
-      const targetX = THREE.MathUtils.clamp(focusX * 0.84 + this.camLookAhead.x, -24.5, 24.5);
-      const targetZ = THREE.MathUtils.clamp(focusZ * 0.72 + this.camLookAhead.z, -10.5, 14.5);
+      const camScale = this.matchMode === 'futsal' ? 0.68 : 1.0;
+      const targetX = THREE.MathUtils.clamp(
+        focusX * 0.84 + this.camLookAhead.x,
+        -this.pitchHalfX + 4.0,
+        this.pitchHalfX - 4.0
+      );
+      const targetZ = THREE.MathUtils.clamp(
+        focusZ * 0.72 + this.camLookAhead.z,
+        -this.pitchHalfZ + 2.5,
+        this.pitchHalfZ - 1.5
+      );
       const ballSpeed = Math.hypot(this.ballVel.x, this.ballVel.z);
-      const inBoxZone = Math.abs(focusX) > 14.2 && Math.abs(focusZ) < 12.5;
-      const inMidfield = Math.abs(focusX) < 11.0;
+      const inBoxZone =
+        Math.abs(focusX) > this.pitchHalfX * 0.52 && Math.abs(focusZ) < this.pitchHalfZ * 0.68;
+      const inMidfield = Math.abs(focusX) < this.pitchHalfX * 0.36;
 
       let desiredZoom = 0;
       if (this.pendingRestart) {
@@ -10553,10 +10741,12 @@ export class MatchEngine3D {
         baseH = isPortrait ? 21.8 : 18.8;
         baseZ = isPortrait ? 30.2 : 27.2;
       }
+      baseH *= this.matchMode === 'futsal' ? 0.62 : 1.0;
+      baseZ *= camScale;
 
       const zoomScale = this.cameraMode === 'aerial' ? 0.55 : 1.0;
-      const camHeight = baseH + this.dynamicZoomSmooth * 2.4 * zoomScale;
-      const camZOffset = baseZ + this.dynamicZoomSmooth * 3.6 * zoomScale;
+      const camHeight = baseH + this.dynamicZoomSmooth * 2.4 * zoomScale * camScale;
+      const camZOffset = baseZ + this.dynamicZoomSmooth * 3.6 * zoomScale * camScale;
 
       _camTarget.set(targetX, 0.85, targetZ);
       _camPos.set(targetX * 0.90, camHeight, targetZ + camZOffset);
@@ -10730,15 +10920,15 @@ export class MatchEngine3D {
             };
 
     const radarEntities: RadarEntity[] = this.players.map((p) => ({
-      x: THREE.MathUtils.clamp(p.x / PITCH_HALF_X, -1, 1),
-      z: THREE.MathUtils.clamp(p.z / PITCH_HALF_Z, -1, 1),
+      x: THREE.MathUtils.clamp(p.x / this.pitchHalfX, -1, 1),
+      z: THREE.MathUtils.clamp(p.z / this.pitchHalfZ, -1, 1),
       team: p.team,
       isControlled: p === myPlayer,
       isPartner: isCoop && p === partnerPlayer,
     }));
     radarEntities.push({
-      x: THREE.MathUtils.clamp(this.ballPos.x / PITCH_HALF_X, -1, 1),
-      z: THREE.MathUtils.clamp(this.ballPos.z / PITCH_HALF_Z, -1, 1),
+      x: THREE.MathUtils.clamp(this.ballPos.x / this.pitchHalfX, -1, 1),
+      z: THREE.MathUtils.clamp(this.ballPos.z / this.pitchHalfZ, -1, 1),
       team: 'ball',
     });
 
@@ -10836,6 +11026,7 @@ export class MatchEngine3D {
       mpGuestLoaded: this.mpGuestLoaded,
       kickoffTeam: this.kickoffTeam,
       kickoffAwaitingTouch: this.kickoffAwaitingTouch,
+      matchMode: this.matchMode,
     });
   }
 

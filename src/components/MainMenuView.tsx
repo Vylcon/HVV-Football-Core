@@ -6,6 +6,7 @@ import { APP_VERSION } from '../version';
 import {
   AiDifficulty,
   FormationId,
+  MatchMode,
   OpponentTeam,
   PlayStyleMode,
   PlayerProfile,
@@ -23,6 +24,7 @@ interface MainMenuViewProps {
   selectedOpponentId: string;
   matchMinutes: number;
   difficulty: AiDifficulty;
+  matchMode: MatchMode;
   playStyle: PlayStyleMode;
   coinsBalance: number;
   seasonStats: PlayerSeasonStat[];
@@ -32,6 +34,7 @@ interface MainMenuViewProps {
   onSelectFormation: (formation: FormationId) => void;
   onSelectDuration: (seconds: number) => void;
   onSelectDifficulty: (difficulty: AiDifficulty) => void;
+  onSelectMatchMode: (mode: MatchMode) => void;
   onSelectPlayStyle: (mode: PlayStyleMode) => void;
   onStartFriendly: () => void;
   onOpenTournament: () => void;
@@ -48,6 +51,7 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
   selectedOpponentId,
   matchMinutes,
   difficulty,
+  matchMode,
   playStyle,
   coinsBalance,
   seasonStats,
@@ -57,6 +61,7 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
   onSelectFormation,
   onSelectDuration,
   onSelectDifficulty,
+  onSelectMatchMode,
   onSelectPlayStyle,
   onStartFriendly,
   onOpenTournament,
@@ -64,6 +69,7 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
   onOpenShop,
   onOpenMultiplayer,
 }) => {
+  const isFutsal = matchMode === 'futsal';
   const captain = squad.find((p) => p.id === captainId) || squad[0];
   const [showCaptainInfo, setShowCaptainInfo] = useState(false);
   const captainSeason = seasonStats.find((s) => s.playerId === captain.id);
@@ -75,6 +81,7 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
   const selectedOpponent: OpponentTeam =
     LIMBURG_OPPONENTS.find((o) => o.id === selectedOpponentId) || LIMBURG_OPPONENTS[0];
   const assignedStarters = assignStartersToFormation(starters, formation);
+  const benchPlayers = squad.filter((p) => !starterIds.includes(p.id));
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8 pb-24 md:pb-12">
@@ -89,7 +96,7 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
                 <span aria-hidden="true">·</span>
                 <span className="font-mono-num text-[#F4C430]">Stamnr. {HOUTHALEN_CLUB.stamnummer}</span>
                 <span aria-hidden="true">·</span>
-                <span>{HOUTHALEN_CLUB.stadium} 8v8</span>
+                <span>{isFutsal ? 'Sporthal Houthalen 5v5' : `${HOUTHALEN_CLUB.stadium} 8v8`}</span>
               </div>
               <span
                 data-testid="app-version"
@@ -100,12 +107,48 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
             </div>
 
             <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-[1.02] max-w-2xl text-balance">
-              U12 Championship 8 tegen 8
+              {isFutsal ? 'Zaalvoetbal 5 tegen 5' : 'U12 Championship 8 tegen 8'}
             </h1>
 
             <p className="text-sm sm:text-base text-slate-300 max-w-xl leading-relaxed">
-              Kies jouw kapitein uit de 14-koppige selectie, train je spelers in de Clubwinkel en strijd op het kunstgras van het Mijnstadion om de Beker van België U12.
+              {isFutsal
+                ? 'Snel parketspel in Sporthal Houthalen met houten boarding waar de bal tegen afkaatst, zware plofbal met minder stuit en flitsende passes.'
+                : 'Kies jouw kapitein uit de 14-koppige selectie, train je spelers in de Clubwinkel en strijd op het kunstgras van het Mijnstadion om de Beker van België U12.'}
             </p>
+          </div>
+
+          {/* Wedstrijdvorm Selector: Veldvoetbal 8v8 vs Zaalvoetbal 5v5 */}
+          <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#0B1018] border border-slate-800" role="group" aria-label="Wedstrijdvorm">
+            <button
+              type="button"
+              data-testid="mode-outdoor"
+              onClick={() => onSelectMatchMode('outdoor')}
+              className={`min-h-[46px] px-3 py-2 rounded-lg text-left transition-all flex flex-col justify-center ${
+                !isFutsal
+                  ? 'bg-[#00A859] text-white shadow-md'
+                  : 'text-slate-300 hover:bg-slate-800/70'
+              }`}
+            >
+              <span className="text-xs sm:text-sm font-bold leading-tight">Veldvoetbal 8v8</span>
+              <span className={`text-[10px] leading-tight mt-0.5 ${!isFutsal ? 'text-emerald-100' : 'text-slate-400'}`}>
+                Mijnstadion · Kunstgras &amp; zijlijnen
+              </span>
+            </button>
+            <button
+              type="button"
+              data-testid="mode-futsal"
+              onClick={() => onSelectMatchMode('futsal')}
+              className={`min-h-[46px] px-3 py-2 rounded-lg text-left transition-all flex flex-col justify-center ${
+                isFutsal
+                  ? 'bg-gradient-to-r from-[#C87D28] to-[#D99B26] text-slate-950 shadow-md'
+                  : 'text-slate-300 hover:bg-slate-800/70'
+              }`}
+            >
+              <span className="text-xs sm:text-sm font-bold leading-tight">Zaalvoetbal 5v5</span>
+              <span className={`text-[10px] leading-tight mt-0.5 ${isFutsal ? 'text-slate-900 font-medium' : 'text-slate-400'}`}>
+                Sporthal · Parket, boarding &amp; plofbal
+              </span>
+            </button>
           </div>
 
           {/* Match Setup Controls */}
@@ -163,17 +206,22 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
 
             <div>
               <label className="block text-xs font-medium text-slate-400 mb-1.5">
-                Formatie (8v8)
+                {isFutsal ? 'Formatie (5v5)' : 'Formatie (8v8)'}
               </label>
               <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0B1018] border border-slate-800">
-                {(['1-2-3-2', '1-3-2-2', '1-2-2-3'] as FormationId[]).map((f) => (
+                {(isFutsal
+                  ? (['1-2-1', '1-2-2', '1-3-1'] as FormationId[])
+                  : (['1-2-3-2', '1-3-2-2', '1-2-2-3'] as FormationId[])
+                ).map((f) => (
                   <button
                     key={f}
                     type="button"
                     onClick={() => onSelectFormation(f)}
                     className={`min-h-[36px] rounded-md font-mono-num text-xs font-semibold transition-colors whitespace-nowrap ${
                       formation === f
-                        ? 'bg-[#00A859] text-white'
+                        ? isFutsal
+                          ? 'bg-[#D99B26] text-slate-950 font-bold'
+                          : 'bg-[#00A859] text-white'
                         : 'text-slate-400 hover:text-white'
                     }`}
                   >
@@ -232,7 +280,7 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold">Klassiek 8v8</span>
+                  <span className="text-xs font-bold">{isFutsal ? 'Klassiek 5v5 Zaal' : 'Klassiek 8v8'}</span>
                   {playStyle === 'classic' && (
                     <span className="text-[10px] font-bold text-[#00A859]">Actief</span>
                   )}
@@ -517,7 +565,7 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
             <Users className="w-5 h-5 text-[#00A859]" />
             <div>
               <h2 className="font-display text-xl sm:text-2xl font-bold text-white">
-                Basisopstelling 8v8 ({formation})
+                {isFutsal ? `Basisopstelling 5v5 Zaal (${formation})` : `Basisopstelling 8v8 (${formation})`}
               </h2>
               <p className="text-xs text-slate-400">
                 Doelman: <span className="text-[#D4E830] font-semibold">{activeGoalie.name}</span>
@@ -558,11 +606,17 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
           {/* 2D Mini Tactical Pitch */}
-          <div className="lg:col-span-7 relative w-full aspect-[16/10] rounded-xl bg-gradient-to-r from-[#134E2A] via-[#176134] to-[#134E2A] border border-white/15 overflow-hidden">
+          <div
+            className={`lg:col-span-7 relative w-full aspect-[16/10] rounded-xl border overflow-hidden ${
+              isFutsal
+                ? 'bg-gradient-to-r from-[#7B4B24] via-[#A26835] to-[#7B4B24] border-amber-300/40'
+                : 'bg-gradient-to-r from-[#134E2A] via-[#176134] to-[#134E2A] border-white/15'
+            }`}
+          >
             {/* Pitch markings */}
-            <div className="absolute inset-3 border border-white/30 rounded-sm pointer-events-none" />
-            <div className="absolute top-3 bottom-3 left-1/2 w-px bg-white/30 pointer-events-none" />
-            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-16 h-16 rounded-full border border-white/30 pointer-events-none" />
+            <div className={`absolute inset-3 border rounded-sm pointer-events-none ${isFutsal ? 'border-white/55' : 'border-white/30'}`} />
+            <div className={`absolute top-3 bottom-3 left-1/2 w-px pointer-events-none ${isFutsal ? 'bg-white/55' : 'bg-white/30'}`} />
+            <div className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-16 h-16 rounded-full border pointer-events-none ${isFutsal ? 'border-white/55' : 'border-white/30'}`} />
 
             {assignedStarters.map(({ profile: p, slot, isGK }) => {
               const leftPct = ((slot.x + 1) / 2) * 86 + 7;
@@ -598,12 +652,10 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
           <div className="lg:col-span-5 space-y-3">
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
               <Shield className="w-4 h-4 text-[#F4C430]" />
-              <span>Wisselspelers op de bank (6)</span>
+              <span>Wisselspelers op de bank ({benchPlayers.length})</span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2.5">
-              {squad
-                .filter((p) => !starterIds.includes(p.id))
-                .map((sub) => (
+              {benchPlayers.map((sub) => (
                   <div
                     key={sub.id}
                     className="p-2.5 rounded-lg bg-[#0B1018] border border-slate-800 flex items-center justify-between gap-2"

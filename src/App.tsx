@@ -14,6 +14,7 @@ import { AwayMultiplayerLineup } from './engine/MatchEngine3D';
 import { multiplayerSession } from './services/multiplayerService';
 import {
   DEFAULT_CAPTAIN_ID,
+  DEFAULT_FUTSAL_STARTER_IDS,
   DEFAULT_STARTER_IDS,
   HOUTHALEN_U12_SQUAD,
   LIMBURG_OPPONENTS,
@@ -63,6 +64,7 @@ import {
   FormationId,
   LeaderboardEntry,
   LiveScoreboardState,
+  MatchMode,
   MultiplayerMode,
   MultiplayerRole,
   MultiplayerRoomState,
@@ -79,6 +81,7 @@ import {
 
 interface ActiveMatchConfig {
   mode: 'friendly' | 'tournament';
+  matchMode: MatchMode;
   playStyle: PlayStyleMode;
   opponent: OpponentTeam;
   stageLabel: string;
@@ -97,6 +100,15 @@ interface ActiveMatchConfig {
 
 const LOCAL_SQUAD_CONFIG_KEY = 'hvv_u12_squad_config_v3';
 const LOCAL_PLAY_STYLE_KEY = 'hvv_u12_play_style_v1';
+const LOCAL_MATCH_MODE_KEY = 'hvv_u12_match_mode_v1';
+
+function loadSavedMatchMode(): MatchMode {
+  try {
+    return localStorage.getItem(LOCAL_MATCH_MODE_KEY) === 'futsal' ? 'futsal' : 'outdoor';
+  } catch {
+    return 'outdoor';
+  }
+}
 
 function loadSavedPlayStyle(): PlayStyleMode {
   try {
@@ -178,6 +190,9 @@ export default function App() {
   const [selectedOpponentId, setSelectedOpponentId] = useState<string>(LIMBURG_OPPONENTS[0].id);
   const [matchDurationSeconds, setMatchDurationSeconds] = useState<number>(300);
   const [difficulty, setDifficulty] = useState<AiDifficulty>(() => loadSavedDifficulty());
+  const [matchMode, setMatchMode] = useState<MatchMode>(() => loadSavedMatchMode());
+  const [futsalFormation, setFutsalFormation] = useState<FormationId>('1-2-1');
+  const [futsalStarterIds, setFutsalStarterIds] = useState<string[]>(DEFAULT_FUTSAL_STARTER_IDS);
   const [playStyle, setPlayStyle] = useState<PlayStyleMode>(() => loadSavedPlayStyle());
   const [coinsBalance, setCoinsBalance] = useState<number>(() => loadCoinsBalance());
   const [shopState, setShopState] = useState<ShopState>(() => loadShopState());
@@ -321,6 +336,10 @@ export default function App() {
 
   const handleSelectFormation = (nextFormation: FormationId) => {
     matchAudio.playUiSelect();
+    if (nextFormation === '1-2-1' || nextFormation === '1-2-2' || nextFormation === '1-3-1') {
+      setFutsalFormation(nextFormation);
+      return;
+    }
     setFormation(nextFormation);
     persistSquadConfig(captainId, nextFormation, starterIds);
   };
@@ -403,6 +422,22 @@ export default function App() {
     matchAudio.playUiSelect();
     setDifficulty(nextDiff);
     saveDifficulty(nextDiff);
+  };
+
+  const handleSelectMatchMode = (nextMode: MatchMode) => {
+    matchAudio.unlock();
+    matchAudio.playUiSelect();
+    setMatchMode(nextMode);
+    try {
+      localStorage.setItem(LOCAL_MATCH_MODE_KEY, nextMode);
+    } catch {
+      // ignore storage errors
+    }
+    showToast(
+      nextMode === 'futsal'
+        ? 'Zaalvoetbal 5v5 gekozen: Sporthal Houthalen met boarding & plofbal!'
+        : 'Veldvoetbal 8v8 gekozen: Mijnstadion kunstgras.'
+    );
   };
 
   const handleSelectPlayStyle = (nextStyle: PlayStyleMode) => {
@@ -495,12 +530,35 @@ export default function App() {
     matchAudio.unlock();
     const opponent =
       LIMBURG_OPPONENTS.find((o) => o.id === selectedOpponentId) || LIMBURG_OPPONENTS[0];
+    const isFutsal = matchMode === 'futsal';
+    let homeStarterIds = starterIds;
+    let homeCaptainId = captainId;
+    if (isFutsal) {
+      homeStarterIds = [...futsalStarterIds];
+      if (!homeStarterIds.includes(captainId)) {
+        homeStarterIds[homeStarterIds.length - 1] = captainId;
+      }
+      if (homeStarterIds[0] === 'bram') {
+        const gkIdx = homeStarterIds.findIndex((id) => id === 'robin' || id === 'yahya');
+        if (gkIdx > 0) [homeStarterIds[0], homeStarterIds[gkIdx]] = [homeStarterIds[gkIdx], homeStarterIds[0]];
+        else homeStarterIds[0] = 'robin';
+      }
+      homeCaptainId = captainId;
+    }
     setActiveMatch({
       mode: 'friendly',
+      matchMode,
       playStyle,
       opponent,
-      stageLabel: playStyle === 'draw3d' ? '3D Lijn-Tactiek 8v8' : 'Vriendschappelijke 8v8',
+      stageLabel: isFutsal
+        ? 'Zaalvoetbal 5v5 · Sporthal Houthalen'
+        : playStyle === 'draw3d'
+          ? '3D Lijn-Tactiek 8v8'
+          : 'Vriendschappelijke 8v8',
       difficulty,
+      homeStarterIds,
+      homeCaptainId,
+      homeFormation: isFutsal ? futsalFormation : formation,
     });
   };
 
@@ -512,6 +570,7 @@ export default function App() {
     matchAudio.unlock();
     setActiveMatch({
       mode: 'tournament',
+      matchMode: 'outdoor',
       playStyle,
       opponent,
       stageLabel,
@@ -606,6 +665,7 @@ export default function App() {
 
       setActiveMatch({
         mode: 'friendly',
+        matchMode: 'outdoor',
         playStyle: 'classic',
         opponent: coopOpponent,
         stageLabel: `Co-Op Kamer ${room.roomCode}`,
@@ -644,6 +704,7 @@ export default function App() {
 
     setActiveMatch({
       mode: 'friendly',
+      matchMode: 'outdoor',
       playStyle: 'classic',
       opponent: awayOpponent,
       stageLabel: `1v1 Kamer ${room.roomCode}`,
@@ -685,6 +746,7 @@ export default function App() {
             opponent={activeMatch.opponent}
             matchDurationSeconds={activeMatch.durationSeconds || matchDurationSeconds}
             difficulty={activeMatch.difficulty}
+            matchMode={activeMatch.matchMode}
             mode={activeMatch.mode}
             playStyle={activeMatch.playStyle}
             stageLabel={activeMatch.stageLabel}
@@ -695,6 +757,11 @@ export default function App() {
             roomCode={activeMatch.roomCode || null}
             onUpdateLineup={(nextStarters, nextCap) => {
               if (activeMatch.multiplayerRole) return;
+              if (activeMatch.matchMode === 'futsal') {
+                setFutsalStarterIds(nextStarters.slice(0, 5));
+                setCaptainId(nextCap);
+                return;
+              }
               setStarterIds(nextStarters);
               setCaptainId(nextCap);
               persistSquadConfig(nextCap, formation, nextStarters);
@@ -726,20 +793,40 @@ export default function App() {
                 <MainMenuView
                   squad={hydratedSquad}
                   captainId={captainId}
-                  starterIds={starterIds}
-                  formation={formation}
+                  starterIds={matchMode === 'futsal' ? futsalStarterIds : starterIds}
+                  formation={matchMode === 'futsal' ? futsalFormation : formation}
                   selectedOpponentId={selectedOpponentId}
                   matchMinutes={matchDurationSeconds}
                   difficulty={difficulty}
+                  matchMode={matchMode}
                   playStyle={playStyle}
                   coinsBalance={coinsBalance}
                   seasonStats={playerSeasonStats}
                   onSelectCaptain={handleSelectCaptain}
-                  onSelectGoalkeeper={handleSelectGoalkeeper}
+                  onSelectGoalkeeper={(gkId) => {
+                    if (matchMode === 'futsal') {
+                      if (gkId === 'bram') {
+                        showToast('Bram is verdediger, geen doelman.');
+                        return;
+                      }
+                      setFutsalStarterIds((prev) => {
+                        const next = [...prev];
+                        const idx = next.indexOf(gkId);
+                        if (idx > 0) [next[0], next[idx]] = [next[idx], next[0]];
+                        else next[0] = gkId;
+                        return next;
+                      });
+                      const gkName = HOUTHALEN_U12_SQUAD.find((p) => p.id === gkId)?.name || gkId;
+                      showToast(`${gkName} gekozen als zaaldoelman (DM).`);
+                      return;
+                    }
+                    handleSelectGoalkeeper(gkId);
+                  }}
                   onSelectOpponent={setSelectedOpponentId}
                   onSelectFormation={handleSelectFormation}
                   onSelectDuration={setMatchDurationSeconds}
                   onSelectDifficulty={handleSelectDifficulty}
+                  onSelectMatchMode={handleSelectMatchMode}
                   onSelectPlayStyle={handleSelectPlayStyle}
                   onStartFriendly={handleStartFriendly}
                   onOpenTournament={() => setActiveTab('tournament')}
@@ -817,7 +904,7 @@ export default function App() {
             </main>
 
             <footer className="border-t border-white/5 py-3 px-4 pb-20 md:pb-4 text-center text-[11px] text-slate-500">
-              <span>Koninklijke Houthalen VV U12 · Mijnstadion 8v8 · Partner: </span>
+              <span>Koninklijke Houthalen VV U12 · Mijnstadion 8v8 &amp; Sporthal 5v5 · Partner: </span>
               <a
                 href="https://itnmore.be"
                 target="_blank"

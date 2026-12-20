@@ -27,6 +27,7 @@ import {
   AiDifficulty,
   FormationId,
   LiveScoreboardState,
+  MatchMode,
   MultiplayerMatchEvent,
   MultiplayerMode,
   MultiplayerRole,
@@ -47,6 +48,7 @@ interface MatchViewProps {
   opponent: OpponentTeam;
   matchDurationSeconds: number;
   difficulty?: AiDifficulty;
+  matchMode?: MatchMode;
   mode: 'friendly' | 'tournament';
   playStyle?: PlayStyleMode;
   stageLabel: string;
@@ -74,6 +76,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
   opponent,
   matchDurationSeconds,
   difficulty = 'normal',
+  matchMode = 'outdoor',
   mode,
   playStyle = 'classic',
   stageLabel,
@@ -106,7 +109,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
   const [contextLost, setContextLost] = useState(false);
   const [loadingReady, setLoadingReady] = useState(false);
   const [loadingProgress, setLoadingProgress] = useState(6);
-  const [loadingLabel, setLoadingLabel] = useState('Mijnstadion voorbereiden...');
+  const [loadingLabel, setLoadingLabel] = useState(
+    matchMode === 'futsal' ? 'Sporthal Houthalen voorbereiden...' : 'Mijnstadion voorbereiden...'
+  );
   const [muted, setMuted] = useState(matchAudio.isMuted());
   const [voiceOn, setVoiceOn] = useState(matchAudio.isVoiceEnabled());
   const [showTouchControls, setShowTouchControls] = useState(() => {
@@ -275,7 +280,10 @@ export const MatchView: React.FC<MatchViewProps> = ({
     coachMood: 'neutral',
     setPiece: { type: 'none', team: 'home', awaitingPlayer: false },
     advantageTeam: null,
-    commentary: 'Aftrap in het Mijnstadion · Houthalen VV U12 aan de bal!',
+    commentary:
+      matchMode === 'futsal'
+        ? 'Aftrap in Sporthal Houthalen · 5 tegen 5 met boarding op het parket!'
+        : 'Aftrap in het Mijnstadion · Houthalen VV U12 aan de bal!',
     radarEntities: [],
     homePossessionPct: 50,
     homeShots: 0,
@@ -366,6 +374,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
       opponent,
       totalMatchSeconds: matchDurationSeconds,
       difficulty,
+      matchMode,
       playStyle: effectivePlayStyle,
       startPaused: multiplayerRole === 'guest' ? false : initialPortrait,
       multiplayerRole,
@@ -1149,7 +1158,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
                   ? stageLabel
                   : multiplayerRole
                     ? `${multiplayerMode === 'coop' ? 'Co-Op' : '1v1'} Kamer ${roomCode || ''}`
-                    : 'Mijnstadion Matchday'}
+                    : matchMode === 'futsal'
+                      ? 'Sporthal Houthalen · 5v5 Zaal'
+                      : 'Mijnstadion Matchday'}
               </p>
               <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
                 {loadingReady && isMpWaiting
@@ -1586,6 +1597,11 @@ export const MatchView: React.FC<MatchViewProps> = ({
               </span>
               <span className="text-slate-500">·</span>
               <span className="text-slate-200">{stageLabel}</span>
+              {matchMode === 'futsal' && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/25 border border-amber-400/50 text-amber-200 font-bold uppercase tracking-wider text-[9px]">
+                  Zaal 5v5
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -1631,7 +1647,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
                   <ClubCrest size={28} />
                   <div>
                     <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#F4C430]">
-                      TV-Intro · Mijnstadion Live · {stageLabel}
+                      TV-Intro · {matchMode === 'futsal' ? 'Sporthal Houthalen Live' : 'Mijnstadion Live'} · {stageLabel}
                     </p>
                     <h2 className="font-display text-base sm:text-xl font-extrabold text-white leading-tight">
                       {HOUTHALEN_CLUB.shortName} vs {opponent.name}
