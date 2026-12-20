@@ -1416,19 +1416,53 @@ export const MatchView: React.FC<MatchViewProps> = ({
                     </span>
                   </div>
                 )}
-                {scoreboard.coachMood !== 'neutral' && (
-                  <div
-                    className={`px-2.5 py-0.5 rounded text-[10px] font-extrabold tracking-wide uppercase ${
-                      scoreboard.coachMood === 'happy'
-                        ? 'bg-[#00A859] text-white'
-                        : 'bg-slate-800 border border-red-400/60 text-red-200'
-                    }`}
-                  >
-                    {scoreboard.coachMood === 'happy'
-                      ? 'Trainer Marniq juicht!'
-                      : 'Trainer Marniq baalt...'}
-                  </div>
-                )}
+                {scoreboard.coachMood !== 'neutral' && (() => {
+                  const moodStyles: Record<
+                    Exclude<LiveScoreboardState['coachMood'], 'neutral'>,
+                    { cls: string; label: string }
+                  > = {
+                    happy: {
+                      cls: 'bg-[#00A859] border border-[#F4C430]/70 text-white',
+                      label: 'Marniq juicht!',
+                    },
+                    sad: {
+                      cls: 'bg-[#0F172A]/95 border border-sky-400/70 text-sky-200',
+                      label: 'Marniq baalt',
+                    },
+                    angry: {
+                      cls: 'bg-[#2B0F17]/95 border border-rose-500/80 text-rose-200',
+                      label: 'Marniq boos!',
+                    },
+                    point: {
+                      cls: 'bg-[#171B24]/95 border border-[#F4C430]/80 text-[#FFE066]',
+                      label: 'Marniq wijst aan',
+                    },
+                    clap: {
+                      cls: 'bg-[#0E241C]/95 border border-emerald-400/80 text-emerald-200',
+                      label: 'Marniq klapt',
+                    },
+                    tactic: {
+                      cls: 'bg-[#101828]/95 border border-sky-300/70 text-sky-100',
+                      label: 'Marniq tactiek',
+                    },
+                  };
+                  const cfg = moodStyles[scoreboard.coachMood];
+                  return (
+                    <div
+                      className={`px-2.5 py-0.5 rounded text-[10px] font-extrabold tracking-wide uppercase inline-flex items-center gap-1.5 ${cfg.cls}`}
+                    >
+                      <span>{cfg.label}</span>
+                      {scoreboard.coachCallout && (
+                        <>
+                          <span className="opacity-50">·</span>
+                          <span className="normal-case font-bold text-white/95 max-w-[190px] truncate">
+                            “{scoreboard.coachCallout}”
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
                 {scoreboard.advantageTeam !== null && scoreboard.status === 'playing' && !isCutsceneActive && (
                   <div className="px-2.5 py-0.5 rounded bg-sky-500/92 border border-white/40 text-[10px] font-extrabold tracking-wider uppercase text-white shadow">
                     VOORDEEL · {scoreboard.advantageTeam === 'home' ? 'HOU' : scoreboard.opponentShort}

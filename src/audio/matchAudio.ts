@@ -26,6 +26,7 @@ class MatchAudioEngine {
   private muted = false;
   private voiceEnabled = true;
   private lastSpokenAt = 0;
+  private lastCoachSpokenAt = 0;
   private noiseBuffer: AudioBuffer | null = null;
 
   private ttsCache = new Map<string, AudioBuffer>();
@@ -1009,6 +1010,51 @@ class MatchAudioEngine {
     const timeoutId = window.setTimeout(() => ctrl.abort(), 14000);
 
     void this.streamCommentaryAudio(ctx, spokenText, hype, cacheKey, reqSeq, ctrl, timeoutId, category);
+  }
+
+  public isVoiceBusy(): boolean {
+    const now = performance.now();
+    return now < this.voicePlayingUntil || this.activeVoiceAbort !== null;
+  }
+
+  /**
+   * Plays a short Flemish sideline encouragement from Trainer Marniq using the existing
+   * voice pipeline, strictly yielding to active/in-flight match commentary so voices never overlap.
+   */
+  public speakCoachEncouragement(text: string, urgent = false): void {
+    if (this.muted || !this.voiceEnabled || !text.trim() || typeof window === 'undefined') {
+      return;
+    }
+    const now = performance.now();
+    if (this.isVoiceBusy()) return;
+    if (!urgent && (now - this.lastCoachSpokenAt < 9000 || now - this.lastSpokenAt < 3800)) return;
+    if (urgent && now - this.lastCoachSpokenAt < 4500) return;
+    if (now < this.ttsBackoffUntil) return;
+
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') return;
+
+    this.lastCoachSpokenAt = now;
+    this.lastSpokenAt = now;
+    const reqSeq = ++this.voiceReqSeq;
+    const cleanText = text.trim();
+    const hype: 'peak' | 'high' | 'normal' = urgent ? 'high' : 'normal';
+    const cacheKey = `coach:${hype}:${cleanText}`;
+    const cachedBuf = this.ttsCache.get(cacheKey);
+    if (cachedBuf) {
+      this.activeVoiceCategory = null;
+      this.playDecodedCommentary(cachedBuf, hype);
+      return;
+    }
+
+    const ctrl = new AbortController();
+    this.activeVoiceAbort = ctrl;
+    this.inFlightStartAt = now;
+    this.inFlightText = cleanText;
+    this.inFlightCategory = null;
+    this.activeVoiceCategory = null;
+    const timeoutId = window.setTimeout(() => ctrl.abort(), 9000);
+    void this.streamCommentaryAudio(ctx, cleanText, hype, cacheKey, reqSeq, ctrl, timeoutId);
   }
 
   private async fallbackUnaryCommentary(

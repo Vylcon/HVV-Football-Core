@@ -192,7 +192,8 @@ export interface LiveScoreboardState {
   cameraMode: CameraPreset;
   isReplay: boolean;
   isCutscene: boolean;
-  coachMood: 'neutral' | 'happy' | 'sad';
+  coachMood: 'neutral' | 'happy' | 'sad' | 'angry' | 'point' | 'clap' | 'tactic';
+  coachCallout?: string;
   commentary: string;
   homePassStreak: number;
   comboCharged: boolean;
@@ -322,7 +323,9 @@ export interface MultiplayerSnapshot {
   aps?: number; // awayPassStreak (0..3 in 1v1)
   acc?: boolean; // awayComboCharged (1v1)
   mc?: number; // shared matchCoinsEarned
-  cm: 'neutral' | 'happy' | 'sad';
+  cm: 'neutral' | 'happy' | 'sad' | 'angry' | 'point' | 'clap' | 'tactic';
+  ccText?: string; // active Trainer Marniq speech bubble callout
+  cx?: number; // Trainer Marniq X position inside technical area
   com: string;
   hp: number; // home poss pct
   bx: number;

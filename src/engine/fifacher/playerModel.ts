@@ -458,9 +458,439 @@ function getSharedMaps(): SharedMaps {
   return SHARED_MAPS;
 }
 
-function makeKitTexture(spec: AthleteSpec, rng: () => number, size: number): THREE.CanvasTexture {
+export type CoachExpression = 'neutral' | 'happy' | 'sad' | 'angry' | 'point' | 'clap' | 'tactic';
+
+interface CoachFaceController {
+  tex: THREE.CanvasTexture;
+  setExpression: (expr: CoachExpression) => void;
+}
+
+function drawProceduralFace(
+  g: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  spec: AthleteSpec,
+  browRGB: string,
+  irisHex: string,
+  irisDark: string,
+  upperLipCol: string,
+  lowerLipCol: string,
+  expr: CoachExpression
+): void {
+  const px = (u: number) => u * W;
+  const py = (v: number) => (1 - v) * H;
+  const FMM_U = 552, FMM_V = 364;
+  const facV = (th: number) => UV_INSET + (1 - 2 * UV_INSET) * (1 - th / Math.PI);
+  const mmY = (th: number) => ((th - 1.605) * (FMM_V * (1 - 2 * UV_INSET))) / Math.PI;
+  const EYE_DX = 35.6;
+  const noseUnderY = mmY(1.94);
+  const [fu, fv] = cellUV(CELL.head, 0.5, facV(1.605));
+
+  g.save();
+  g.translate(px(fu), py(fv));
+  g.scale(((CELL.head[1] - CELL.head[0]) * W) / FMM_U, ((CELL.head[3] - CELL.head[2]) * H) / FMM_V);
+  g.lineJoin = 'round';
+
+  // Subtle forehead glow & emotion-aware cheek flush
+  const fhGrad = g.createRadialGradient(0, -34, 4, 0, -34, 42);
+  fhGrad.addColorStop(0, 'rgba(255,244,232,0.12)');
+  fhGrad.addColorStop(1, 'rgba(255,244,232,0)');
+  g.fillStyle = fhGrad;
+  g.beginPath(); g.arc(0, -34, 42, 0, TAU); g.fill();
+
+  const cheekAlpha = expr === 'angry' ? 0.28 : expr === 'happy' || expr === 'clap' ? 0.20 : 0.12;
+  const cheekColor = expr === 'angry' ? `rgba(215,58,48,${cheekAlpha})` : `rgba(205,92,82,${cheekAlpha})`;
+  for (const sd of [-1, 1] as const) {
+    const ck = g.createRadialGradient(sd * 42, 24, 3, sd * 42, 24, 24);
+    ck.addColorStop(0, cheekColor);
+    ck.addColorStop(1, 'rgba(205,92,82,0)');
+    g.fillStyle = ck;
+    g.beginPath(); g.arc(sd * 42, 24, 24, 0, TAU); g.fill();
+  }
+
+  // Adult 5-o'clock stubble shadow for Trainer Marniq & Referee
+  if (spec.isCoach || spec.isRef) {
+    const jawY = mmY(2.26);
+    const sb = g.createRadialGradient(0, jawY - 6, 12, 0, jawY - 2, 68);
+    sb.addColorStop(0, 'rgba(32,28,26,0.17)');
+    sb.addColorStop(0.65, 'rgba(32,28,26,0.12)');
+    sb.addColorStop(1, 'rgba(32,28,26,0)');
+    g.fillStyle = sb;
+    g.beginPath();
+    g.ellipse(0, jawY - 4, 66, 36, 0, 0, TAU);
+    g.fill();
+  }
+
+  // Nose bridge highlight + alar shadow + delicate nostrils
+  const noseTopY = mmY(1.62);
+  const noseTipY = mmY(1.88);
+  const noseBridge = g.createLinearGradient(0, noseTopY, 0, noseTipY);
+  noseBridge.addColorStop(0, 'rgba(255,248,240,0.03)');
+  noseBridge.addColorStop(0.65, 'rgba(255,248,240,0.16)');
+  noseBridge.addColorStop(1, 'rgba(255,248,240,0.06)');
+  g.fillStyle = noseBridge;
+  g.beginPath();
+  g.ellipse(0, (noseTopY + noseTipY) * 0.5, 5.2, (noseTipY - noseTopY) * 0.55, 0, 0, TAU);
+  g.fill();
+
+  g.fillStyle = 'rgba(48,24,18,0.22)';
+  g.beginPath();
+  g.ellipse(0, noseUnderY + 1.5, 13.5, 4.2, 0, 0, TAU);
+  g.fill();
+  for (const sd of [-1, 1] as const) {
+    g.fillStyle = 'rgba(38,16,12,0.42)';
+    g.beginPath();
+    g.ellipse(sd * 7.6, noseUnderY + 0.5, 3.4, 2.0, sd * 0.25, 0, TAU);
+    g.fill();
+  }
+
+  // Forehead furrow lines when angry or deeply focused
+  if (expr === 'angry' || expr === 'tactic') {
+    g.strokeStyle = expr === 'angry' ? 'rgba(62,24,18,0.45)' : 'rgba(62,24,18,0.24)';
+    g.lineWidth = expr === 'angry' ? 2.1 : 1.3;
+    g.beginPath();
+    g.moveTo(-18, -28);
+    g.quadraticCurveTo(0, -24, 18, -28);
+    g.stroke();
+    if (expr === 'angry') {
+      g.beginPath();
+      g.moveTo(-6, -21);
+      g.lineTo(-4, -10);
+      g.moveTo(6, -21);
+      g.lineTo(4, -10);
+      g.stroke();
+    }
+  }
+
+  // Layered realistic eyes + eyelid creases + expressive eyebrows
+  const eyeTopScale = expr === 'angry' ? -7.2 : expr === 'happy' || expr === 'point' ? -7.0 : expr === 'tactic' ? -4.2 : expr === 'sad' ? -4.6 : -6.0;
+  const eyeBotScale = expr === 'happy' || expr === 'clap' ? 2.4 : expr === 'angry' ? 6.0 : expr === 'tactic' ? 3.5 : 4.9;
+
+  for (const sd of [-1, 1] as const) {
+    g.save();
+    g.translate(sd * EYE_DX, 0);
+    g.scale(-sd, 1);
+
+    const orb = g.createRadialGradient(0, -1, 4, 0, -1, 22);
+    orb.addColorStop(0, 'rgba(42,20,14,0.16)');
+    orb.addColorStop(1, 'rgba(42,20,14,0)');
+    g.fillStyle = orb;
+    g.beginPath(); g.ellipse(0, -1, 22, 13, 0, 0, TAU); g.fill();
+
+    g.save();
+    g.beginPath();
+    g.moveTo(13.4, 1.0);
+    g.quadraticCurveTo(2.0, eyeTopScale, -13.6, -1.5);
+    g.quadraticCurveTo(-1.5, eyeBotScale, 13.4, 1.0);
+    g.closePath();
+    g.clip();
+
+    const scGrad = g.createLinearGradient(0, -7, 0, 5);
+    scGrad.addColorStop(0, '#969084');
+    scGrad.addColorStop(0.35, '#ddd8ce');
+    scGrad.addColorStop(1, '#c8c2b6');
+    g.fillStyle = scGrad;
+    g.fillRect(-16, -10, 32, 20);
+    g.fillStyle = 'rgba(186,98,92,0.42)';
+    g.beginPath(); g.arc(11.6, 0.8, 3.0, 0, TAU); g.fill();
+
+    const pupilR = expr === 'angry' ? 1.9 : expr === 'happy' ? 2.55 : 2.35;
+    g.fillStyle = irisDark;
+    g.beginPath(); g.arc(0.4, -0.2, 5.7, 0, TAU); g.fill();
+    g.fillStyle = irisHex;
+    g.beginPath(); g.arc(0.4, -0.2, 4.9, 0, TAU); g.fill();
+    g.fillStyle = '#0d0907';
+    g.beginPath(); g.arc(0.4, -0.2, pupilR, 0, TAU); g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.88)';
+    g.beginPath(); g.arc(-1.6, -2.1, 1.25, 0, TAU); g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.42)';
+    g.beginPath(); g.arc(2.0, 1.5, 0.7, 0, TAU); g.fill();
+    g.restore();
+
+    g.strokeStyle = 'rgba(28,16,12,0.68)';
+    g.lineWidth = 1.65;
+    g.beginPath();
+    g.moveTo(13.4, 1.0);
+    g.quadraticCurveTo(2.0, eyeTopScale - 0.1, -13.6, -1.5);
+    g.stroke();
+
+    g.strokeStyle = 'rgba(54,26,18,0.28)';
+    g.lineWidth = 1.1;
+    g.beginPath();
+    g.moveTo(12.2, -3.2);
+    g.quadraticCurveTo(1.5, eyeTopScale - 3.8, -13.2, -5.0);
+    g.stroke();
+
+    g.strokeStyle = 'rgba(72,38,28,0.24)';
+    g.lineWidth = 0.9;
+    g.beginPath();
+    g.moveTo(11.8, 2.0);
+    g.quadraticCurveTo(-1.0, eyeBotScale + 0.3, -12.0, -0.5);
+    g.stroke();
+
+    // Expressive eyebrow angle: +23.5 is inner (nose bridge), -19.5 is outer
+    let innerY = -12.6;
+    let midY = -18.2;
+    let outerY = -13.2;
+    let browW = 4.6;
+    if (expr === 'angry') {
+      innerY = -6.8;
+      midY = -12.8;
+      outerY = -18.0;
+      browW = 5.4;
+    } else if (expr === 'sad') {
+      innerY = -18.6;
+      midY = -15.4;
+      outerY = -9.6;
+    } else if (expr === 'happy') {
+      innerY = -16.8;
+      midY = -22.8;
+      outerY = -17.2;
+    } else if (expr === 'point') {
+      innerY = -10.8;
+      midY = -19.2;
+      outerY = -15.5;
+      browW = 5.0;
+    } else if (expr === 'clap') {
+      innerY = -14.8;
+      midY = -20.5;
+      outerY = -15.2;
+    } else if (expr === 'tactic') {
+      // Asymmetrical raised eyebrow for classic thinking coach look
+      innerY = sd === 1 ? -14.2 : -11.4;
+      midY = sd === 1 ? -21.8 : -16.2;
+      outerY = sd === 1 ? -16.2 : -12.8;
+    }
+
+    g.strokeStyle = `rgba(${browRGB},${expr === 'angry' ? 0.68 : 0.48})`;
+    g.lineWidth = browW;
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(23.5, innerY);
+    g.quadraticCurveTo(3.0, midY, -19.5, outerY);
+    g.stroke();
+
+    g.strokeStyle = `rgba(${browRGB},0.34)`;
+    g.lineWidth = 1.1;
+    for (let b = -18; b <= 20; b += 4.5) {
+      const t = (b + 19.5) / 43;
+      const arch = outerY + (innerY - outerY) * t - Math.sin(t * Math.PI) * 3.2;
+      g.beginPath();
+      g.moveTo(b, arch + 1.8);
+      g.lineTo(b - 3.0, arch - 2.1);
+      g.stroke();
+    }
+    g.restore();
+  }
+
+  // Sculpted philtrum + expressive mouth
+  const my = mmY(2.130);
+  g.fillStyle = 'rgba(42,18,14,0.14)';
+  g.fillRect(-3.6, noseUnderY + 3, 7.2, Math.max(4, my - noseUnderY - 6));
+
+  if (expr === 'happy') {
+    // Wide joyful open grin with bright teeth
+    g.fillStyle = '#3b1514';
+    g.beginPath();
+    g.moveTo(-26, my - 5.2);
+    g.quadraticCurveTo(0, my + 2.0, 26, my - 5.2);
+    g.quadraticCurveTo(21, my + 16.5, 0, my + 18.0);
+    g.quadraticCurveTo(-21, my + 16.5, -26, my - 5.2);
+    g.closePath();
+    g.fill();
+
+    g.fillStyle = '#f5f2eb';
+    g.beginPath();
+    g.moveTo(-21, my - 2.8);
+    g.quadraticCurveTo(0, my + 2.4, 21, my - 2.8);
+    g.lineTo(19, my + 4.8);
+    g.quadraticCurveTo(0, my + 8.0, -19, my + 4.8);
+    g.closePath();
+    g.fill();
+
+    g.strokeStyle = lowerLipCol;
+    g.lineWidth = 3.2;
+    g.beginPath();
+    g.moveTo(-25, my - 4.4);
+    g.quadraticCurveTo(0, my + 20.5, 25, my - 4.4);
+    g.stroke();
+    // Laugh creases
+    g.strokeStyle = 'rgba(65,30,22,0.28)';
+    g.lineWidth = 1.6;
+    for (const sd of [-1, 1] as const) {
+      g.beginPath();
+      g.moveTo(sd * 27, my - 9);
+      g.quadraticCurveTo(sd * 32, my - 1, sd * 29, my + 7);
+      g.stroke();
+    }
+  } else if (expr === 'angry') {
+    // Open shouting mouth
+    g.fillStyle = '#2d0e0e';
+    g.beginPath();
+    g.moveTo(-22, my + 5.5);
+    g.quadraticCurveTo(0, my - 9.5, 22, my + 5.5);
+    g.quadraticCurveTo(15, my + 15.8, 0, my + 16.2);
+    g.quadraticCurveTo(-15, my + 15.8, -22, my + 5.5);
+    g.closePath();
+    g.fill();
+
+    g.fillStyle = '#ebe6dc';
+    g.beginPath();
+    g.moveTo(-16, my + 0.5);
+    g.quadraticCurveTo(0, my - 5.5, 16, my + 0.5);
+    g.lineTo(15, my + 5.2);
+    g.quadraticCurveTo(0, my + 2.2, -15, my + 5.2);
+    g.closePath();
+    g.fill();
+
+    g.strokeStyle = upperLipCol;
+    g.lineWidth = 2.8;
+    g.beginPath();
+    g.moveTo(-22, my + 5.5);
+    g.quadraticCurveTo(0, my - 9.5, 22, my + 5.5);
+    g.stroke();
+  } else if (expr === 'sad') {
+    // Downturned disappointed frown
+    g.fillStyle = upperLipCol;
+    g.beginPath();
+    g.moveTo(-22, my + 6.0);
+    g.quadraticCurveTo(0, my - 7.0, 22, my + 6.0);
+    g.quadraticCurveTo(0, my - 1.5, -22, my + 6.0);
+    g.closePath();
+    g.fill();
+
+    g.fillStyle = lowerLipCol;
+    g.beginPath();
+    g.moveTo(-19, my + 6.2);
+    g.quadraticCurveTo(0, my + 1.5, 19, my + 6.2);
+    g.quadraticCurveTo(0, my - 1.0, -19, my + 6.2);
+    g.closePath();
+    g.fill();
+
+    g.strokeStyle = 'rgba(46,16,14,0.68)';
+    g.lineWidth = 2.1;
+    g.beginPath();
+    g.moveTo(-22, my + 6.4);
+    g.quadraticCurveTo(0, my - 5.5, 22, my + 6.4);
+    g.stroke();
+  } else if (expr === 'point') {
+    // Calling/coaching open mouth
+    g.fillStyle = '#331212';
+    g.beginPath();
+    g.ellipse(0, my + 4.5, 17.5, 8.8, 0, 0, TAU);
+    g.fill();
+    g.fillStyle = '#ede8df';
+    g.beginPath();
+    g.ellipse(0, my - 0.5, 11.5, 2.8, 0, 0, Math.PI);
+    g.fill();
+    g.strokeStyle = upperLipCol;
+    g.lineWidth = 2.4;
+    g.beginPath();
+    g.ellipse(0, my + 4.5, 17.5, 8.8, 0, 0, TAU);
+    g.stroke();
+  } else if (expr === 'clap') {
+    // Proud warm smile
+    g.fillStyle = upperLipCol;
+    g.beginPath();
+    g.moveTo(-23, my - 3.6);
+    g.quadraticCurveTo(0, my - 0.2, 23, my - 3.6);
+    g.quadraticCurveTo(0, my + 5.2, -23, my - 3.6);
+    g.closePath();
+    g.fill();
+    g.fillStyle = lowerLipCol;
+    g.beginPath();
+    g.moveTo(-20, my - 2.6);
+    g.quadraticCurveTo(0, my + 12.2, 20, my - 2.6);
+    g.quadraticCurveTo(0, my + 4.6, -20, my - 2.6);
+    g.closePath();
+    g.fill();
+    g.strokeStyle = 'rgba(46,16,14,0.62)';
+    g.lineWidth = 1.9;
+    g.beginPath();
+    g.moveTo(-24, my - 4.0);
+    g.quadraticCurveTo(0, my + 7.4, 24, my - 4.0);
+    g.stroke();
+  } else if (expr === 'tactic') {
+    // Thoughtful pursed asymmetric mouth
+    g.fillStyle = upperLipCol;
+    g.beginPath();
+    g.moveTo(-16, my + 1.5);
+    g.quadraticCurveTo(-2, my - 3.8, 17, my - 1.5);
+    g.quadraticCurveTo(0, my + 3.2, -16, my + 1.5);
+    g.closePath();
+    g.fill();
+    g.fillStyle = lowerLipCol;
+    g.beginPath();
+    g.moveTo(-14, my + 1.8);
+    g.quadraticCurveTo(2, my + 9.2, 16, my - 1.0);
+    g.quadraticCurveTo(0, my + 3.4, -14, my + 1.8);
+    g.closePath();
+    g.fill();
+    g.strokeStyle = 'rgba(46,16,14,0.64)';
+    g.lineWidth = 1.9;
+    g.beginPath();
+    g.moveTo(-17, my + 1.8);
+    g.quadraticCurveTo(1, my + 2.5, 17, my - 1.6);
+    g.stroke();
+  } else {
+    // Neutral composed expression
+    g.fillStyle = upperLipCol;
+    g.beginPath();
+    g.moveTo(-21, my - 0.8);
+    g.quadraticCurveTo(-8, my - 5.2, -3.5, my - 4.0);
+    g.lineTo(0, my - 3.0);
+    g.lineTo(3.5, my - 4.0);
+    g.quadraticCurveTo(8, my - 5.2, 21, my - 0.8);
+    g.quadraticCurveTo(0, my + 2.4, -21, my - 0.8);
+    g.closePath();
+    g.fill();
+
+    g.fillStyle = lowerLipCol;
+    g.beginPath();
+    g.moveTo(-18.5, my - 0.2);
+    g.quadraticCurveTo(0, my + 8.6, 18.5, my - 0.2);
+    g.quadraticCurveTo(0, my + 2.4, -18.5, my - 0.2);
+    g.closePath();
+    g.fill();
+
+    g.strokeStyle = 'rgba(46,16,14,0.58)';
+    g.lineWidth = 1.65;
+    g.beginPath();
+    g.moveTo(-22, my - 1.0);
+    g.quadraticCurveTo(0, my + 3.0, 22, my - 1.0);
+    g.stroke();
+  }
+
+  g.fillStyle = 'rgba(42,20,14,0.15)';
+  g.beginPath();
+  g.ellipse(0, my + 13.0, 14, 2.5, 0, 0, TAU);
+  g.fill();
+
+  g.restore();
+}
+
+function makeKitTexture(
+  spec: AthleteSpec,
+  rng: () => number,
+  size: number,
+  coachFaceOut?: { ctrl?: CoachFaceController }
+): THREE.CanvasTexture {
   const browRGB = hexRGB(spec.hair);
-  return makeCanvasTexture(size, size, (g, W, H) => {
+  const coachState: {
+    canvas: HTMLCanvasElement | null;
+    ctx: CanvasRenderingContext2D | null;
+    snap: ImageData | null;
+  } = { canvas: null, ctx: null, snap: null };
+  let savedIrisHex = '#3e2a1c';
+  let savedIrisDark = shadeHex(savedIrisHex, -0.42);
+  let savedUpperLip = shadeHex(spec.skin, -0.28);
+  let savedLowerLip = shadeHex(spec.skin, -0.15);
+  let faceX0 = 0;
+  let faceY0 = 0;
+
+  const tex = makeCanvasTexture(size, size, (g, W, H) => {
+    coachState.canvas = g.canvas;
+    coachState.ctx = g;
     const px = (u: number) => u * W;
     const py = (v: number) => (1 - v) * H;
     const cRect = (cell: Cell4, u0: number, v0: number, u1: number, v1: number, fill: string) => {
@@ -692,210 +1122,29 @@ function makeKitTexture(spec: AthleteSpec, rng: () => number, size: number): THR
       g.fillRect(px(u0), py(v1), px(u1 - u0), py(v0) - py(v1));
     }
 
-    const FMM_U = 552, FMM_V = 364;
-    const facV = (th: number) => UV_INSET + (1 - 2 * UV_INSET) * (1 - th / Math.PI);
-    const mmY = (th: number) => ((th - 1.605) * (FMM_V * (1 - 2 * UV_INSET))) / Math.PI;
-    const EYE_DX = 35.6;
     const eyePalettes = ['#3e2a1c', '#4a3520', '#2b4c6f', '#355c44', '#584023'];
     const irisHex = eyePalettes[Math.floor(rng() * eyePalettes.length)] || '#3e2a1c';
     const irisDark = shadeHex(irisHex, -0.42);
     const upperLipCol = shadeHex(spec.skin, -0.28);
     const lowerLipCol = shadeHex(spec.skin, -0.15);
+    savedIrisHex = irisHex;
+    savedIrisDark = irisDark;
+    savedUpperLip = upperLipCol;
+    savedLowerLip = lowerLipCol;
 
-    {
-      const [fu, fv] = cellUV(hc, 0.5, facV(1.605));
-      g.save();
-      g.translate(px(fu), py(fv));
-      g.scale(((CELL.head[1] - CELL.head[0]) * W) / FMM_U, ((CELL.head[3] - CELL.head[2]) * H) / FMM_V);
-      g.lineJoin = 'round';
-
-      // Subtle forehead glow & cheekbone rosy warmth
-      const fhGrad = g.createRadialGradient(0, -34, 4, 0, -34, 42);
-      fhGrad.addColorStop(0, 'rgba(255,244,232,0.12)');
-      fhGrad.addColorStop(1, 'rgba(255,244,232,0)');
-      g.fillStyle = fhGrad;
-      g.beginPath(); g.arc(0, -34, 42, 0, TAU); g.fill();
-
-      for (const sd of [-1, 1] as const) {
-        const ck = g.createRadialGradient(sd * 42, 24, 3, sd * 42, 24, 24);
-        ck.addColorStop(0, 'rgba(205,92,82,0.12)');
-        ck.addColorStop(1, 'rgba(205,92,82,0)');
-        g.fillStyle = ck;
-        g.beginPath(); g.arc(sd * 42, 24, 24, 0, TAU); g.fill();
+    if (spec.isCoach && coachFaceOut) {
+      const [fu0, fv0] = cellUV(hc, 0, 0);
+      const [fu1, fv1] = cellUV(hc, 1, 1);
+      faceX0 = Math.max(0, Math.floor(px(fu0)));
+      faceY0 = Math.max(0, Math.floor(py(fv1)));
+      const fw = Math.min(W - faceX0, Math.ceil(px(fu1 - fu0)));
+      const fh = Math.min(H - faceY0, Math.ceil(py(fv0) - py(fv1)));
+      if (fw > 4 && fh > 4) {
+        coachState.snap = g.getImageData(faceX0, faceY0, fw, fh);
       }
-
-      // Adult 5-o'clock stubble shadow for Trainer Marniq & Referee
-      if (spec.isCoach || spec.isRef) {
-        const jawY = mmY(2.26);
-        const sb = g.createRadialGradient(0, jawY - 6, 12, 0, jawY - 2, 68);
-        sb.addColorStop(0, 'rgba(32,28,26,0.17)');
-        sb.addColorStop(0.65, 'rgba(32,28,26,0.12)');
-        sb.addColorStop(1, 'rgba(32,28,26,0)');
-        g.fillStyle = sb;
-        g.beginPath();
-        g.ellipse(0, jawY - 4, 66, 36, 0, 0, TAU);
-        g.fill();
-      }
-
-      // Nose bridge highlight + alar shadow + delicate nostrils
-      const noseTopY = mmY(1.62);
-      const noseTipY = mmY(1.88);
-      const noseBridge = g.createLinearGradient(0, noseTopY, 0, noseTipY);
-      noseBridge.addColorStop(0, 'rgba(255,248,240,0.03)');
-      noseBridge.addColorStop(0.65, 'rgba(255,248,240,0.16)');
-      noseBridge.addColorStop(1, 'rgba(255,248,240,0.06)');
-      g.fillStyle = noseBridge;
-      g.beginPath();
-      g.ellipse(0, (noseTopY + noseTipY) * 0.5, 5.2, (noseTipY - noseTopY) * 0.55, 0, 0, TAU);
-      g.fill();
-
-      const noseUnderY = mmY(1.94);
-      g.fillStyle = 'rgba(48,24,18,0.22)';
-      g.beginPath();
-      g.ellipse(0, noseUnderY + 1.5, 13.5, 4.2, 0, 0, TAU);
-      g.fill();
-      for (const sd of [-1, 1] as const) {
-        g.fillStyle = 'rgba(38,16,12,0.42)';
-        g.beginPath();
-        g.ellipse(sd * 7.6, noseUnderY + 0.5, 3.4, 2.0, sd * 0.25, 0, TAU);
-        g.fill();
-      }
-
-      // Layered realistic eyes + eyelid creases + feathered brows
-      for (const sd of [-1, 1] as const) {
-        g.save();
-        g.translate(sd * EYE_DX, 0);
-        g.scale(-sd, 1);
-
-        // Orbital hollow subtle shadow
-        const orb = g.createRadialGradient(0, -1, 4, 0, -1, 22);
-        orb.addColorStop(0, 'rgba(42,20,14,0.16)');
-        orb.addColorStop(1, 'rgba(42,20,14,0)');
-        g.fillStyle = orb;
-        g.beginPath(); g.ellipse(0, -1, 22, 13, 0, 0, TAU); g.fill();
-
-        g.save();
-        g.beginPath();
-        g.moveTo(13.4, 1.0);
-        g.quadraticCurveTo(2.0, -6.0, -13.6, -1.5);
-        g.quadraticCurveTo(-1.5, 4.9, 13.4, 1.0);
-        g.closePath();
-        g.clip();
-
-        // Sclera gradient + soft inner tear duct pink
-        const scGrad = g.createLinearGradient(0, -7, 0, 5);
-        scGrad.addColorStop(0, '#969084');
-        scGrad.addColorStop(0.35, '#ddd8ce');
-        scGrad.addColorStop(1, '#c8c2b6');
-        g.fillStyle = scGrad;
-        g.fillRect(-16, -10, 32, 20);
-        g.fillStyle = 'rgba(186,98,92,0.42)';
-        g.beginPath(); g.arc(11.6, 0.8, 3.0, 0, TAU); g.fill();
-
-        // Iris + limbal ring + pupil + dual specular catchlights
-        g.fillStyle = irisDark;
-        g.beginPath(); g.arc(0.4, -0.2, 5.7, 0, TAU); g.fill();
-        g.fillStyle = irisHex;
-        g.beginPath(); g.arc(0.4, -0.2, 4.9, 0, TAU); g.fill();
-        g.fillStyle = '#0d0907';
-        g.beginPath(); g.arc(0.4, -0.2, 2.35, 0, TAU); g.fill();
-        g.fillStyle = 'rgba(255,255,255,0.88)';
-        g.beginPath(); g.arc(-1.6, -2.1, 1.25, 0, TAU); g.fill();
-        g.fillStyle = 'rgba(255,255,255,0.42)';
-        g.beginPath(); g.arc(2.0, 1.5, 0.7, 0, TAU); g.fill();
-        g.restore();
-
-        // Upper lash line & eyelid crease
-        g.strokeStyle = 'rgba(28,16,12,0.68)';
-        g.lineWidth = 1.65;
-        g.beginPath();
-        g.moveTo(13.4, 1.0);
-        g.quadraticCurveTo(2.0, -6.1, -13.6, -1.5);
-        g.stroke();
-
-        g.strokeStyle = 'rgba(54,26,18,0.28)';
-        g.lineWidth = 1.1;
-        g.beginPath();
-        g.moveTo(12.2, -3.2);
-        g.quadraticCurveTo(1.5, -9.8, -13.2, -5.0);
-        g.stroke();
-
-        // Lower eyelid rim
-        g.strokeStyle = 'rgba(72,38,28,0.24)';
-        g.lineWidth = 0.9;
-        g.beginPath();
-        g.moveTo(11.8, 2.0);
-        g.quadraticCurveTo(-1.0, 5.2, -12.0, -0.5);
-        g.stroke();
-
-        // Tapered natural eyebrow + hair strokes
-        g.strokeStyle = `rgba(${browRGB},0.46)`;
-        g.lineWidth = 4.6;
-        g.lineCap = 'round';
-        g.beginPath();
-        g.moveTo(23.5, -12.6);
-        g.quadraticCurveTo(3.0, -18.2, -19.5, -13.2);
-        g.stroke();
-
-        g.strokeStyle = `rgba(${browRGB},0.34)`;
-        g.lineWidth = 1.1;
-        for (let b = -18; b <= 20; b += 4.5) {
-          const arch = -15.6 + Math.pow(b / 22, 2) * 3.4;
-          g.beginPath();
-          g.moveTo(b, arch + 1.8);
-          g.lineTo(b - 3.0, arch - 2.1);
-          g.stroke();
-        }
-        g.restore();
-      }
-
-      // Sculpted philtrum + Cupid's bow upper & lower lips
-      const my = mmY(2.130);
-      g.fillStyle = 'rgba(42,18,14,0.14)';
-      g.fillRect(-3.6, noseUnderY + 3, 7.2, Math.max(4, my - noseUnderY - 6));
-
-      // Upper lip
-      g.fillStyle = upperLipCol;
-      g.beginPath();
-      g.moveTo(-21, my - 0.8);
-      g.quadraticCurveTo(-8, my - 5.2, -3.5, my - 4.0);
-      g.lineTo(0, my - 3.0);
-      g.lineTo(3.5, my - 4.0);
-      g.quadraticCurveTo(8, my - 5.2, 21, my - 0.8);
-      g.quadraticCurveTo(0, my + 2.4, -21, my - 0.8);
-      g.closePath();
-      g.fill();
-
-      // Lower lip
-      g.fillStyle = lowerLipCol;
-      g.beginPath();
-      g.moveTo(-18.5, my - 0.2);
-      g.quadraticCurveTo(0, my + 8.6, 18.5, my - 0.2);
-      g.quadraticCurveTo(0, my + 2.4, -18.5, my - 0.2);
-      g.closePath();
-      g.fill();
-
-      // Lip line & soft lower lip sheen
-      g.strokeStyle = 'rgba(46,16,14,0.58)';
-      g.lineWidth = 1.65;
-      g.beginPath();
-      g.moveTo(-22, my - 1.0);
-      g.quadraticCurveTo(0, my + 3.0, 22, my - 1.0);
-      g.stroke();
-
-      g.fillStyle = 'rgba(255,235,225,0.16)';
-      g.beginPath();
-      g.ellipse(0, my + 3.8, 9.0, 1.8, 0, 0, TAU);
-      g.fill();
-
-      // Chin shadow crease
-      g.fillStyle = 'rgba(42,20,14,0.15)';
-      g.beginPath();
-      g.ellipse(0, my + 12.0, 14, 2.5, 0, 0, TAU);
-      g.fill();
-
-      g.restore();
     }
+
+    drawProceduralFace(g, W, H, spec, browRGB, irisHex, irisDark, upperLipCol, lowerLipCol, 'neutral');
 
     // Hair cell
     cRect(CELL.hair, 0, 0, 1, 1, spec.isCoach ? '#18181B' : spec.hair);
@@ -909,6 +1158,37 @@ function makeKitTexture(spec: AthleteSpec, rng: () => number, size: number): THR
     cRect(SW_EAR, 0, 0, 1, 1, spec.skin);
     cRect(SW_DARK, 0, 0, 1, 1, '#101012');
   }, { anisotropy: 4 });
+
+  if (spec.isCoach && coachFaceOut && coachState.canvas && coachState.ctx && coachState.snap) {
+    let currentExpr: CoachExpression = 'neutral';
+    const capturedCtx: CanvasRenderingContext2D = coachState.ctx;
+    const capturedSnap: ImageData = coachState.snap;
+    const fx = faceX0;
+    const fy = faceY0;
+    coachFaceOut.ctrl = {
+      tex,
+      setExpression: (expr: CoachExpression) => {
+        if (expr === currentExpr) return;
+        currentExpr = expr;
+        capturedCtx.putImageData(capturedSnap, fx, fy);
+        drawProceduralFace(
+          capturedCtx,
+          size,
+          size,
+          spec,
+          browRGB,
+          savedIrisHex,
+          savedIrisDark,
+          savedUpperLip,
+          savedLowerLip,
+          expr
+        );
+        tex.needsUpdate = true;
+      },
+    };
+  }
+
+  return tex;
 }
 
 function buildSkeleton(s: number): THREE.Bone[] {
@@ -1886,6 +2166,79 @@ const ACT_REF_CARD: ActionDef = {
   },
 };
 
+const ACT_COACH_SAD_SHORT: ActionDef = {
+  dur: 2.3, lock: 'free', head: 0.25,
+  tracks: {
+    uarmL_x: [[0, 0.1], [0.16, 1.75], [0.80, 1.82], [1, 0.15]],
+    uarmR_x: [[0, -0.1], [0.16, -1.75], [0.80, -1.82], [1, -0.15]],
+    farmL_z: [[0, 0.2], [0.16, 1.88], [0.80, 1.82], [1, 0.2]],
+    farmR_z: [[0, 0.2], [0.16, 1.88], [0.80, 1.82], [1, 0.2]],
+    spine_z: [[0, 0], [0.18, -0.22], [0.80, -0.20], [1, 0]],
+    head_y: [[0, 0], [0.28, -0.20], [0.52, 0.22], [0.76, -0.16], [1, 0]],
+    head_z: [[0, 0], [0.18, -0.36], [0.80, -0.32], [1, 0]],
+  },
+};
+
+const ACT_COACH_ANGRY: ActionDef = {
+  dur: 2.9, lock: 'free', head: 0.4,
+  tracks: {
+    spine_z: [[0, 0], [0.14, -0.20], [0.50, -0.26], [0.84, -0.18], [1, 0]],
+    chest_z: [[0, 0], [0.14, -0.16], [0.50, -0.20], [0.84, -0.14], [1, 0]],
+    uarmL_x: [[0, 0.12], [0.14, 1.48], [0.30, 1.95], [0.48, 1.32], [0.66, 2.02], [0.82, 1.42], [1, 0.12]],
+    uarmR_x: [[0, -0.12], [0.14, -1.72], [0.30, -1.28], [0.48, -2.05], [0.66, -1.36], [0.82, -1.80], [1, -0.12]],
+    uarmL_z: [[0, 0], [0.16, 0.68], [0.36, 0.92], [0.60, 0.56], [0.82, 0.84], [1, 0]],
+    uarmR_z: [[0, 0], [0.16, 0.88], [0.36, 0.52], [0.60, 0.95], [0.82, 0.64], [1, 0]],
+    farmL_z: [[0, 0.22], [0.18, 0.48], [0.46, 0.22], [0.76, 0.56], [1, 0.22]],
+    farmR_z: [[0, 0.22], [0.18, 0.24], [0.46, 0.58], [0.76, 0.22], [1, 0.22]],
+    head_y: [[0, 0], [0.18, -0.24], [0.34, 0.24], [0.50, -0.22], [0.68, 0.20], [0.86, 0], [1, 0]],
+    hips_py: [[0, 0], [0.16, -0.06], [0.50, -0.08], [1, 0]],
+  },
+};
+
+const ACT_COACH_POINT: ActionDef = {
+  dur: 2.6, lock: 'free', head: 0.68,
+  tracks: {
+    spine_z: [[0, 0], [0.16, -0.14], [0.80, -0.12], [1, 0]],
+    chest_y: [[0, 0], [0.18, -0.18], [0.52, 0.14], [0.80, -0.08], [1, 0]],
+    uarmR_x: [[0, -0.12], [0.14, -1.52], [0.44, -1.62], [0.70, -1.46], [0.84, -1.54], [1, -0.12]],
+    uarmR_z: [[0, 0], [0.14, 0.38], [0.46, 0.64], [0.76, 0.34], [1, 0]],
+    farmR_z: [[0, 0.22], [0.14, 0.08], [0.82, 0.10], [1, 0.22]],
+    uarmL_x: [[0, 0.12], [0.18, 0.36], [0.80, 0.32], [1, 0.12]],
+    uarmL_z: [[0, 0], [0.18, 0.28], [0.80, 0.24], [1, 0]],
+    farmL_z: [[0, 0.22], [0.18, 1.38], [0.80, 1.32], [1, 0.22]],
+    head_z: [[0, 0], [0.22, 0.06], [0.52, -0.08], [0.80, 0.05], [1, 0]],
+  },
+};
+
+const ACT_COACH_CLAP: ActionDef = {
+  dur: 2.35, lock: 'free', head: 0.55,
+  tracks: {
+    spine_z: [[0, 0], [0.16, 0.08], [0.82, 0.06], [1, 0]],
+    uarmL_x: [[0, 0.12], [0.14, 1.18], [0.84, 1.16], [1, 0.12]],
+    uarmR_x: [[0, -0.12], [0.14, -1.18], [0.84, -1.16], [1, -0.12]],
+    uarmL_z: [[0, 0], [0.14, 0.42], [0.24, 0.12], [0.36, 0.48], [0.46, 0.12], [0.58, 0.48], [0.68, 0.12], [0.80, 0.44], [1, 0]],
+    uarmR_z: [[0, 0], [0.14, 0.42], [0.24, 0.12], [0.36, 0.48], [0.46, 0.12], [0.58, 0.48], [0.68, 0.12], [0.80, 0.44], [1, 0]],
+    farmL_z: [[0, 0.22], [0.14, 1.48], [0.24, 1.24], [0.36, 1.50], [0.46, 1.24], [0.58, 1.50], [0.68, 1.24], [0.80, 1.46], [1, 0.22]],
+    farmR_z: [[0, 0.22], [0.14, 1.48], [0.24, 1.24], [0.36, 1.50], [0.46, 1.24], [0.58, 1.50], [0.68, 1.24], [0.80, 1.46], [1, 0.22]],
+    head_z: [[0, 0], [0.24, 0.14], [0.38, -0.06], [0.58, 0.14], [0.74, -0.05], [1, 0]],
+  },
+};
+
+const ACT_COACH_TACTIC: ActionDef = {
+  dur: 3.4, lock: 'free', head: 0.60,
+  tracks: {
+    spine_z: [[0, 0], [0.16, -0.06], [0.84, -0.05], [1, 0]],
+    uarmR_x: [[0, -0.12], [0.18, -1.36], [0.82, -1.32], [1, -0.12]],
+    uarmR_z: [[0, 0], [0.18, 0.08], [0.82, 0.08], [1, 0]],
+    farmR_z: [[0, 0.22], [0.18, 2.18], [0.82, 2.12], [1, 0.22]],
+    uarmL_x: [[0, 0.12], [0.18, 0.78], [0.82, 0.76], [1, 0.12]],
+    uarmL_z: [[0, 0], [0.18, 0.12], [0.82, 0.12], [1, 0]],
+    farmL_z: [[0, 0.22], [0.18, 1.78], [0.82, 1.74], [1, 0.22]],
+    head_y: [[0, 0], [0.28, -0.16], [0.64, 0.18], [0.88, 0], [1, 0]],
+    head_z: [[0, 0], [0.24, -0.12], [0.56, 0.06], [0.82, -0.10], [1, 0]],
+  },
+};
+
 export type FifacherActionName =
   | 'pass'
   | 'shoot'
@@ -1904,7 +2257,12 @@ export type FifacherActionName =
   | 'foul_fall'
   | 'ref_advantage'
   | 'ref_card'
-  | 'coach_sad';
+  | 'coach_sad'
+  | 'coach_sad_short'
+  | 'coach_angry'
+  | 'coach_point'
+  | 'coach_clap'
+  | 'coach_tactic';
 
 const ACTIONS: Record<FifacherActionName, ActionDef> = {
   pass: ACT_PASS,
@@ -1925,6 +2283,11 @@ const ACTIONS: Record<FifacherActionName, ActionDef> = {
   ref_advantage: ACT_REF_ADVANTAGE,
   ref_card: ACT_REF_CARD,
   coach_sad: ACT_COACH_SAD,
+  coach_sad_short: ACT_COACH_SAD_SHORT,
+  coach_angry: ACT_COACH_ANGRY,
+  coach_point: ACT_COACH_POINT,
+  coach_clap: ACT_COACH_CLAP,
+  coach_tactic: ACT_COACH_TACTIC,
 };
 
 const POSE_CHANNELS = [
@@ -1944,6 +2307,7 @@ export interface FifacherPlayerRig extends ContactTarget {
   group: THREE.Group;
   playAction(name: FifacherActionName): void;
   clearAction(immediate?: boolean): void;
+  setExpression?(expr: CoachExpression): void;
   updatePose(
     dt: number,
     worldX: number,
@@ -1966,7 +2330,8 @@ export function createFifacherAthlete(
   const s = spec.height / 1.80;
   const maps = getSharedMaps();
   const texSize = low ? 512 : qualityTier === 'mobile60' ? 768 : 1024;
-  const tex = makeKitTexture(spec, rng, texSize);
+  const coachFaceHolder: { ctrl?: CoachFaceController } | undefined = spec.isCoach ? {} : undefined;
+  const tex = makeKitTexture(spec, rng, texSize, coachFaceHolder);
   const acc = buildBodyGeometry(s, spec);
   const geo = accToGeometry(acc);
 
@@ -2491,6 +2856,9 @@ export function createFifacherAthlete(
     },
     getSoleWorldPositions(): [THREE.Vector3, THREE.Vector3, THREE.Vector3] {
       return [soleL, soleR, pelvisW];
+    },
+    setExpression(expr: CoachExpression) {
+      coachFaceHolder?.ctrl?.setExpression(expr);
     },
     dispose() {
       tex.dispose();

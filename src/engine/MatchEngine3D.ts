@@ -48,6 +48,7 @@ import {
 } from './fifacher/pitchAndStadium';
 import {
   AthleteSpec,
+  CoachExpression,
   createFifacherAthlete,
   FifacherPlayerRig,
 } from './fifacher/playerModel';
@@ -131,10 +132,19 @@ interface CoachRig {
   rig: FifacherPlayerRig;
   baseX: number;
   baseZ: number;
+  x: number;
+  vx: number;
+  targetX: number;
   facing: number;
-  lastMoodAction: 'neutral' | 'happy' | 'sad';
+  lastMoodAction: CoachExpression;
+  lastDrawnSpeech: string;
+  lastDrawnMood: CoachExpression;
   nameplate: THREE.Sprite;
   nameGlow: THREE.Sprite;
+  speechSprite: THREE.Sprite;
+  speechCanvas: HTMLCanvasElement;
+  speechCtx: CanvasRenderingContext2D;
+  speechTex: THREE.CanvasTexture;
   cutsceneLight: THREE.PointLight;
 }
 
@@ -296,6 +306,89 @@ function createCoachNameplateSprite(label: string): THREE.Sprite {
   sprite.position.set(0, 2.18, 0);
   sprite.renderOrder = 18;
   return sprite;
+}
+
+const COACH_MOOD_COLORS: Record<CoachExpression, string> = {
+  neutral: '#F4C430',
+  happy: '#00E07A',
+  sad: '#60A5FA',
+  angry: '#F43F5E',
+  point: '#F4C430',
+  clap: '#34D399',
+  tactic: '#93C5FD',
+};
+
+const COACH_MIN_X = -12.6;
+const COACH_MAX_X = -1.6;
+
+function drawCoachSpeechBubble(
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  mood: CoachExpression
+): void {
+  const W = canvas.width;
+  const H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  if (!text.trim()) return;
+
+  const accent = COACH_MOOD_COLORS[mood] || '#F4C430';
+  const cleanText = text.trim().slice(0, 40);
+
+  ctx.save();
+  ctx.font = '800 32px "Barlow Condensed", system-ui, sans-serif';
+  const measured = ctx.measureText(cleanText).width;
+  const padX = 34;
+  const boxW = Math.min(W - 24, Math.max(220, measured + padX * 2));
+  const boxH = 74;
+  const boxX = (W - boxW) * 0.5;
+  const boxY = 12;
+
+  // Drop shadow for sharp broadcast legibility
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetY = 4;
+
+  // Rounded speech bubble + bottom pointer tail
+  ctx.beginPath();
+  ctx.roundRect(boxX, boxY, boxW, boxH, 20);
+  ctx.fillStyle = 'rgba(9, 14, 24, 0.94)';
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(W * 0.5 - 14, boxY + boxH - 2);
+  ctx.lineTo(W * 0.5 + 14, boxY + boxH - 2);
+  ctx.lineTo(W * 0.5, boxY + boxH + 18);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(9, 14, 24, 0.94)';
+  ctx.fill();
+
+  ctx.shadowColor = 'transparent';
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 4.5;
+  ctx.beginPath();
+  ctx.roundRect(boxX, boxY, boxW, boxH, 20);
+  ctx.stroke();
+
+  // Small tail accent stroke
+  ctx.beginPath();
+  ctx.moveTo(W * 0.5 - 11, boxY + boxH - 1);
+  ctx.lineTo(W * 0.5, boxY + boxH + 16);
+  ctx.lineTo(W * 0.5 + 11, boxY + boxH - 1);
+  ctx.stroke();
+
+  // Subtle accent bar at left inside bubble
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.roundRect(boxX + 12, boxY + 18, 6, boxH - 36, 3);
+  ctx.fill();
+
+  // Crisp Flemish callout text
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(cleanText, W * 0.5 + 3, boxY + boxH * 0.5 + 1, boxW - 44);
+  ctx.restore();
 }
 
 function createCoachGlowSprite(): THREE.Sprite {
@@ -483,8 +576,13 @@ export class MatchEngine3D {
   private passTargetPlayer: SimPlayer | null = null;
   private passTargetTimer = 0;
   private coachRig!: CoachRig;
-  private coachMood: 'neutral' | 'happy' | 'sad' = 'neutral';
+  private coachMood: CoachExpression = 'neutral';
   private coachMoodTimer = 0;
+  private coachMoodPriority = 0;
+  private coachCallout = '';
+  private coachCalloutTimer = 0;
+  private coachAmbientCooldown = 12.0;
+  private coachEventCooldowns = new Map<string, number>();
   private referee!: RefereeRig;
 
   private starters: PlayerProfile[];
@@ -1394,15 +1492,38 @@ export class MatchEngine3D {
     const rig = createFifacherAthlete(spec, 0x2402c0ac, this.qualityTier);
     const nameGlow = createCoachGlowSprite();
     const nameplate = createCoachNameplateSprite('Trainer Marniq');
+
+    const speechCanvas = document.createElement('canvas');
+    speechCanvas.width = 560;
+    speechCanvas.height = 120;
+    const speechCtx = speechCanvas.getContext('2d')!;
+    const speechTex = new THREE.CanvasTexture(speechCanvas);
+    speechTex.colorSpace = THREE.SRGBColorSpace;
+    speechTex.minFilter = THREE.LinearFilter;
+    const speechMat = new THREE.SpriteMaterial({
+      map: speechTex,
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      toneMapped: false,
+      opacity: 0,
+    });
+    const speechSprite = new THREE.Sprite(speechMat);
+    speechSprite.scale.set(2.85, 0.61, 1);
+    speechSprite.position.set(0, 2.74, 0);
+    speechSprite.renderOrder = 19;
+    speechSprite.visible = false;
+
     rig.group.add(nameGlow);
     rig.group.add(nameplate);
+    rig.group.add(speechSprite);
 
-    const baseX = -4.5;
+    const baseX = -7.2;
     const baseZ = -(PITCH_HALF_Z + 1.45);
     rig.updatePose(0.016, baseX, baseZ, 0, 0, 0, this.ballPos);
     this.scene.add(rig.group);
 
-    // Dedicated warm cutscene key light that turns on during Trainer Marniq's cutaway
+    // Dedicated warm cutscene key light that follows Trainer Marniq inside his technical area
     const cutsceneLight = new THREE.PointLight('#FFE5A3', 0, 14, 1.5);
     cutsceneLight.position.set(baseX + 1.4, 3.1, baseZ + 2.8);
     cutsceneLight.castShadow = false;
@@ -1412,15 +1533,25 @@ export class MatchEngine3D {
     this.disposables.push(nameplate.material);
     if (nameGlow.material.map) this.disposables.push(nameGlow.material.map);
     this.disposables.push(nameGlow.material);
+    this.disposables.push(speechTex, speechMat);
 
     this.coachRig = {
       rig,
       baseX,
       baseZ,
+      x: baseX,
+      vx: 0,
+      targetX: baseX,
       facing: 0,
       lastMoodAction: 'neutral',
+      lastDrawnSpeech: '',
+      lastDrawnMood: 'neutral',
       nameplate,
       nameGlow,
+      speechSprite,
+      speechCanvas,
+      speechCtx,
+      speechTex,
       cutsceneLight,
     };
   }
@@ -1498,26 +1629,174 @@ export class MatchEngine3D {
     r.facing += wrapPI(lookAngle - r.facing) * Math.min(1, dt * 6.5);
   }
 
+  private triggerCoachReaction(
+    mood: CoachExpression,
+    options: {
+      category: string;
+      lines: string[];
+      duration: number;
+      priority: number;
+      cooldown?: number;
+      speak?: boolean;
+      urgentSpeech?: boolean;
+      fullAction?: boolean;
+    }
+  ): void {
+    if (!this.coachRig) return;
+    if (this.coachMoodTimer > 0 && options.priority < this.coachMoodPriority) return;
+
+    const now = performance.now();
+    const cdMs = (options.cooldown ?? 0) * 1000;
+    if (cdMs > 0) {
+      const last = this.coachEventCooldowns.get(options.category) ?? 0;
+      if (now - last < cdMs) return;
+    }
+    this.coachEventCooldowns.set(options.category, now);
+
+    const line = this.nextLine(`coach_${options.category}`, options.lines);
+    this.coachMood = mood;
+    this.coachMoodTimer = options.duration;
+    this.coachMoodPriority = options.priority;
+    this.coachCallout = line;
+    this.coachCalloutTimer = Math.min(options.duration, options.priority >= 8 ? 6.2 : 3.8);
+
+    this.coachRig.rig.setExpression?.(mood);
+    this.coachRig.lastMoodAction = mood;
+
+    if (mood === 'happy') this.coachRig.rig.playAction('celebrate');
+    else if (mood === 'sad') this.coachRig.rig.playAction(options.fullAction ? 'coach_sad' : 'coach_sad_short');
+    else if (mood === 'angry') this.coachRig.rig.playAction('coach_angry');
+    else if (mood === 'point') this.coachRig.rig.playAction('coach_point');
+    else if (mood === 'clap') this.coachRig.rig.playAction('coach_clap');
+    else if (mood === 'tactic') this.coachRig.rig.playAction('coach_tactic');
+
+    if (options.speak !== false) {
+      matchAudio.speakCoachEncouragement(line, Boolean(options.urgentSpeech));
+    }
+  }
+
   private updateCoachAnimation(dt: number): void {
     if (!this.coachRig) return;
     const c = this.coachRig;
+    const isGuest = this.multiplayerRole === 'guest';
+
+    // Decay speech bubble & active mood
+    if (this.coachCalloutTimer > 0) {
+      this.coachCalloutTimer = Math.max(0, this.coachCalloutTimer - dt);
+      if (this.coachCalloutTimer <= 0) {
+        this.coachCallout = '';
+      }
+    }
 
     if (this.coachMoodTimer > 0) {
       this.coachMoodTimer = Math.max(0, this.coachMoodTimer - dt);
       if (this.coachMoodTimer <= 0) {
         this.coachMood = 'neutral';
+        this.coachMoodPriority = 0;
         c.lastMoodAction = 'neutral';
+        c.rig.setExpression?.('neutral');
       }
     }
 
+    // Apply mood action & facial expression when guest receives synced coach mood from host
     if (this.coachMood !== c.lastMoodAction) {
       c.lastMoodAction = this.coachMood;
+      c.rig.setExpression?.(this.coachMood);
       if (this.coachMood === 'happy') c.rig.playAction('celebrate');
-      else if (this.coachMood === 'sad') c.rig.playAction('coach_sad');
+      else if (this.coachMood === 'sad') c.rig.playAction(this.goalResetTimer > 0 ? 'coach_sad' : 'coach_sad_short');
+      else if (this.coachMood === 'angry') c.rig.playAction('coach_angry');
+      else if (this.coachMood === 'point') c.rig.playAction('coach_point');
+      else if (this.coachMood === 'clap') c.rig.playAction('coach_clap');
+      else if (this.coachMood === 'tactic') c.rig.playAction('coach_tactic');
     }
 
-    const targetFacing = Math.atan2(this.ballPos.x - c.baseX, this.ballPos.z - c.baseZ);
-    c.facing += wrapPI(targetFacing - c.facing) * Math.min(1, dt * 5);
+    // Active pacing along the full North-sideline technical area (home dugout span)
+    if (!isGuest) {
+      const paceWave =
+        this.status === 'playing' && this.setPiece.type === 'none'
+          ? Math.sin(this.animTime * 0.52) * 1.65
+          : 0;
+      const ballFollowX = this.ballPos.x * 0.42 - 6.8 + paceWave;
+      c.targetX = THREE.MathUtils.clamp(ballFollowX, COACH_MIN_X, COACH_MAX_X);
+
+      // Stand firm & express clearly during strong reactions or halftime
+      const holdPosition =
+        this.status === 'halftime' ||
+        this.goalResetTimer > 0 ||
+        this.coachMood === 'happy' ||
+        this.coachMood === 'sad' ||
+        this.coachMood === 'angry';
+      const dx = holdPosition ? 0 : c.targetX - c.x;
+      const maxWalkSpd = 1.95;
+      const desiredVx = Math.abs(dx) > 0.14 ? THREE.MathUtils.clamp(dx * 1.55, -maxWalkSpd, maxWalkSpd) : 0;
+      c.vx = THREE.MathUtils.damp(c.vx, desiredVx, 5.2, dt);
+      c.x = THREE.MathUtils.clamp(c.x + c.vx * dt, COACH_MIN_X, COACH_MAX_X);
+    } else {
+      const dx = c.targetX - c.x;
+      const desiredVx = Math.abs(dx) > 0.08 ? THREE.MathUtils.clamp(dx * 4.5, -2.5, 2.5) : 0;
+      c.vx = THREE.MathUtils.damp(c.vx, desiredVx, 7.0, dt);
+      c.x = THREE.MathUtils.clamp(c.x + c.vx * dt, COACH_MIN_X, COACH_MAX_X);
+    }
+
+    // Keep cutscene light aligned with Marniq's live position in the coaching box
+    c.cutsceneLight.position.set(c.x + 1.3, 3.1, c.baseZ + 2.8);
+
+    // Orient toward the ball while gesturing, or slightly along walking path when pacing
+    const ballAngle = Math.atan2(this.ballPos.x - c.x, this.ballPos.z - c.baseZ);
+    const walkBias = Math.abs(c.vx) > 0.45 && this.coachMood === 'neutral' ? Math.sign(c.vx) * 0.42 : 0;
+    const targetFacing = ballAngle + walkBias;
+    c.facing += wrapPI(targetFacing - c.facing) * Math.min(1, dt * 5.2);
+
+    // Contextual live Flemish sideline coaching during active play (host/solo only)
+    if (
+      !isGuest &&
+      this.status === 'playing' &&
+      this.introTimer <= 0 &&
+      this.goalResetTimer <= 0 &&
+      this.setPiece.type === 'none' &&
+      !this.penaltyShootout?.active
+    ) {
+      this.coachAmbientCooldown -= dt;
+      if (this.coachAmbientCooldown <= 0 && this.coachMood === 'neutral') {
+        const atkDir = this.getAttackDir('home');
+        const ballProgress = this.ballPos.x * atkDir;
+        const homePoss = this.lastTouchTeam === 'home';
+        if (homePoss && ballProgress > PITCH_HALF_X - 14) {
+          this.triggerCoachReaction('point', {
+            category: 'amb_attack',
+            lines: ['Schiet!', 'Naar doel, jongens!', 'Afwerken nu!'],
+            duration: 2.6,
+            priority: 2,
+            cooldown: 14,
+          });
+        } else if (homePoss && ballProgress > -4) {
+          this.triggerCoachReaction('clap', {
+            category: 'amb_buildup',
+            lines: ['Knap zo!', 'Naar de flank!', 'Goed gewerkt!', 'Blijven gaan!'],
+            duration: 2.4,
+            priority: 2,
+            cooldown: 14,
+          });
+        } else if (!homePoss && ballProgress < -8) {
+          this.triggerCoachReaction('angry', {
+            category: 'amb_defend',
+            lines: ['Druk zetten!', 'Scherper verdedigen!', 'Kort erop zitten!'],
+            duration: 2.5,
+            priority: 2,
+            cooldown: 15,
+          });
+        } else {
+          this.triggerCoachReaction('tactic', {
+            category: 'amb_tactic',
+            lines: ['Rustig opbouwen!', 'Hou de lijnen kort!', 'Vrijlopen, jongens!'],
+            duration: 3.1,
+            priority: 2,
+            cooldown: 16,
+          });
+        }
+        this.coachAmbientCooldown = 16 + Math.random() * 9;
+      }
+    }
   }
 
   private initPlayerStats(): void {
@@ -1900,8 +2179,12 @@ export class MatchEngine3D {
     this.coachRig?.rig.clearAction(immediate);
     this.coachMood = 'neutral';
     this.coachMoodTimer = 0;
+    this.coachMoodPriority = 0;
+    this.coachCallout = '';
+    this.coachCalloutTimer = 0;
     if (this.coachRig) {
       this.coachRig.lastMoodAction = 'neutral';
+      this.coachRig.rig.setExpression?.('neutral');
     }
     this.referee?.rig.clearAction(immediate);
   }
@@ -2346,6 +2629,8 @@ export class MatchEngine3D {
       rcl: this.remoteChargeLob,
       rcp: Number(this.remoteChargeLevel.toFixed(2)),
       cm: this.coachMood,
+      ccText: this.coachCallout || undefined,
+      cx: this.coachRig ? Number(this.coachRig.x.toFixed(2)) : undefined,
       com: this.commentary,
       hp: Math.round((this.homePossessionTicks / Math.max(1, totalTicks)) * 100),
       hps: this.homePassStreak,
@@ -2423,9 +2708,15 @@ export class MatchEngine3D {
     if (suppressSkippedGoal) {
       this.goalResetTimer = 0;
       this.coachMood = 'neutral';
+      this.coachCallout = '';
     } else {
       this.goalResetTimer = snap.grt;
       this.coachMood = snap.cm;
+      this.coachCallout = typeof snap.ccText === 'string' ? snap.ccText : '';
+      this.coachCalloutTimer = this.coachCallout ? 0.5 : 0;
+    }
+    if (this.coachRig && typeof snap.cx === 'number' && Number.isFinite(snap.cx)) {
+      this.coachRig.targetX = THREE.MathUtils.clamp(snap.cx, COACH_MIN_X, COACH_MAX_X);
     }
 
     this.commentary = snap.com;
@@ -2683,6 +2974,11 @@ export class MatchEngine3D {
       this.goalResetTimer = 13.0;
       this.coachMood = evt.team === 'home' ? 'happy' : 'sad';
       this.coachMoodTimer = 13.5;
+      this.coachMoodPriority = 10;
+      this.coachCallout =
+        evt.team === 'home' ? 'Jaaa! Wat een goal!' : 'Kop op, jongens!';
+      this.coachCalloutTimer = 6.5;
+      this.coachRig?.rig.setExpression?.(this.coachMood);
       this.replayCapturePending = true;
       this.replayActive = false;
       this.replayIndex = 0;
@@ -5648,9 +5944,23 @@ export class MatchEngine3D {
         this.controlledPlayer = taker;
       }
       this.commentary = `Ingooi voor Houthalen! ${taker.name} staat klaar langs de lijn.`;
+      this.triggerCoachReaction('point', {
+        category: 'throwin_home',
+        lines: ['Vrijlopen!', 'Snel gooien!', 'Naar voren!'],
+        duration: 2.6,
+        priority: 4,
+        cooldown: 9,
+      });
     } else {
       if (this.is1v1Host()) this.awayControlledPlayer = taker;
       this.commentary = `Ingooi voor ${this.opponent.shortName}.`;
+      this.triggerCoachReaction('tactic', {
+        category: 'throwin_away',
+        lines: ['Kort dekken!', 'Blijf opletten!'],
+        duration: 2.4,
+        priority: 4,
+        cooldown: 11,
+      });
     }
     if (withWhistle) {
       matchAudio.playWhistle(false);
@@ -5781,10 +6091,24 @@ export class MatchEngine3D {
         `Hoekschop voor Houthalen vanaf de flank door ${taker.name}!`,
       ]);
       matchAudio.speakCommentary(matchAudio.pickCommentaryLine('corner', this.commentary), false, 'corner');
+      this.triggerCoachReaction('point', {
+        category: 'corner_home',
+        lines: ['Tweede paal!', 'Goed voor doel!', 'Nu koppen, jongens!'],
+        duration: 3.1,
+        priority: 4,
+        cooldown: 6,
+      });
     } else {
       if (this.is1v1Host()) this.awayControlledPlayer = taker;
       this.commentary = `Hoekschop voor ${this.opponent.shortName}. Goed opletten in de zestien!`;
       matchAudio.speakCommentary(this.commentary, false, 'corner');
+      this.triggerCoachReaction('angry', {
+        category: 'corner_away',
+        lines: ['Goed markeren!', 'Bij de man blijven!', 'Zestien dicht!'],
+        duration: 3.0,
+        priority: 4,
+        cooldown: 6,
+      });
     }
     if (withWhistle) {
       matchAudio.playWhistle(false);
@@ -5852,9 +6176,23 @@ export class MatchEngine3D {
     if (team === 'home') {
       this.controlledPlayer = gk;
       this.commentary = `Doelschop voor ${gk.name}. Trap de bal ver het veld in!`;
+      this.triggerCoachReaction('tactic', {
+        category: 'gk_home',
+        lines: ['Rustig opbouwen!', 'Breed maken!', 'Naar de flank!'],
+        duration: 2.8,
+        priority: 4,
+        cooldown: 10,
+      });
     } else {
       if (this.is1v1Host()) this.awayControlledPlayer = gk;
       this.commentary = `Doelschop voor ${this.opponent.shortName}.`;
+      this.triggerCoachReaction('point', {
+        category: 'gk_away',
+        lines: ['Hoog druk zetten!', 'Blijf scherp!'],
+        duration: 2.6,
+        priority: 4,
+        cooldown: 12,
+      });
     }
     if (withWhistle) {
       matchAudio.playWhistle(false);
@@ -6006,6 +6344,17 @@ export class MatchEngine3D {
       if (team === 'home') {
         this.matchCoinsEarned += 5;
       }
+      this.triggerCoachReaction('angry', {
+        category: 'yellow_card',
+        lines:
+          offender.team === 'home'
+            ? ['Hé scheids, komaan!', 'Kalm blijven, jongens!', 'Koppie erbij houden!']
+            : ['Eindelijk geel, scheids!', 'Goed gefloten!'],
+        duration: 3.4,
+        priority: 8,
+        cooldown: 3,
+        urgentSpeech: true,
+      });
     } else {
       this.showHighlightToast(
         'VRIJE SCHOP',
@@ -6014,6 +6363,18 @@ export class MatchEngine3D {
           : `Overtreding! Vrije schop voor ${this.opponent.shortName}`,
         team === 'home' ? 'emerald' : 'red'
       );
+      if (needWall) {
+        this.triggerCoachReaction(team === 'home' ? 'point' : 'tactic', {
+          category: team === 'home' ? 'fk_home' : 'fk_away',
+          lines:
+            team === 'home'
+              ? ['Over het muurtje!', 'Kalm en gericht!', 'Kans grijpen!']
+              : ['Muur goed zetten!', 'Blijf staan!'],
+          duration: 3.0,
+          priority: 4,
+          cooldown: 6,
+        });
+      }
     }
 
     if (team === 'home') {
@@ -6348,7 +6709,15 @@ export class MatchEngine3D {
       this.commentary = `GOOOAAAL!! ${scorerName} knalt hem binnen! Trainer Marniq springt op langs de lijn!`;
       this.coachMood = 'happy';
       this.coachMoodTimer = 13.5;
-      this.spawnDust(this.coachRig.baseX, 0, this.coachRig.baseZ, 10, 3.2);
+      this.coachMoodPriority = 10;
+      this.coachCallout = this.nextLine('coach_goal_home', [
+        'Jaaa! Wat een goal!',
+        'Binnen! Knap gedaan!',
+        'Heerlijk afgewerkt!',
+      ]);
+      this.coachCalloutTimer = 7.0;
+      this.coachRig?.rig.setExpression?.('happy');
+      this.spawnDust(this.coachRig.x, 0, this.coachRig.baseZ, 10, 3.2);
       const goalLine = matchAudio.pickCommentaryLine(
         'goalHome',
         `Ja! Doelpunt voor Houthalen! Wat een heerlijke treffer van ${scorerName}!`
@@ -6365,9 +6734,17 @@ export class MatchEngine3D {
         scorerId = awayShooter.id;
       }
       this.resetHomePassStreak();
-      this.commentary = `Tegendoelpunt van ${this.opponent.name}. Trainer Marniq slaat de handen voor het gezicht...`;
+      this.commentary = `Tegendoelpunt van ${this.opponent.name}. Trainer Marniq baalt langs de lijn...`;
       this.coachMood = 'sad';
       this.coachMoodTimer = 13.5;
+      this.coachMoodPriority = 10;
+      this.coachCallout = this.nextLine('coach_goal_away', [
+        'Kop op, niet opgeven!',
+        'Verdorie, scherper dekken!',
+        'Komaan, we pakken ze!',
+      ]);
+      this.coachCalloutTimer = 7.0;
+      this.coachRig?.rig.setExpression?.('sad');
       const awayGoalLine = matchAudio.pickCommentaryLine(
         'goalAway',
         `Oei, tegendoelpunt van ${this.opponent.name}! Kop op jongens!`
@@ -6867,6 +7244,18 @@ export class MatchEngine3D {
       this.elapsedSeconds = halfTimeThreshold;
       this.status = 'halftime';
       this.commentary = `Ruststand in het Mijnstadion: ${this.homeScore}-${this.awayScore}!`;
+      this.triggerCoachReaction('tactic', {
+        category: 'halftime',
+        lines:
+          this.homeScore > this.awayScore
+            ? ['Top eerste helft, scherp blijven!', 'Goed bezig, hou de rust!']
+            : this.homeScore < this.awayScore
+              ? ['Rustig ademen, we draaien dit om!', 'Meer druk in de tweede helft!']
+              : ['Evenwichtig! Tweede helft erop en erover!', 'Rustig opbouwen na de rust!'],
+        duration: 60.0,
+        priority: 7,
+        speak: false,
+      });
       matchAudio.setCrowdTension(0.20);
       matchAudio.stopStadiumAmbience();
       matchAudio.playWhistle(true);
@@ -7770,6 +8159,13 @@ export class MatchEngine3D {
                 true,
                 'save'
               );
+              this.triggerCoachReaction('clap', {
+                category: 'save_home',
+                lines: ['Bravo, topredding!', 'Knap gepakt!', 'Heerlijke reflex!'],
+                duration: 2.8,
+                priority: 6,
+                cooldown: 4,
+              });
             } else {
               this.commentary = isHighTip
                 ? `De doelman van ${this.opponent.shortName} tikt hem nog net over de lat!`
@@ -7783,6 +8179,13 @@ export class MatchEngine3D {
                 true,
                 'save'
               );
+              this.triggerCoachReaction('sad', {
+                category: 'save_away',
+                lines: ['Oei, wat een kans!', 'Bijna binnen! Doorgaan!', 'Jammer, volgende raak!'],
+                duration: 2.6,
+                priority: 6,
+                cooldown: 4,
+              });
             }
           } else {
             // Catch & Hold in gloved hands, then punt/throw out!
@@ -8927,6 +9330,16 @@ export class MatchEngine3D {
             'Wat een pech, tegen de paal en terug het veld in!',
           ]);
           matchAudio.speakCommentary(matchAudio.pickCommentaryLine('post', this.commentary), true, 'post');
+          this.triggerCoachReaction(this.lastTouchTeam === 'home' ? 'sad' : 'angry', {
+            category: 'post_hit',
+            lines:
+              this.lastTouchTeam === 'home'
+                ? ['Tegen de paal! Wat een pech!', 'Allemachtig, bijna binnen!']
+                : ['Oef, daar komen we weg!', 'Scherper dekken achterin!'],
+            duration: 2.8,
+            priority: 6,
+            cooldown: 4,
+          });
         }
       }
     }
@@ -8970,6 +9383,16 @@ export class MatchEngine3D {
             : `Bal achter de doellijn — doelschop voor ${defendingName}.`;
         if (!isCorner && recentShot) {
           matchAudio.speakCommentary(matchAudio.pickCommentaryLine('miss', this.commentary), false, 'miss');
+          this.triggerCoachReaction(defendingTeam === 'home' ? 'clap' : 'sad', {
+            category: defendingTeam === 'home' ? 'miss_away' : 'miss_home',
+            lines:
+              defendingTeam === 'home'
+                ? ['Goed weggekomen!', 'Blijven opletten!']
+                : ['Net naast, kop op!', 'Volgende keer raak!'],
+            duration: 2.4,
+            priority: 5,
+            cooldown: 6,
+          });
         }
         this.emitHud(true);
       }
@@ -9012,6 +9435,16 @@ export class MatchEngine3D {
             : `Bal over de doellijn — doelschop voor ${defendingName}!`;
         if (!isCorner && recentShot) {
           matchAudio.speakCommentary(matchAudio.pickCommentaryLine('miss', this.commentary), false, 'miss');
+          this.triggerCoachReaction(defendingTeam === 'home' ? 'clap' : 'sad', {
+            category: defendingTeam === 'home' ? 'miss_away' : 'miss_home',
+            lines:
+              defendingTeam === 'home'
+                ? ['Goed weggekomen!', 'Blijven opletten!']
+                : ['Net naast, kop op!', 'Volgende keer raak!'],
+            duration: 2.4,
+            priority: 5,
+            cooldown: 6,
+          });
         }
         this.emitHud(true);
       }
@@ -9075,49 +9508,80 @@ export class MatchEngine3D {
     const hidePitchHud = inCutscene || this.introTimer > 0 || Boolean(this.penaltyShootout?.active);
     const inCoachCutscene =
       !(this.replayActive && this.replayPlaybackFrames.length > 0) &&
-      this.goalResetTimer > 4.8 &&
-      this.goalResetTimer <= 9.4 &&
+      ((this.goalResetTimer > 4.8 && this.goalResetTimer <= 9.4) || this.status === 'halftime') &&
       Boolean(this.coachRig);
 
     if (this.coachRig) {
-      this.coachRig.rig.updatePose(
+      const c = this.coachRig;
+      c.rig.updatePose(
         safeDt,
-        this.coachRig.baseX,
-        this.coachRig.baseZ,
+        c.x,
+        c.baseZ,
+        c.vx,
         0,
-        0,
-        this.coachRig.facing,
+        c.facing,
         _visBallPos
       );
 
-      // Highlight & illuminate Trainer Marniq + his nameplate cleanly during his cutaway cutscene
+      // Update 3D speech bubble texture only when callout or mood changes
+      const showBubble = Boolean(this.coachCallout) && (this.coachCalloutTimer > 0 || this.status === 'halftime');
+      if (showBubble) {
+        if (this.coachCallout !== c.lastDrawnSpeech || this.coachMood !== c.lastDrawnMood) {
+          c.lastDrawnSpeech = this.coachCallout;
+          c.lastDrawnMood = this.coachMood;
+          drawCoachSpeechBubble(c.speechCanvas, c.speechCtx, this.coachCallout, this.coachMood);
+          c.speechTex.needsUpdate = true;
+        }
+        c.speechSprite.visible = true;
+        const fadeOut = this.status === 'halftime' ? 1 : Math.min(1, this.coachCalloutTimer / 0.65);
+        const speechMat = c.speechSprite.material as THREE.SpriteMaterial;
+        speechMat.opacity = THREE.MathUtils.damp(speechMat.opacity, fadeOut * 0.98, 10, safeDt);
+        const bob = Math.sin(this.animTime * 4.2) * 0.035;
+        c.speechSprite.position.set(0, (inCoachCutscene ? 2.74 : 2.62) + bob, 0);
+        const sc = inCoachCutscene ? 1.0 : 1.18;
+        c.speechSprite.scale.set(2.85 * sc, 0.61 * sc, 1);
+      } else if (c.speechSprite.visible) {
+        const speechMat = c.speechSprite.material as THREE.SpriteMaterial;
+        speechMat.opacity = THREE.MathUtils.damp(speechMat.opacity, 0, 10, safeDt);
+        if (speechMat.opacity < 0.03) {
+          speechMat.opacity = 0;
+          c.speechSprite.visible = false;
+        }
+      }
+
+      // Highlight & illuminate Trainer Marniq + his nameplate cleanly during cutaways / halftime / angry card moments
+      const lightActive = inCoachCutscene || this.coachMood === 'angry';
       if (inCoachCutscene) {
         const pulse = 0.5 + 0.5 * Math.sin(this.animTime * 4.8);
-        this.coachRig.nameplate.visible = true;
-        this.coachRig.nameplate.scale.set(1.36 + pulse * 0.06, 0.34 + pulse * 0.015, 1);
-        this.coachRig.nameplate.material.opacity = 1.0;
+        c.nameplate.visible = true;
+        c.nameplate.scale.set(1.36 + pulse * 0.06, 0.34 + pulse * 0.015, 1);
+        c.nameplate.material.opacity = 1.0;
 
-        this.coachRig.nameGlow.visible = true;
-        this.coachRig.nameGlow.scale.set(2.05 + pulse * 0.25, 0.80 + pulse * 0.10, 1);
-        this.coachRig.nameGlow.material.opacity = 0.44 + pulse * 0.22;
+        c.nameGlow.visible = true;
+        c.nameGlow.scale.set(2.05 + pulse * 0.25, 0.80 + pulse * 0.10, 1);
+        c.nameGlow.material.opacity = 0.44 + pulse * 0.22;
+      } else {
+        c.nameplate.visible = false;
+        c.nameplate.material.opacity = 0;
+        c.nameGlow.visible = false;
+      }
 
-        this.coachRig.cutsceneLight.color.set(this.coachMood === 'sad' ? '#DCEEFF' : '#FFE5A3');
-        this.coachRig.cutsceneLight.intensity = THREE.MathUtils.damp(
-          this.coachRig.cutsceneLight.intensity,
-          10.5,
+      if (lightActive) {
+        c.cutsceneLight.color.set(
+          this.coachMood === 'sad'
+            ? '#DCEEFF'
+            : this.coachMood === 'angry'
+              ? '#FFB8B0'
+              : '#FFE5A3'
+        );
+        c.cutsceneLight.intensity = THREE.MathUtils.damp(
+          c.cutsceneLight.intensity,
+          inCoachCutscene ? 10.5 : 4.5,
           7.0,
           safeDt
         );
       } else {
-        this.coachRig.nameplate.visible = false;
-        this.coachRig.nameplate.material.opacity = 0;
-        this.coachRig.nameGlow.visible = false;
-        this.coachRig.cutsceneLight.intensity = THREE.MathUtils.damp(
-          this.coachRig.cutsceneLight.intensity,
-          0,
-          8.0,
-          safeDt
-        );
+        c.cutsceneLight.intensity = THREE.MathUtils.damp(c.cutsceneLight.intensity, 0, 8.0, safeDt);
       }
     }
 
@@ -9828,10 +10292,15 @@ export class MatchEngine3D {
     } else if (this.goalResetTimer > 4.8 && this.goalResetTimer <= 9.4 && this.coachRig) {
       nextPhase = 'coach';
       const coachProgress = THREE.MathUtils.clamp((9.4 - this.goalResetTimer) / 4.6, 0, 1);
-      const dollyZ = THREE.MathUtils.lerp(5.35, 4.35, coachProgress);
-      const dollyY = THREE.MathUtils.lerp(1.94, 1.66, coachProgress);
-      _camPos.set(this.coachRig.baseX + 1.05, dollyY, this.coachRig.baseZ + dollyZ);
-      _camTarget.set(this.coachRig.baseX, 1.46, this.coachRig.baseZ);
+      const dollyZ = THREE.MathUtils.lerp(5.55, 4.45, coachProgress);
+      const dollyY = THREE.MathUtils.lerp(2.02, 1.72, coachProgress);
+      _camPos.set(this.coachRig.x + 1.05, dollyY, this.coachRig.baseZ + dollyZ);
+      _camTarget.set(this.coachRig.x, 1.62, this.coachRig.baseZ);
+    } else if (this.status === 'halftime' && this.coachRig) {
+      nextPhase = 'coach';
+      const sway = Math.sin(this.animTime * 0.35) * 0.85;
+      _camPos.set(this.coachRig.x + 1.45 + sway, 2.15, this.coachRig.baseZ + 5.6);
+      _camTarget.set(this.coachRig.x, 1.65, this.coachRig.baseZ);
     } else if (this.goalResetTimer > 0 && this.goalCelebrationTeam) {
       nextPhase = 'scorer';
       const goalSign = this.getAttackDir(this.goalCelebrationTeam);
@@ -10319,6 +10788,7 @@ export class MatchEngine3D {
         this.goalCutscenePhase === 'coach' ||
         this.goalCutscenePhase === 'replay',
       coachMood: this.coachMood,
+      coachCallout: this.coachCallout || undefined,
       setPiece: activeSetPiece,
       advantageTeam: this.advantageState?.fouledTeam ?? null,
       commentary: this.commentary,
