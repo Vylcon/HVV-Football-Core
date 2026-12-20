@@ -390,6 +390,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
           }
           engine.applyMultiplayerSnapshot(snap);
           if (multiplayerRole === 'guest' && !cancelled) {
+            multiplayerSession.sendClientReady();
             setLoadingProgress(100);
             setLoadingReady(true);
             if (guestSyncInterval !== null) {
@@ -436,14 +437,15 @@ export const MatchView: React.FC<MatchViewProps> = ({
         }
 
         if (multiplayerRole === 'host') {
+          engine.markHostLoaded();
+          multiplayerSession.sendClientReady();
           engine.emitMultiplayerSnapshotNow();
           setLoadingReady(true);
-          if (!initialPortrait) engine.armIntro();
         } else if (multiplayerRole === 'guest') {
           multiplayerSession.requestSync();
           if (engine.hasGuestSync()) {
+            multiplayerSession.sendClientReady();
             setLoadingReady(true);
-            engine.armIntro();
           } else {
             setLoadingProgress(96);
             setLoadingLabel(
@@ -458,18 +460,20 @@ export const MatchView: React.FC<MatchViewProps> = ({
                   window.clearInterval(guestSyncInterval);
                   guestSyncInterval = null;
                 }
+                if (guestFallbackTimer !== null) {
+                  window.clearTimeout(guestFallbackTimer);
+                  guestFallbackTimer = null;
+                }
+                multiplayerSession.sendClientReady();
                 setLoadingProgress(100);
                 setLoadingReady(true);
-                engine.armIntro();
               } else {
                 multiplayerSession.requestSync();
               }
             }, 420);
             guestFallbackTimer = window.setTimeout(() => {
-              if (!cancelled) {
-                setLoadingProgress(100);
-                setLoadingReady(true);
-                engine.armIntro();
+              if (!cancelled && !engine.hasGuestSync()) {
+                setLoadingLabel('Nog even wachten op synchronisatie met de host...');
               }
             }, 4200);
           }
@@ -512,6 +516,23 @@ export const MatchView: React.FC<MatchViewProps> = ({
       engineRef.current = null;
     };
   }, []);
+
+  // Retry guest ready signal until host acknowledges and starts countdown
+  useEffect(() => {
+    if (
+      multiplayerRole !== 'guest' ||
+      !loadingReady ||
+      scoreboard.mpPhase !== 'waiting_players' ||
+      scoreboard.mpGuestLoaded
+    ) {
+      return;
+    }
+    multiplayerSession.sendClientReady();
+    const id = window.setInterval(() => {
+      multiplayerSession.sendClientReady();
+    }, 700);
+    return () => window.clearInterval(id);
+  }, [multiplayerRole, loadingReady, scoreboard.mpPhase, scoreboard.mpGuestLoaded]);
 
   // Block native mobile long-press magnifying glass (iOS loupe) on canvas, pitch, and hold-buttons
   useEffect(() => {
@@ -1061,6 +1082,29 @@ export const MatchView: React.FC<MatchViewProps> = ({
         ? 'sweet'
         : 'soft';
 
+  const isMpWaiting =
+    Boolean(multiplayerRole) &&
+    (!loadingReady || scoreboard.mpPhase === 'waiting_players');
+  const isMpCountdown =
+    Boolean(multiplayerRole) &&
+    loadingReady &&
+    scoreboard.mpPhase === 'countdown';
+  const mpLocked = isMpWaiting || isMpCountdown;
+  const hostLoadedReady =
+    multiplayerRole === 'host'
+      ? loadingReady || Boolean(scoreboard.mpHostLoaded)
+      : Boolean(scoreboard.mpHostLoaded);
+  const guestLoadedReady =
+    multiplayerRole === 'guest'
+      ? loadingReady && Boolean(scoreboard.mpGuestLoaded)
+      : Boolean(scoreboard.mpGuestLoaded);
+  const kickoffTeam: 'home' | 'away' = scoreboard.kickoffTeam ?? 'home';
+  const kickoffTeamLabel =
+    kickoffTeam === 'away' ? opponent.name : HOUTHALEN_CLUB.shortName;
+  const myTeamSide: 'home' | 'away' =
+    multiplayerRole === 'guest' && multiplayerMode !== 'coop' ? 'away' : 'home';
+  const isMyKickoff = kickoffTeam === myTeamSide;
+
   return (
     <div
       ref={rootContainerRef}
@@ -1074,6 +1118,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
         loadingReady &&
         !isPortraitView &&
         !awaitingKickoff &&
+        !mpLocked &&
         scoreboard.status === 'playing' &&
         !isCutsceneActive &&
         !scoreboard.isIntro &&
@@ -1090,8 +1135,8 @@ export const MatchView: React.FC<MatchViewProps> = ({
           />
         )}
 
-      {/* Broadcast Matchday Loading Screen (shown immediately while 3D shaders & stadium initialize) */}
-      {!loadingReady && !contextLost && (
+      {/* Broadcast Matchday Loading & Multiplayer Readiness Sync Screen */}
+      {(!loadingReady || isMpWaiting) && !contextLost && (
         <div
           data-testid="match-loading-screen"
           className="absolute inset-0 z-[60] bg-gradient-to-br from-[#07110C] via-[#0B1018] to-[#0E1624] flex flex-col items-center justify-center p-6 text-center select-none"
@@ -1106,7 +1151,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
                     : 'Mijnstadion Matchday'}
               </p>
               <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-                Wedstrijd wordt geladen
+                {loadingReady && isMpWaiting
+                  ? 'Wachten op tegenstander…'
+                  : 'Wedstrijd wordt geladen'}
               </h2>
             </div>
 
@@ -1138,7 +1185,11 @@ export const MatchView: React.FC<MatchViewProps> = ({
 
             <div className="space-y-2 text-left">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-300 font-medium truncate pr-3">{loadingLabel}</span>
+                <span className="text-slate-300 font-medium truncate pr-3">
+                  {loadingReady && isMpWaiting
+                    ? 'Zodra beide spelers klaar zijn, begint het aftellen!'
+                    : loadingLabel}
+                </span>
                 <span className="font-mono-num font-bold text-[#F4C430] shrink-0">
                   {Math.round(loadingProgress)}%
                 </span>
@@ -1150,6 +1201,35 @@ export const MatchView: React.FC<MatchViewProps> = ({
                 />
               </div>
             </div>
+
+            {multiplayerRole && (
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div
+                  className={`rounded-xl border px-3 py-2 flex items-center justify-between ${
+                    hostLoadedReady
+                      ? 'bg-emerald-950/50 border-emerald-400/50 text-emerald-200'
+                      : 'bg-[#0B1018]/80 border-white/10 text-slate-300'
+                  }`}
+                >
+                  <span className="font-semibold">Host</span>
+                  <span className="font-bold">
+                    {hostLoadedReady ? 'Klaar' : 'Laden…'}
+                  </span>
+                </div>
+                <div
+                  className={`rounded-xl border px-3 py-2 flex items-center justify-between ${
+                    guestLoadedReady
+                      ? 'bg-emerald-950/50 border-emerald-400/50 text-emerald-200'
+                      : 'bg-[#0B1018]/80 border-white/10 text-slate-300'
+                  }`}
+                >
+                  <span className="font-semibold">Gast</span>
+                  <span className="font-bold">
+                    {guestLoadedReady ? 'Klaar' : 'Laden…'}
+                  </span>
+                </div>
+              </div>
+            )}
 
             <div className="flex items-center justify-between pt-1 border-t border-white/10 text-xs text-slate-400">
               <span>
@@ -1163,6 +1243,28 @@ export const MatchView: React.FC<MatchViewProps> = ({
                 Annuleren
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Shared Multiplayer 3-2-1 Kickoff Countdown Overlay */}
+      {isMpCountdown && !contextLost && (
+        <div
+          data-testid="mp-countdown-overlay"
+          className="absolute inset-0 z-[55] bg-[#07110C]/45 flex flex-col items-center justify-center p-4 text-center select-none pointer-events-none"
+        >
+          <div className="rounded-2xl bg-[#0B1018]/88 border border-[#F4C430]/70 shadow-2xl px-10 py-7 space-y-2">
+            <p className="text-[11px] font-bold uppercase tracking-[0.26em] text-[#F4C430]">
+              Aftrap: {kickoffTeamLabel}
+            </p>
+            <div className="font-display text-7xl sm:text-8xl font-black text-white leading-none tabular-nums">
+              {Math.max(1, scoreboard.mpCountdownSeconds || 3)}
+            </div>
+            <p className="text-xs font-semibold text-slate-300">
+              {isMyKickoff
+                ? 'Jullie ploeg mag eerst aftrappen!'
+                : 'Blijf buiten de middencirkel bij het fluitsignaal'}
+            </p>
           </div>
         </div>
       )}
@@ -1221,7 +1323,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
       )}
 
       {/* Ready-for-Kickoff / Resume Overlay right after rotating to Landscape */}
-      {loadingReady && !isPortraitView && awaitingKickoff && scoreboard.status === 'paused' && (
+      {loadingReady && !isPortraitView && !mpLocked && awaitingKickoff && scoreboard.status === 'paused' && (
         <div className="absolute inset-0 z-40 bg-black/55 flex flex-col items-center justify-center p-4 text-center">
           <div className="rounded-2xl bg-[#0B1018]/92 border border-[#F4C430]/60 px-6 py-5 shadow-2xl max-w-sm space-y-3">
             <p className="text-[11px] font-bold uppercase tracking-wider text-[#F4C430]">
@@ -1429,8 +1531,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
               <button
                 type="button"
                 aria-label="Pauze"
+                disabled={mpLocked}
                 onClick={() => engineRef.current?.setPaused(scoreboard.status === 'playing')}
-                className="min-h-[38px] min-w-[38px] rounded-lg bg-[#0B1018]/90 border border-white/15 flex items-center justify-center text-white hover:bg-slate-800"
+                className="min-h-[38px] min-w-[38px] rounded-lg bg-[#0B1018]/90 border border-white/15 flex items-center justify-center text-white hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Pause className="w-4 h-4" />
               </button>
@@ -1453,9 +1556,36 @@ export const MatchView: React.FC<MatchViewProps> = ({
         </div>
       )}
 
+      {/* Compact Non-Blocking Kickoff Ownership Banner */}
+      {loadingReady &&
+        !isPortraitView &&
+        !mpLocked &&
+        scoreboard.status === 'playing' &&
+        !scoreboard.isIntro &&
+        !isCutsceneActive &&
+        scoreboard.kickoffAwaitingTouch &&
+        !scoreboard.penaltyShootout?.active && (
+          <div
+            data-testid="kickoff-banner"
+            className="absolute inset-x-0 top-16 sm:top-20 z-20 flex justify-center px-3 pointer-events-none"
+          >
+            <div className="px-4 py-1.5 rounded-xl bg-[#070B12]/90 border border-[#F4C430]/75 shadow-lg flex items-center gap-2 text-xs">
+              <span className="font-display font-extrabold uppercase tracking-wider text-[#F4C430]">
+                Aftrap: {kickoffTeamLabel}
+              </span>
+              {!isMyKickoff && (
+                <span className="text-slate-300 font-medium">
+                  · Wacht buiten de middencirkel
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
       {/* TV-Intro Broadcast Opstelling Overlay */}
       {loadingReady &&
         !isPortraitView &&
+        !mpLocked &&
         scoreboard.status === 'playing' &&
         scoreboard.isIntro &&
         !scoreboard.penaltyShootout?.active && (
@@ -1478,8 +1608,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
                 </div>
                 <button
                   type="button"
+                  disabled={mpLocked}
                   onClick={() => engineRef.current?.skipIntro()}
-                  className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#00A859] hover:bg-emerald-500 text-white text-xs font-extrabold tracking-wide inline-flex items-center gap-1.5 shadow-lg cursor-pointer"
+                  className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#00A859] hover:bg-emerald-500 text-white text-xs font-extrabold tracking-wide inline-flex items-center gap-1.5 shadow-lg cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <span>Aftrap Overslaan</span>
                   <span className="font-mono-num text-[#F4C430]">({scoreboard.introSecondsLeft}s)</span>

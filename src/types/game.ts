@@ -232,6 +232,12 @@ export interface LiveScoreboardState {
   multiplayerMode?: MultiplayerMode | null;
   awayControlledName?: string;
   awayCaptainName?: string;
+  mpPhase?: 'waiting_players' | 'countdown' | 'ready';
+  mpCountdownSeconds?: number;
+  mpHostLoaded?: boolean;
+  mpGuestLoaded?: boolean;
+  kickoffTeam?: 'home' | 'away';
+  kickoffAwaitingTouch?: boolean;
 }
 
 export type MultiplayerRole = 'host' | 'guest';
@@ -245,6 +251,7 @@ export interface MultiplayerParticipant {
   starterIds: string[];
   ready: boolean;
   connected: boolean;
+  loaded?: boolean;
 }
 
 export interface MultiplayerRoomState {
@@ -336,6 +343,12 @@ export interface MultiplayerSnapshot {
   lss?: number;
   csa?: { ax: number; az: number; ch: number; lb: boolean; t: 'corner' | 'freekick' } | null;
   pen?: PenaltyShootoutState | null;
+  mpPhase?: 'waiting_players' | 'countdown' | 'ready';
+  mpCd?: number;
+  mpHL?: boolean;
+  mpGL?: boolean;
+  koT?: 'home' | 'away';
+  koW?: boolean;
   pl: MultiplayerSnapshotPlayer[];
 }
 
@@ -352,7 +365,8 @@ export interface MultiplayerMatchEvent {
     | 'skip_cutscene'
     | 'skip_intro'
     | 'start_penalties'
-    | 'highlight';
+    | 'highlight'
+    | 'client_ready';
   team?: 'home' | 'away';
   scorerId?: string;
   scorerName?: string;

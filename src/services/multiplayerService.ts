@@ -227,7 +227,8 @@ class MultiplayerSession {
             evt.type === 'skip_intro' ||
             evt.type === 'start_penalties' ||
             evt.type === 'pause' ||
-            evt.type === 'resume_half')
+            evt.type === 'resume_half' ||
+            evt.type === 'client_ready')
         ) {
           this.callbacks.onRemoteEvent?.(evt);
         }
@@ -424,7 +425,8 @@ class MultiplayerSession {
             evt.type === 'skip_intro' ||
             evt.type === 'start_penalties' ||
             evt.type === 'pause' ||
-            evt.type === 'resume_half')
+            evt.type === 'resume_half' ||
+            evt.type === 'client_ready')
         ) {
           this.callbacks.onRemoteEvent?.(evt);
         }
@@ -742,6 +744,15 @@ class MultiplayerSession {
       }
     } else {
       this.sendDataChannel({ type: 'event', payload });
+    }
+  }
+
+  public sendClientReady(): void {
+    if (!this.role) return;
+    if (this.transport === 'ws' && this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'client_ready' }));
+    } else if (this.role === 'guest') {
+      this.sendDataChannel({ type: 'event', payload: { type: 'client_ready' } });
     }
   }
 

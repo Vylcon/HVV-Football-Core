@@ -15,6 +15,7 @@ interface PlayerConfig {
   starterIds: string[];
   ready: boolean;
   connected: boolean;
+  loaded: boolean;
   lastSeen: number;
 }
 
@@ -433,6 +434,7 @@ function serializeRoom(room: RoomRecord) {
       starterIds: room.host.starterIds,
       ready: room.host.ready,
       connected: room.host.connected,
+      loaded: room.host.loaded,
     },
     guest: room.guest
       ? {
@@ -442,6 +444,7 @@ function serializeRoom(room: RoomRecord) {
           starterIds: room.guest.starterIds,
           ready: room.guest.ready,
           connected: room.guest.connected,
+          loaded: room.guest.loaded,
         }
       : null,
   };
@@ -488,12 +491,14 @@ function handleDisconnect(ws: WebSocket): void {
   if (meta.role === 'host' && room.hostWs === ws) {
     room.hostWs = null;
     room.host.connected = false;
+    room.host.loaded = false;
     room.host.lastSeen = Date.now();
     room.updatedAt = Date.now();
     broadcastRoomState(room);
   } else if (meta.role === 'guest' && room.guest && room.guestWs === ws) {
     room.guestWs = null;
     room.guest.connected = false;
+    room.guest.loaded = false;
     room.guest.lastSeen = Date.now();
     room.updatedAt = Date.now();
     broadcastRoomState(room);
@@ -989,6 +994,7 @@ async function startServer(): Promise<void> {
             starterIds: sanitizeStarters(msg.starterIds),
             ready: true,
             connected: true,
+            loaded: false,
             lastSeen: Date.now(),
           },
           guest: null,
@@ -1058,6 +1064,7 @@ async function startServer(): Promise<void> {
           starterIds: sanitizeStarters(msg.starterIds),
           ready: true,
           connected: true,
+          loaded: isReconnectingGuest ? Boolean(room.guest?.loaded) : false,
           lastSeen: Date.now(),
         };
         room.guestWs = ws;
@@ -1105,10 +1112,25 @@ async function startServer(): Promise<void> {
       if (type === 'start_match' && meta.role === 'host') {
         if (!room.guest) return;
         room.status = 'playing';
+        room.host.loaded = false;
+        room.guest.loaded = false;
         room.lastSnapshot = null;
         const payload = { type: 'match_started', room: serializeRoom(room) };
         safeSend(room.hostWs, payload);
         safeSend(room.guestWs, payload);
+        return;
+      }
+
+      if (type === 'client_ready') {
+        const target = meta.role === 'host' ? room.host : room.guest;
+        if (target) {
+          target.loaded = true;
+          target.lastSeen = Date.now();
+          broadcastRoomState(room);
+        }
+        if (meta.role === 'guest') {
+          safeSend(room.hostWs, { type: 'remote_event', payload: { type: 'client_ready' } });
+        }
         return;
       }
 
@@ -1159,8 +1181,13 @@ async function startServer(): Promise<void> {
             evtType === 'skip_intro' ||
             evtType === 'start_penalties' ||
             evtType === 'pause' ||
-            evtType === 'resume_half')
+            evtType === 'resume_half' ||
+            evtType === 'client_ready')
         ) {
+          if (evtType === 'client_ready' && room.guest) {
+            room.guest.loaded = true;
+            broadcastRoomState(room);
+          }
           safeSend(room.hostWs, { type: 'remote_event', payload: msg.payload });
         }
         return;
