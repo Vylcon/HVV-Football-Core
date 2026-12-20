@@ -376,6 +376,7 @@ export const MatchView: React.FC<MatchViewProps> = ({
       onSendSnapshot: (snap) => multiplayerSession.sendSnapshot(snap),
       onSendEvent: (evt) => multiplayerSession.sendEvent(evt),
       onContextLost: () => setContextLost(true),
+      onContextRestored: () => setContextLost(false),
     });
     engineRef.current = engine;
 

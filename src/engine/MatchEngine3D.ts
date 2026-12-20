@@ -78,6 +78,7 @@ export interface MatchEngineOptions {
   onSendSnapshot?: (snapshot: MultiplayerSnapshot) => void;
   onSendEvent?: (event: MultiplayerMatchEvent) => void;
   onContextLost?: () => void;
+  onContextRestored?: () => void;
 }
 
 interface SimPlayer {
@@ -807,6 +808,10 @@ export class MatchEngine3D {
         options.onContextLost?.();
       });
     }
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      this.postFx?.forceDirectFallback?.();
+      options.onContextRestored?.();
+    });
 
     this.scene = new THREE.Scene();
 
@@ -2478,11 +2483,24 @@ export class MatchEngine3D {
       }
     }
 
+    const safeBx = Number.isFinite(snap.bx)
+      ? THREE.MathUtils.clamp(snap.bx, -PITCH_HALF_X - 2.5, PITCH_HALF_X + 2.5)
+      : this.guestTargetBallPos.x;
+    const safeBy = Number.isFinite(snap.by)
+      ? THREE.MathUtils.clamp(snap.by, BALL_RADIUS, 24)
+      : this.guestTargetBallPos.y;
+    const safeBz = Number.isFinite(snap.bz)
+      ? THREE.MathUtils.clamp(snap.bz, -PITCH_HALF_Z - 2.5, PITCH_HALF_Z + 2.5)
+      : this.guestTargetBallPos.z;
+    const safeBvx = Number.isFinite(snap.bvx) ? THREE.MathUtils.clamp(snap.bvx, -65, 65) : 0;
+    const safeBvy = Number.isFinite(snap.bvy) ? THREE.MathUtils.clamp(snap.bvy, -45, 45) : 0;
+    const safeBvz = Number.isFinite(snap.bvz) ? THREE.MathUtils.clamp(snap.bvz, -65, 65) : 0;
+
     if (snap.spT !== 'none') {
       this.setPiece.type = snap.spT;
       this.setPiece.team = snap.spTeam;
-      this.setPiece.spotX = snap.bx;
-      this.setPiece.spotZ = snap.bz;
+      this.setPiece.spotX = THREE.MathUtils.clamp(safeBx, -PITCH_HALF_X - 1.5, PITCH_HALF_X + 1.5);
+      this.setPiece.spotZ = THREE.MathUtils.clamp(safeBz, -PITCH_HALF_Z - 1.5, PITCH_HALF_Z + 1.5);
     } else {
       this.setPiece.type = 'none';
     }
@@ -2518,17 +2536,43 @@ export class MatchEngine3D {
       this.guestChargeAcked = false;
     }
 
-    this.guestTargetBallPos.set(snap.bx, snap.by, snap.bz);
-    this.ballVel.set(snap.bvx, snap.bvy, snap.bvz);
-    this.guestTargetBallQuat.set(snap.bqx, snap.bqy, snap.bqz, snap.bqw);
-    this.guestTargetPlayers = snap.pl;
+    this.guestTargetBallPos.set(safeBx, safeBy, safeBz);
+    this.ballVel.set(safeBvx, safeBvy, safeBvz);
+    if (
+      Number.isFinite(snap.bqx) &&
+      Number.isFinite(snap.bqy) &&
+      Number.isFinite(snap.bqz) &&
+      Number.isFinite(snap.bqw) &&
+      snap.bqx * snap.bqx + snap.bqy * snap.bqy + snap.bqz * snap.bqz + snap.bqw * snap.bqw > 1e-6
+    ) {
+      this.guestTargetBallQuat.set(snap.bqx, snap.bqy, snap.bqz, snap.bqw).normalize();
+    } else {
+      this.guestTargetBallQuat.identity();
+    }
+    this.guestTargetPlayers = Array.isArray(snap.pl)
+      ? snap.pl.map((sp, idx) => {
+          const fallback = this.players[idx];
+          return {
+            x: Number.isFinite(sp?.x)
+              ? THREE.MathUtils.clamp(sp.x, -PITCH_HALF_X - 3, PITCH_HALF_X + 3)
+              : fallback?.x ?? 0,
+            z: Number.isFinite(sp?.z)
+              ? THREE.MathUtils.clamp(sp.z, -PITCH_HALF_Z - 3, PITCH_HALF_Z + 3)
+              : fallback?.z ?? 0,
+            vx: Number.isFinite(sp?.vx) ? THREE.MathUtils.clamp(sp.vx, -25, 25) : 0,
+            vz: Number.isFinite(sp?.vz) ? THREE.MathUtils.clamp(sp.vz, -25, 25) : 0,
+            f: Number.isFinite(sp?.f) ? sp.f : fallback?.facing ?? 0,
+            st: Number.isFinite(sp?.st) ? THREE.MathUtils.clamp(sp.st, 0, 100) : 100,
+          };
+        })
+      : [];
 
     if (firstSync) {
       this.ballPos.copy(this.guestTargetBallPos);
       this.prevBallPos.copy(this.guestTargetBallPos);
       this.ballQuat.copy(this.guestTargetBallQuat);
       this.prevBallQuat.copy(this.guestTargetBallQuat);
-      snap.pl.forEach((sp, idx) => {
+      this.guestTargetPlayers.forEach((sp, idx) => {
         const p = this.players[idx];
         if (p) {
           p.x = p.prevX = sp.x;
@@ -9653,13 +9697,14 @@ export class MatchEngine3D {
     ) {
       return;
     }
+    this.clampCameraInsideBowl(camPos);
     _probeCam.fov = this.camera.fov;
     _probeCam.aspect = this.camera.aspect || 1.6;
     _probeCam.near = this.camera.near;
     _probeCam.far = this.camera.far;
     _probeCam.updateProjectionMatrix();
 
-    for (let iter = 0; iter < 5; iter++) {
+    for (let iter = 0; iter < 4; iter++) {
       _probeCam.position.copy(camPos);
       _probeCam.lookAt(camTarget);
       _probeCam.updateMatrixWorld();
@@ -9684,64 +9729,84 @@ export class MatchEngine3D {
 
       if (behindCamera) {
         if (camPos.z <= camTarget.z) break;
-        camPos.z += 4.5;
-        camPos.y += 1.4;
+        camPos.z += 2.8;
+        camPos.y += 1.0;
+        this.clampCameraInsideBowl(camPos);
         continue;
       }
 
       let adjusted = false;
       const spanX = maxX - minX;
       const spanY = maxY - minY;
-      if (spanX > maxNdcX * 1.9 || spanY > (maxNdcY - minNdcY) * 0.96) {
+      if (spanX > maxNdcX * 1.92 || spanY > (maxNdcY - minNdcY) * 0.96) {
         const dx = camPos.x - camTarget.x;
         const dy = camPos.y - camTarget.y;
         const dz = camPos.z - camTarget.z;
-        camPos.set(camTarget.x + dx * 1.12, camTarget.y + dy * 1.12, camTarget.z + dz * 1.12);
+        camPos.set(camTarget.x + dx * 1.08, camTarget.y + dy * 1.08, camTarget.z + dz * 1.08);
         adjusted = true;
       }
 
       if (minY < minNdcY) {
-        const pushZ = Math.max(0.55, (minNdcY - minY) * 14.0);
-        camTarget.z += pushZ * 0.82;
-        camPos.z += pushZ * 1.12;
-        camPos.y += pushZ * 0.14;
+        const pushZ = THREE.MathUtils.clamp((minNdcY - minY) * 10.0, 0.45, 3.6);
+        camTarget.z += pushZ * 0.72;
+        camPos.z += pushZ * 0.90;
+        camPos.y += pushZ * 0.16;
         adjusted = true;
       } else if (maxY > maxNdcY) {
-        const pullZ = Math.max(0.55, (maxY - maxNdcY) * 14.0);
-        camTarget.z -= pullZ * 0.85;
-        camPos.z -= pullZ * 0.72;
+        const pullZ = THREE.MathUtils.clamp((maxY - maxNdcY) * 10.0, 0.45, 3.6);
+        camTarget.z -= pullZ * 0.72;
+        camPos.z -= pullZ * 0.58;
         adjusted = true;
       }
 
       if (minX < -maxNdcX && maxX < maxNdcX) {
-        const shiftX = Math.max(0.55, (-maxNdcX - minX) * 12.0);
+        const shiftX = THREE.MathUtils.clamp((-maxNdcX - minX) * 9.0, 0.45, 3.8);
         camTarget.x -= shiftX;
-        camPos.x -= shiftX * 0.92;
+        camPos.x -= shiftX * 0.88;
         adjusted = true;
       } else if (maxX > maxNdcX && minX > -maxNdcX) {
-        const shiftX = Math.max(0.55, (maxX - maxNdcX) * 12.0);
+        const shiftX = THREE.MathUtils.clamp((maxX - maxNdcX) * 9.0, 0.45, 3.8);
         camTarget.x += shiftX;
-        camPos.x += shiftX * 0.92;
+        camPos.x += shiftX * 0.88;
         adjusted = true;
       }
+
+      camTarget.x = THREE.MathUtils.clamp(camTarget.x, -PITCH_HALF_X + 1.5, PITCH_HALF_X - 1.5);
+      camTarget.z = THREE.MathUtils.clamp(camTarget.z, -PITCH_HALF_Z + 1.5, PITCH_HALF_Z - 1.5);
+      this.clampCameraInsideBowl(camPos);
 
       if (!adjusted) break;
     }
   }
 
   private clampCameraInsideBowl(pos: THREE.Vector3): void {
-    // Keep camera strictly inside West/East stands (±33.5 roof / ±35.25 tiers),
-    // North stand (-22.8), and South back wall (+41.7, rising seats from +27.9)
-    pos.x = THREE.MathUtils.clamp(pos.x, -31.5, 31.5);
-    pos.z = THREE.MathUtils.clamp(pos.z, -20.5, 39.2);
-    if (pos.z > 26.8) {
-      pos.y = Math.max(pos.y, 10.2 + (pos.z - 26.8) * 0.58);
+    // Keep camera strictly inside open stadium bowl:
+    // - West/East stands & corner towers (±32.8 boards / ±33.5 roof / ±36.2 corners)
+    // - North stand wall (-22.8) and South stand tiers (start +27.8, rising slope ~0.66)
+    // - Overhead roof slab & steel ribs (yFront 20.5 at z=22.8 rising to yBack 22.5 at z=39.5)
+    pos.x = THREE.MathUtils.clamp(pos.x, -29.5, 29.5);
+    pos.z = THREE.MathUtils.clamp(pos.z, -19.2, 34.2);
+    if (pos.z > 25.2) {
+      const minStandY = 10.8 + (pos.z - 25.2) * 0.72;
+      pos.y = Math.max(pos.y, minStandY);
+    } else {
+      pos.y = Math.max(pos.y, 2.2);
     }
+    const roofY =
+      pos.z > 22.8 ? 20.5 + (pos.z - 22.8) * ((22.5 - 20.5) / (39.5 - 22.8)) : 20.5;
+    pos.y = Math.min(pos.y, roofY - 1.35);
   }
 
   private updateCamera(dt: number): void {
     const aspect = this.camera.aspect || 1.6;
     const isPortrait = aspect < 0.9;
+    if (
+      !Number.isFinite(_visBallPos.x) ||
+      !Number.isFinite(_visBallPos.y) ||
+      !Number.isFinite(_visBallPos.z)
+    ) {
+      _visBallPos.set(0, BALL_RADIUS, 0);
+    }
 
     let nextPhase: 'none' | 'scorer' | 'coach' | 'replay' | 'intro' | 'penalty' = 'none';
 
@@ -9801,22 +9866,22 @@ export class MatchEngine3D {
     } else if (this.setPiece.type === 'corner') {
       const signX = this.setPiece.spotX >= 0 ? 1 : -1;
       const signZ = this.setPiece.spotZ >= 0 ? 1 : -1;
-      const boxTargetX = signX * (PITCH_HALF_X - 5.4);
+      const boxTargetX = signX * (PITCH_HALF_X - 6.2);
       if (signZ > 0) {
-        // Bottom corner: frame both the corner flag/taker (+19z) above HUD and the penalty box (0z)
-        _camTarget.set(boxTargetX, 0.9, 9.6);
+        // High South TV angle framing bottom corner flag/taker and penalty box clear of stand risers & roof
+        _camTarget.set(boxTargetX, 0.9, 7.6);
         _camPos.set(
-          signX * (PITCH_HALF_X - 11.2),
-          isPortrait ? 19.2 : 15.2,
-          isPortrait ? 39.2 : 35.6
+          signX * (PITCH_HALF_X - 11.8),
+          isPortrait ? 18.4 : 16.2,
+          isPortrait ? 33.0 : 30.8
         );
       } else {
-        // Top corner: frame both top corner flag/taker (-19z) and the penalty box (0z)
-        _camTarget.set(boxTargetX, 0.9, -7.4);
+        // High South TV angle framing top corner flag/taker and penalty box
+        _camTarget.set(boxTargetX, 0.9, -6.2);
         _camPos.set(
-          signX * (PITCH_HALF_X - 11.2),
-          isPortrait ? 19.0 : 15.0,
-          isPortrait ? 21.8 : 18.4
+          signX * (PITCH_HALF_X - 11.8),
+          isPortrait ? 17.8 : 15.6,
+          isPortrait ? 24.4 : 21.8
         );
       }
       _cornerBoxPt.set(boxTargetX, 0.9, 0);
@@ -9825,45 +9890,48 @@ export class MatchEngine3D {
         0.5,
         this.setPiece.spotZ + signZ * 0.45
       );
-      this.ensurePointsInSafeFrustum([_cornerBoxPt, _cornerSpotPt], _camPos, _camTarget, 0.80, -0.56, 0.78);
+      this.ensurePointsInSafeFrustum([_cornerBoxPt, _cornerSpotPt], _camPos, _camTarget, 0.82, -0.56, 0.78);
     } else if (this.setPiece.type === 'throwin') {
       const signZ = this.setPiece.spotZ >= 0 ? 1 : -1;
-      const targetX = THREE.MathUtils.clamp(this.setPiece.spotX, -24.5, 24.5);
-      const targetZ = this.setPiece.spotZ * 0.78;
-      const camHeight = isPortrait ? 12.6 : 10.4;
-      const camZOffset = isPortrait ? 19.5 : 17.5;
-      _camTarget.set(targetX, 0.95, targetZ);
-      _camPos.set(targetX * 0.90, camHeight, targetZ + camZOffset);
+      const targetX = THREE.MathUtils.clamp(this.setPiece.spotX, -23.0, 23.0);
+      if (signZ > 0) {
+        // Elevated sideline TV view strictly above South stand risers and below roof overhang
+        _camTarget.set(targetX, 0.95, 10.5);
+        _camPos.set(targetX * 0.90, isPortrait ? 17.2 : 14.8, isPortrait ? 31.2 : 29.2);
+      } else {
+        _camTarget.set(targetX, 0.95, -9.8);
+        _camPos.set(targetX * 0.90, isPortrait ? 15.6 : 13.2, isPortrait ? 17.5 : 14.8);
+      }
       _throwSpotPt.set(this.setPiece.spotX, 1.0, this.setPiece.spotZ + signZ * 0.45);
-      this.ensurePointsInSafeFrustum([_throwSpotPt], _camPos, _camTarget, 0.80, -0.56, 0.78);
+      this.ensurePointsInSafeFrustum([_throwSpotPt], _camPos, _camTarget, 0.82, -0.56, 0.78);
     } else if (this.setPiece.type === 'goalkick') {
       const signX = this.setPiece.spotX >= 0 ? 1 : -1;
-      const targetX = isPortrait ? signX * 20.5 : signX * 15.8;
-      const camHeight = isPortrait ? 15.6 : 11.8;
-      const camZOffset = isPortrait ? 24.8 : 20.4;
-      _camPos.set(isPortrait ? signX * 17.8 : signX * 13.5, camHeight, camZOffset);
-      _camTarget.set(targetX, 0.85, this.setPiece.spotZ * (isPortrait ? 0.25 : 0.2));
+      const targetX = signX * (isPortrait ? 17.5 : 14.2);
+      _camTarget.set(targetX, 0.85, this.setPiece.spotZ * 0.25);
+      _camPos.set(
+        signX * (isPortrait ? 14.8 : 11.8),
+        isPortrait ? 17.2 : 14.4,
+        isPortrait ? 27.6 : 24.6
+      );
       _goalKickSpotPt.set(this.setPiece.spotX, 0.35, this.setPiece.spotZ);
       this.ensurePointsInSafeFrustum([_goalKickSpotPt], _camPos, _camTarget, 0.82, -0.58, 0.78);
     } else if (this.setPiece.type === 'freekick') {
+      // Elevated, stable South-sideline TV camera showing ball, taker, wall, keeper & goal with zero obstacles
       const attackDir = this.getAttackDir(this.setPiece.team);
       const targetGoalX = attackDir * PITCH_HALF_X;
-      const spotX = this.setPiece.spotX;
-      const spotZ = this.setPiece.spotZ;
-      const dx = targetGoalX - spotX;
-      const dz = -spotZ;
-      const d = Math.hypot(dx, dz) || 1;
-      const dirX = dx / d;
-      const dirZ = dz / d;
-      _camPos.set(
-        THREE.MathUtils.clamp(spotX - dirX * (isPortrait ? 9.5 : 8.2), -PITCH_HALF_X - 4.5, PITCH_HALF_X + 4.5),
-        isPortrait ? 4.4 : 3.4,
-        THREE.MathUtils.clamp(spotZ - dirZ * (isPortrait ? 9.5 : 8.2) + 2.4, -PITCH_HALF_Z - 4.5, PITCH_HALF_Z + 4.5)
+      const spotX = THREE.MathUtils.clamp(this.setPiece.spotX, -PITCH_HALF_X + 2.0, PITCH_HALF_X - 2.0);
+      const spotZ = THREE.MathUtils.clamp(this.setPiece.spotZ, -PITCH_HALF_Z + 1.5, PITCH_HALF_Z - 1.5);
+      const targetX = THREE.MathUtils.clamp(
+        THREE.MathUtils.lerp(spotX, targetGoalX, 0.38),
+        -22.5,
+        22.5
       );
-      _camTarget.set(
-        THREE.MathUtils.lerp(spotX, targetGoalX, 0.45),
-        1.15,
-        THREE.MathUtils.lerp(spotZ, 0, 0.45)
+      const targetZ = THREE.MathUtils.clamp(spotZ * 0.42, -9.5, 10.5);
+      _camTarget.set(targetX, 1.0, targetZ);
+      _camPos.set(
+        THREE.MathUtils.clamp(targetX * 0.88 - attackDir * 2.4, -28.0, 28.0),
+        isPortrait ? 16.6 : 14.6,
+        THREE.MathUtils.clamp(targetZ + (isPortrait ? 25.0 : 21.8), 18.5, 31.8)
       );
       _freeKickPt.set(targetGoalX, 1.3, 0);
       this.ensurePointsInSafeFrustum([_visBallPos, _freeKickPt], _camPos, _camTarget, 0.84, -0.58, 0.82);

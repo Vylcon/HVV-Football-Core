@@ -309,6 +309,7 @@ export interface PostFxController {
   render(dt: number): void;
   resize(w: number, h: number): void;
   setDynamicPerfBias(lowPerf: boolean): void;
+  forceDirectFallback?(): void;
   dispose(): void;
 }
 
@@ -359,6 +360,7 @@ export function createFifacherPostFX(
     let healthy = true;
     let perfBias = false;
     let verified = false;
+    let frameCount = 0;
 
     const resize = (w: number, h: number) => {
       if (!healthy || perfBias) return;
@@ -370,6 +372,8 @@ export function createFifacherPostFX(
 
     return {
       render() {
+        const gl = renderer.getContext();
+        if (gl.isContextLost?.()) return;
         if (!healthy || perfBias) {
           renderer.setRenderTarget(null);
           renderer.render(scene, camera);
@@ -377,9 +381,9 @@ export function createFifacherPostFX(
         }
         try {
           composer.render();
-          if (!verified) {
+          frameCount++;
+          if (!verified || frameCount % 60 === 0) {
             verified = true;
-            const gl = renderer.getContext();
             if (gl.getError() !== gl.NO_ERROR) {
               healthy = false;
               renderer.setRenderTarget(null);
@@ -395,6 +399,9 @@ export function createFifacherPostFX(
       resize,
       setDynamicPerfBias(lowPerf: boolean) {
         perfBias = lowPerf;
+      },
+      forceDirectFallback() {
+        healthy = false;
       },
       dispose() {
         mobileTarget.dispose();
@@ -451,22 +458,29 @@ export function createFifacherPostFX(
   let postFxHealthy = true;
   let perfBias = false;
   let verifiedFirstFrame = false;
+  let frameCount = 0;
   const baseDof = isUltra ? 0.44 : 0.38;
 
   const syncCamera = () => {
     const e = camera.projectionMatrix.elements;
-    const tx = e[0] !== 0 ? 1 / Math.abs(e[0]) : 0.5;
-    const ty = e[5] !== 0 ? 1 / Math.abs(e[5]) : 0.35;
+    const rawTx = e[0] !== 0 ? 1 / Math.abs(e[0]) : 0.5;
+    const rawTy = e[5] !== 0 ? 1 / Math.abs(e[5]) : 0.35;
+    const tx = Number.isFinite(rawTx) ? rawTx : 0.5;
+    const ty = Number.isFinite(rawTy) ? rawTy : 0.35;
     gu.uTanHalf.value.set(tx, ty);
-    gu.uNear.value = camera.near;
-    gu.uFar.value = camera.far;
+    gu.uNear.value = Number.isFinite(camera.near) ? camera.near : 0.4;
+    gu.uFar.value = Number.isFinite(camera.far) ? camera.far : 650;
     const m = camera.matrixWorld.elements;
-    gu.uCamRowY.value.set(m[1], m[5], m[9]);
-    gu.uCamY.value = m[13];
-    const dy = m[9] * -1;
+    const r0 = Number.isFinite(m[1]) ? m[1] : 0;
+    const r1 = Number.isFinite(m[5]) ? m[5] : 1;
+    const r2 = Number.isFinite(m[9]) ? m[9] : 0;
+    const cy = Number.isFinite(m[13]) ? m[13] : 11;
+    gu.uCamRowY.value.set(r0, r1, r2);
+    gu.uCamY.value = cy;
+    const dy = r2 * -1;
     let fb = 38;
-    if (dy < -0.02) fb = clamp((1.0 - m[13]) / dy, 8, 120);
-    gu.uFocusFallback.value = fb;
+    if (dy < -0.02) fb = clamp((1.0 - cy) / dy, 8, 120);
+    gu.uFocusFallback.value = Number.isFinite(fb) ? fb : 38;
   };
 
   const resize = (w: number, h: number) => {
@@ -485,6 +499,8 @@ export function createFifacherPostFX(
 
   return {
     render(dt: number) {
+      const gl = renderer.getContext();
+      if (gl.isContextLost?.()) return;
       if (!postFxHealthy) {
         renderer.setRenderTarget(null);
         renderer.render(scene, camera);
@@ -502,9 +518,9 @@ export function createFifacherPostFX(
       syncCamera();
       try {
         composer.render();
-        if (!verifiedFirstFrame) {
+        frameCount++;
+        if (!verifiedFirstFrame || frameCount % 60 === 0) {
           verifiedFirstFrame = true;
-          const gl = renderer.getContext();
           const err = gl.getError();
           if (err !== gl.NO_ERROR) {
             postFxHealthy = false;
@@ -521,6 +537,9 @@ export function createFifacherPostFX(
     resize,
     setDynamicPerfBias(lowPerf: boolean) {
       perfBias = lowPerf;
+    },
+    forceDirectFallback() {
+      postFxHealthy = false;
     },
     dispose() {
       sceneTarget.depthTexture?.dispose();

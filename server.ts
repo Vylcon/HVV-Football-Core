@@ -927,6 +927,50 @@ async function startServer(): Promise<void> {
         next();
         return;
       }
+      // Vite 8 still opens an HMR WebSocket from /@vite/client even when hmr: false and
+      // ws: false are set in middlewareMode; serve the matching exports without opening a socket.
+      if (req.path === '/@vite/client') {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(
+          [
+            'const sheets = new Map();',
+            'export function createHotContext() {',
+            '  return {',
+            '    accept() {},',
+            '    dispose() {},',
+            '    prune() {},',
+            '    invalidate() {},',
+            '    on() {},',
+            '    off() {},',
+            '    send() {},',
+            '    data: {},',
+            '  };',
+            '}',
+            'export function updateStyle(id, content) {',
+            '  let el = sheets.get(id);',
+            '  if (!el) {',
+            '    el = document.createElement("style");',
+            '    el.setAttribute("type", "text/css");',
+            '    el.setAttribute("data-vite-dev-id", id);',
+            '    document.head.appendChild(el);',
+            '    sheets.set(id, el);',
+            '  }',
+            '  el.textContent = content;',
+            '}',
+            'export function removeStyle(id) {',
+            '  const el = sheets.get(id);',
+            '  if (el) {',
+            '    el.remove();',
+            '    sheets.delete(id);',
+            '  }',
+            '}',
+            'export function injectQuery(url) { return url; }',
+            'export class ErrorOverlay extends HTMLElement {}',
+          ].join('\n')
+        );
+        return;
+      }
       viteReadyPromise!
         .then((vite) => vite.middlewares(req, res, next))
         .catch((err) => next(err));
