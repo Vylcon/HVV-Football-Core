@@ -890,28 +890,107 @@ export function createZeroPlayerSeasonStats(): PlayerSeasonStat[] {
 
 export type ResetLeaderboardResult =
   | { ok: true; deletedEntries: number; resetCaptains: number; resetPlayers: number }
-  | { ok: false; reason: 'auth_cancelled' | 'not_admin' | 'error'; message: string };
+  | {
+      ok: false;
+      reason: 'auth_cancelled' | 'auth_blocked' | 'not_admin' | 'error';
+      code?: string;
+      message: string;
+    };
+
+export function clearLocalLeaderboardCache(): void {
+  setLocalLeaderboardEntries([]);
+  setLocalCaptainLeaderboard(createZeroCaptainLeaderboard());
+  setLocalPlayerSeasonStats(createZeroPlayerSeasonStats());
+}
+
+const ADMIN_EMAIL = 'saxoblauw@gmail.com';
+
+function describeAuthError(err: unknown): {
+  reason: 'auth_cancelled' | 'auth_blocked' | 'error';
+  code: string;
+  message: string;
+} {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const rawMsg = err instanceof Error ? err.message : String(err);
+
+  if (code === 'auth/popup-blocked') {
+    return {
+      reason: 'auth_blocked',
+      code,
+      message:
+        'De Google-inlogpop-up werd geblokkeerd door de browser of dit venster. Open de app apart of sta pop-ups toe.',
+    };
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return {
+      reason: 'auth_blocked',
+      code,
+      message:
+        'Dit domein staat nog niet op de lijst van toegestane domeinen in Firebase Authentication. Open de app op het hoofdwebadres of reset rechtstreeks in Firestore.',
+    };
+  }
+  if (code === 'auth/operation-not-supported-in-this-environment') {
+    return {
+      reason: 'auth_blocked',
+      code,
+      message:
+        'Google-inloggen werkt niet binnen dit ingebedde venster. Open de app in een apart browsertabblad.',
+    };
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return {
+      reason: 'auth_blocked',
+      code,
+      message:
+        'Google-inloggen staat nog niet aan in Firebase Authentication.',
+    };
+  }
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return {
+      reason: 'auth_cancelled',
+      code,
+      message: 'Het Google-inlogvenster werd gesloten voordat je klaar was.',
+    };
+  }
+  return {
+    reason: 'error',
+    code: code || 'auth/unknown',
+    message: `Google-inloggen mislukte (${code || rawMsg.slice(0, 80)}).`,
+  };
+}
 
 export async function resetLeaderboardToZero(): Promise<ResetLeaderboardResult> {
   let user = auth.currentUser;
-  if (!user || !user.emailVerified) {
+  const needsAdminSignIn =
+    !user ||
+    !user.emailVerified ||
+    (user.email || '').toLowerCase() !== ADMIN_EMAIL;
+
+  if (needsAdminSignIn) {
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       user = cred.user;
-    } catch {
+    } catch (err) {
+      console.error('Admin Google sign-in failed:', err);
+      const info = describeAuthError(err);
       return {
         ok: false,
-        reason: 'auth_cancelled',
-        message: 'Inloggen met Google geannuleerd. Er is niets gewist.',
+        reason: info.reason,
+        code: info.code,
+        message: info.message,
       };
     }
   }
 
-  if (!user || !user.emailVerified) {
+  if (!user || !user.emailVerified || (user.email || '').toLowerCase() !== ADMIN_EMAIL) {
     return {
       ok: false,
       reason: 'not_admin',
-      message: 'Je Google-account kon niet geverifieerd worden.',
+      code: 'auth/not-admin',
+      message: `Je bent ingelogd als ${user?.email || 'onbekend'}, maar alleen ${ADMIN_EMAIL} mag het gedeelde leaderboard op 0 zetten.`,
     };
   }
 
@@ -1000,23 +1079,28 @@ export async function resetLeaderboardToZero(): Promise<ResetLeaderboardResult> 
     }
 
     // 4. Clear local cache so this device immediately shows all zeros
-    setLocalLeaderboardEntries([]);
-    setLocalCaptainLeaderboard(createZeroCaptainLeaderboard());
-    setLocalPlayerSeasonStats(createZeroPlayerSeasonStats());
+    clearLocalLeaderboardCache();
 
     return { ok: true, deletedEntries, resetCaptains, resetPlayers };
   } catch (error) {
+    console.error('Leaderboard reset write failed:', error);
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code || '')
+        : '';
     if (isPermissionError(error)) {
       return {
         ok: false,
         reason: 'not_admin',
+        code: code || 'permission-denied',
         message: 'Alleen het beheerdersaccount mag het gedeelde leaderboard op 0 zetten.',
       };
     }
     return {
       ok: false,
       reason: 'error',
-      message: 'Resetten mislukt. Controleer je internetverbinding en probeer opnieuw.',
+      code: code || 'firestore/error',
+      message: `Resetten mislukt (${code || 'netwerkfout'}). Probeer opnieuw of reset in Firestore.`,
     };
   }
 }

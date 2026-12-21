@@ -21,6 +21,7 @@ import {
 } from './data/houthalenSquad';
 import { auth, testConnection } from './firebase';
 import {
+  clearLocalLeaderboardCache,
   createZeroCaptainLeaderboard,
   createZeroPlayerSeasonStats,
   fetchCaptainLeaderboard,
@@ -34,6 +35,7 @@ import {
   reconcilePlayerStatsWithEntries,
   recordMatchResult,
   resetLeaderboardToZero,
+  ResetLeaderboardResult,
   saveUserSquadConfig,
   syncPendingLocalEntries,
 } from './services/leaderboardService';
@@ -744,22 +746,30 @@ export default function App() {
     );
   };
 
-  const handleResetLeaderboard = useCallback(async (): Promise<boolean> => {
+  const handleResetLeaderboard = useCallback(async (): Promise<ResetLeaderboardResult> => {
     setResettingBoard(true);
     try {
       const result = await resetLeaderboardToZero();
       if (!result.ok) {
         showToast(result.message);
-        return false;
+        return result;
       }
       setLeaderboardEntries([]);
       setCaptainLeaderboard(createZeroCaptainLeaderboard());
       setPlayerSeasonStats(createZeroPlayerSeasonStats());
       showToast('Iedereen staat weer op 0 in het leaderboard.');
-      return true;
+      return result;
     } finally {
       setResettingBoard(false);
     }
+  }, [showToast]);
+
+  const handleClearLocalLeaderboard = useCallback(() => {
+    clearLocalLeaderboardCache();
+    setLeaderboardEntries([]);
+    setCaptainLeaderboard(createZeroCaptainLeaderboard());
+    setPlayerSeasonStats(createZeroPlayerSeasonStats());
+    showToast('Lokale cache gewist. Vernieuw om de cloudstand te zien.');
   }, [showToast]);
 
   const captainName =
@@ -933,6 +943,7 @@ export default function App() {
                   onSyncPending={handleSyncPending}
                   onRefresh={refreshLeaderboard}
                   onResetLeaderboard={handleResetLeaderboard}
+                  onClearLocalLeaderboard={handleClearLocalLeaderboard}
                 />
               )}
             </main>
