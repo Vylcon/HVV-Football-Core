@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Cloud, Crown, Info, RefreshCw, ShieldCheck, Trophy, Users } from 'lucide-react';
+import { Cloud, Crown, Info, RefreshCw, RotateCcw, ShieldCheck, Trophy, Users } from 'lucide-react';
 import { CaptainLeaderboardStat, LeaderboardEntry, PlayerSeasonStat } from '../types/game';
 
 interface LeaderboardViewProps {
@@ -8,9 +8,11 @@ interface LeaderboardViewProps {
   entries: LeaderboardEntry[];
   playerStats: PlayerSeasonStat[];
   loading: boolean;
+  resetting: boolean;
   pendingCount: number;
   onSyncPending: () => void;
   onRefresh: () => void;
+  onResetLeaderboard: () => Promise<boolean>;
 }
 
 export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
@@ -19,12 +21,15 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   entries,
   playerStats,
   loading,
+  resetting,
   pendingCount,
   onSyncPending,
   onRefresh,
+  onResetLeaderboard,
 }) => {
   const [subTab, setSubTab] = useState<'captains' | 'matches' | 'players'>('captains');
   const [showScoringInfo, setShowScoringInfo] = useState(false);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   const sortedCaptains = [...captainBoard].sort(
     (a, b) =>
@@ -79,14 +84,65 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           <button
             type="button"
             onClick={onRefresh}
-            disabled={loading}
-            className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[#00A859] hover:bg-[#059669] text-xs font-bold text-white inline-flex items-center gap-2 shadow-md shadow-[#00A859]/20"
+            disabled={loading || resetting}
+            className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[#00A859] hover:bg-[#059669] disabled:opacity-60 text-xs font-bold text-white inline-flex items-center gap-2 shadow-md shadow-[#00A859]/20 whitespace-nowrap shrink-0"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             Vernieuwen
           </button>
+
+          <button
+            type="button"
+            data-testid="leaderboard-reset-trigger"
+            disabled={loading || resetting}
+            onClick={() => setConfirmResetOpen((v) => !v)}
+            className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[#121A26] border border-red-500/40 hover:border-red-400 text-xs font-semibold text-red-300 hover:text-red-200 disabled:opacity-60 inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors"
+          >
+            <RotateCcw className="w-4 h-4 shrink-0" />
+            <span>Reset naar 0</span>
+          </button>
         </div>
       </div>
+
+      {confirmResetOpen && (
+        <div
+          role="alertdialog"
+          aria-label="Leaderboard resetten naar 0"
+          className="rounded-2xl bg-[#1F1517] border border-red-500/45 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="space-y-1">
+            <p className="text-sm font-bold text-white">
+              Iedereen terugzetten op 0?
+            </p>
+            <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
+              Alle kapiteinspunten, spelerstatistieken en gespeelde matchen in het gedeelde leaderboard worden gewist. Alleen de beheerder (Google-login) kan dit uitvoeren.
+            </p>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              disabled={resetting}
+              onClick={() => setConfirmResetOpen(false)}
+              className="min-h-[42px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 whitespace-nowrap"
+            >
+              Annuleer
+            </button>
+            <button
+              type="button"
+              data-testid="leaderboard-reset-confirm"
+              disabled={resetting}
+              onClick={async () => {
+                const ok = await onResetLeaderboard();
+                if (ok) setConfirmResetOpen(false);
+              }}
+              className="min-h-[42px] px-4 rounded-xl bg-[#D92B2B] hover:bg-red-600 disabled:opacity-60 text-xs font-bold text-white whitespace-nowrap inline-flex items-center gap-1.5"
+            >
+              <RotateCcw className={`w-3.5 h-3.5 ${resetting ? 'animate-spin' : ''}`} />
+              <span>{resetting ? 'Bezig...' : 'Bevestig reset (0)'}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {showScoringInfo && (
         <div className="rounded-2xl bg-[#141D18] border border-[#F4C430]/40 p-4 text-xs sm:text-sm text-slate-200 space-y-1.5 leading-relaxed">

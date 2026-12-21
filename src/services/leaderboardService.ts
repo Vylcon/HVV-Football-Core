@@ -10,9 +10,11 @@ import {
   setDoc,
   Timestamp,
   where,
+  writeBatch,
 } from 'firebase/firestore';
+import { signInWithPopup } from 'firebase/auth';
 import { HOUTHALEN_U12_SQUAD } from '../data/houthalenSquad';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import {
   CaptainLeaderboardStat,
   FormationId,
@@ -219,9 +221,14 @@ export async function fetchLeaderboardEntries(): Promise<LeaderboardEntry[]> {
 
     const cloudIds = new Set(cloud.map((c) => c.id));
     const unsyncedLocal = local.filter((l) => l.pendingSync && !cloudIds.has(l.id));
-    return [...cloud, ...unsyncedLocal].sort(
+    const merged = [...cloud, ...unsyncedLocal].sort(
       (a, b) => b.createdAtMs - a.createdAtMs || b.pointsEarned - a.pointsEarned
     );
+    // Sync local cache to cloud truth so resets clear stale local history
+    if (unsyncedLocal.length === 0) {
+      setLocalLeaderboardEntries(merged);
+    }
+    return merged;
   } catch (error) {
     if (isPermissionError(error)) {
       handleFirestoreError(error, OperationType.LIST, path);
@@ -239,8 +246,14 @@ export async function fetchCaptainLeaderboard(): Promise<CaptainLeaderboardStat[
       where('teamCode', '==', 'HVV_U12'),
       limit(20)
     );
+    const hasPendingLocal = getLocalLeaderboardEntries().some((e) => e.pendingSync);
     const snap = await getDocs(q);
     if (snap.empty) {
+      if (!hasPendingLocal) {
+        const zeroed = createZeroCaptainLeaderboard();
+        setLocalCaptainLeaderboard(zeroed);
+        return zeroed;
+      }
       return local;
     }
     const cloudMap = new Map<string, CaptainLeaderboardStat>();
@@ -261,10 +274,10 @@ export async function fetchCaptainLeaderboard(): Promise<CaptainLeaderboardStat[
         lastOpponent: String(data.lastOpponent || '-'),
       });
     }
-    return HOUTHALEN_U12_SQUAD.map((p) => {
+    const result: CaptainLeaderboardStat[] = HOUTHALEN_U12_SQUAD.map((p) => {
       const c = cloudMap.get(p.id);
       const l = local.find((x) => x.playerId === p.id);
-      if (c && l) {
+      if (hasPendingLocal && c && l) {
         return {
           ...c,
           captainPoints: Math.max(c.captainPoints, l.captainPoints),
@@ -278,8 +291,27 @@ export async function fetchCaptainLeaderboard(): Promise<CaptainLeaderboardStat[
           lastOpponent: c.captainMatches >= l.captainMatches ? c.lastOpponent : l.lastOpponent,
         };
       }
-      return c || l!;
+      return (
+        c || {
+          playerId: p.id,
+          playerName: p.name,
+          teamCode: 'HVV_U12' as const,
+          captainPoints: 0,
+          bestMatchPoints: 0,
+          captainMatches: 0,
+          captainWins: 0,
+          captainDraws: 0,
+          goalsScored: 0,
+          goalsConceded: 0,
+          cleanSheets: 0,
+          lastOpponent: '-',
+        }
+      );
     });
+    if (!hasPendingLocal) {
+      setLocalCaptainLeaderboard(result);
+    }
+    return result;
   } catch (error) {
     if (isPermissionError(error)) {
       handleFirestoreError(error, OperationType.LIST, path);
@@ -297,8 +329,14 @@ export async function fetchPlayerSeasonStats(): Promise<PlayerSeasonStat[]> {
       where('teamCode', '==', 'HVV_U12'),
       limit(20)
     );
+    const hasPendingLocal = getLocalLeaderboardEntries().some((e) => e.pendingSync);
     const snap = await getDocs(q);
     if (snap.empty) {
+      if (!hasPendingLocal) {
+        const zeroed = createZeroPlayerSeasonStats();
+        setLocalPlayerSeasonStats(zeroed);
+        return zeroed;
+      }
       return local;
     }
     const cloudMap = new Map<string, PlayerSeasonStat>();
@@ -318,10 +356,10 @@ export async function fetchPlayerSeasonStats(): Promise<PlayerSeasonStat[]> {
         mvpPoints: Number(data.mvpPoints || 0),
       });
     }
-    return HOUTHALEN_U12_SQUAD.map((p) => {
+    const result: PlayerSeasonStat[] = HOUTHALEN_U12_SQUAD.map((p) => {
       const c = cloudMap.get(p.id);
       const l = local.find((x) => x.playerId === p.id);
-      if (c && l) {
+      if (hasPendingLocal && c && l) {
         return {
           ...c,
           goals: Math.max(c.goals, l.goals),
@@ -334,8 +372,26 @@ export async function fetchPlayerSeasonStats(): Promise<PlayerSeasonStat[]> {
           mvpPoints: Math.max(c.mvpPoints, l.mvpPoints),
         };
       }
-      return c || l!;
+      return (
+        c || {
+          playerId: p.id,
+          playerName: p.name,
+          teamCode: 'HVV_U12' as const,
+          goals: 0,
+          assists: 0,
+          matchesPlayed: 0,
+          wins: 0,
+          cleanSheets: 0,
+          captainAppearances: 0,
+          mvpAwards: 0,
+          mvpPoints: 0,
+        }
+      );
     });
+    if (!hasPendingLocal) {
+      setLocalPlayerSeasonStats(result);
+    }
+    return result;
   } catch (error) {
     if (isPermissionError(error)) {
       handleFirestoreError(error, OperationType.LIST, path);
@@ -797,6 +853,172 @@ export async function syncPendingLocalEntries(): Promise<number> {
   }
   setLocalLeaderboardEntries(updated);
   return count;
+}
+
+export function createZeroCaptainLeaderboard(): CaptainLeaderboardStat[] {
+  return HOUTHALEN_U12_SQUAD.map((p) => ({
+    playerId: p.id,
+    playerName: p.name,
+    teamCode: 'HVV_U12',
+    captainPoints: 0,
+    bestMatchPoints: 0,
+    captainMatches: 0,
+    captainWins: 0,
+    captainDraws: 0,
+    goalsScored: 0,
+    goalsConceded: 0,
+    cleanSheets: 0,
+    lastOpponent: '-',
+  }));
+}
+
+export function createZeroPlayerSeasonStats(): PlayerSeasonStat[] {
+  return HOUTHALEN_U12_SQUAD.map((p) => ({
+    playerId: p.id,
+    playerName: p.name,
+    teamCode: 'HVV_U12',
+    goals: 0,
+    assists: 0,
+    matchesPlayed: 0,
+    wins: 0,
+    cleanSheets: 0,
+    captainAppearances: 0,
+    mvpAwards: 0,
+    mvpPoints: 0,
+  }));
+}
+
+export type ResetLeaderboardResult =
+  | { ok: true; deletedEntries: number; resetCaptains: number; resetPlayers: number }
+  | { ok: false; reason: 'auth_cancelled' | 'not_admin' | 'error'; message: string };
+
+export async function resetLeaderboardToZero(): Promise<ResetLeaderboardResult> {
+  let user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      user = cred.user;
+    } catch {
+      return {
+        ok: false,
+        reason: 'auth_cancelled',
+        message: 'Inloggen met Google geannuleerd. Er is niets gewist.',
+      };
+    }
+  }
+
+  if (!user || !user.emailVerified) {
+    return {
+      ok: false,
+      reason: 'not_admin',
+      message: 'Je Google-account kon niet geverifieerd worden.',
+    };
+  }
+
+  try {
+    let resetCaptains = 0;
+    let resetPlayers = 0;
+    let deletedEntries = 0;
+
+    // 1. Reset existing captainLeaderboard docs to 0
+    const capSnap = await getDocs(
+      query(collection(db, 'captainLeaderboard'), where('teamCode', '==', 'HVV_U12'), limit(50))
+    );
+    if (!capSnap.empty) {
+      const capBatch = writeBatch(db);
+      for (const d of capSnap.docs) {
+        const data = d.data();
+        const playerId = String(data.playerId || d.id);
+        const playerName =
+          HOUTHALEN_U12_SQUAD.find((p) => p.id === playerId)?.name ||
+          String(data.playerName || playerId).slice(0, 32);
+        capBatch.update(d.ref, {
+          playerId,
+          playerName,
+          teamCode: 'HVV_U12',
+          captainPoints: 0,
+          bestMatchPoints: 0,
+          captainMatches: 0,
+          captainWins: 0,
+          captainDraws: 0,
+          goalsScored: 0,
+          goalsConceded: 0,
+          cleanSheets: 0,
+          lastOpponent: '-',
+          updatedAt: serverTimestamp(),
+        });
+        resetCaptains++;
+      }
+      await capBatch.commit();
+    }
+
+    // 2. Reset existing playerSeasonStats docs to 0
+    const statSnap = await getDocs(
+      query(collection(db, 'playerSeasonStats'), where('teamCode', '==', 'HVV_U12'), limit(50))
+    );
+    if (!statSnap.empty) {
+      const statBatch = writeBatch(db);
+      for (const d of statSnap.docs) {
+        const data = d.data();
+        const playerId = String(data.playerId || d.id);
+        const playerName =
+          HOUTHALEN_U12_SQUAD.find((p) => p.id === playerId)?.name ||
+          String(data.playerName || playerId).slice(0, 32);
+        statBatch.update(d.ref, {
+          playerId,
+          playerName,
+          teamCode: 'HVV_U12',
+          goals: 0,
+          assists: 0,
+          matchesPlayed: 0,
+          wins: 0,
+          cleanSheets: 0,
+          captainAppearances: 0,
+          mvpAwards: 0,
+          mvpPoints: 0,
+          lastUpdatedByUid: user.uid,
+          updatedAt: serverTimestamp(),
+        });
+        resetPlayers++;
+      }
+      await statBatch.commit();
+    }
+
+    // 3. Delete all public match history entries in bounded batches
+    for (let round = 0; round < 5; round++) {
+      const entrySnap = await getDocs(
+        query(collection(db, 'leaderboardEntries'), where('isPublic', '==', true), limit(200))
+      );
+      if (entrySnap.empty) break;
+      const entryBatch = writeBatch(db);
+      for (const d of entrySnap.docs) {
+        entryBatch.delete(d.ref);
+        deletedEntries++;
+      }
+      await entryBatch.commit();
+      if (entrySnap.size < 200) break;
+    }
+
+    // 4. Clear local cache so this device immediately shows all zeros
+    setLocalLeaderboardEntries([]);
+    setLocalCaptainLeaderboard(createZeroCaptainLeaderboard());
+    setLocalPlayerSeasonStats(createZeroPlayerSeasonStats());
+
+    return { ok: true, deletedEntries, resetCaptains, resetPlayers };
+  } catch (error) {
+    if (isPermissionError(error)) {
+      return {
+        ok: false,
+        reason: 'not_admin',
+        message: 'Alleen het beheerdersaccount mag het gedeelde leaderboard op 0 zetten.',
+      };
+    }
+    return {
+      ok: false,
+      reason: 'error',
+      message: 'Resetten mislukt. Controleer je internetverbinding en probeer opnieuw.',
+    };
+  }
 }
 
 export async function saveUserSquadConfig(

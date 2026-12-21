@@ -21,6 +21,8 @@ import {
 } from './data/houthalenSquad';
 import { auth, testConnection } from './firebase';
 import {
+  createZeroCaptainLeaderboard,
+  createZeroPlayerSeasonStats,
   fetchCaptainLeaderboard,
   fetchLeaderboardEntries,
   fetchPlayerSeasonStats,
@@ -31,6 +33,7 @@ import {
   reconcileCaptainLeaderboardWithEntries,
   reconcilePlayerStatsWithEntries,
   recordMatchResult,
+  resetLeaderboardToZero,
   saveUserSquadConfig,
   syncPendingLocalEntries,
 } from './services/leaderboardService';
@@ -226,6 +229,7 @@ export default function App() {
     )
   );
   const [loadingBoard, setLoadingBoard] = useState<boolean>(false);
+  const [resettingBoard, setResettingBoard] = useState<boolean>(false);
   const [toast, setToast] = useState<string | null>(null);
   const [deepLinkRoomCode, setDeepLinkRoomCode] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -740,6 +744,24 @@ export default function App() {
     );
   };
 
+  const handleResetLeaderboard = useCallback(async (): Promise<boolean> => {
+    setResettingBoard(true);
+    try {
+      const result = await resetLeaderboardToZero();
+      if (!result.ok) {
+        showToast(result.message);
+        return false;
+      }
+      setLeaderboardEntries([]);
+      setCaptainLeaderboard(createZeroCaptainLeaderboard());
+      setPlayerSeasonStats(createZeroPlayerSeasonStats());
+      showToast('Iedereen staat weer op 0 in het leaderboard.');
+      return true;
+    } finally {
+      setResettingBoard(false);
+    }
+  }, [showToast]);
+
   const captainName =
     hydratedSquad.find((p) => p.id === captainId)?.name || 'Elijah';
   const pendingCount = leaderboardEntries.filter((e) => e.pendingSync).length;
@@ -906,9 +928,11 @@ export default function App() {
                   entries={leaderboardEntries}
                   playerStats={playerSeasonStats}
                   loading={loadingBoard}
+                  resetting={resettingBoard}
                   pendingCount={pendingCount}
                   onSyncPending={handleSyncPending}
                   onRefresh={refreshLeaderboard}
+                  onResetLeaderboard={handleResetLeaderboard}
                 />
               )}
             </main>
