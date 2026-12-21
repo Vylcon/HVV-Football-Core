@@ -27,12 +27,13 @@ function buildParquetFloorTexture(W: number, H: number, hi: boolean): THREE.Canv
   return makeCanvasTexture(W, H, (g, w, h) => {
     const floorW = HALL_HALF_X * 2 + 2;
     const floorD = HALL_SOUTH_Z - HALL_NORTH_Z + 4;
+    const floorCenterZ = (HALL_NORTH_Z + HALL_SOUTH_Z) * 0.5;
+    const floorMinZ = floorCenterZ - floorD * 0.5;
     const cx = w * 0.5;
-    const cz = ((0 - HALL_NORTH_Z) / floorD) * h;
     const sx = w / floorW;
     const sz = h / floorD;
     const px = (x: number) => cx + x * sx;
-    const pz = (z: number) => cz + z * sz;
+    const pz = (z: number) => (z - floorMinZ) * sz;
 
     // Warm Belgian sports hall perimeter apron (muted sage/blue-grey linoleum around parquet)
     g.fillStyle = '#334152';
@@ -186,7 +187,7 @@ function buildParquetFloorTexture(W: number, H: number, hi: boolean): THREE.Canv
     }
 
     g.restore();
-  }, { anisotropy: 8 });
+  }, { wrap: THREE.ClampToEdgeWrapping, anisotropy: 8 });
 }
 
 function buildBoardingBannerTexture(opponentShort: string): THREE.CanvasTexture {
@@ -256,7 +257,7 @@ function buildWallScoreboardTexture(opponentShort: string): THREE.CanvasTexture 
     g.fillStyle = '#94A3B8';
     g.font = '700 18px "Barlow Condensed", system-ui, sans-serif';
     g.fillText('BOARDING ACTIEF · PLOFBAL', w * 0.5, 152);
-  });
+  }, { wrap: THREE.ClampToEdgeWrapping, anisotropy: 4 });
 }
 
 function buildBasketballBoardTexture(): THREE.CanvasTexture {
@@ -269,7 +270,7 @@ function buildBasketballBoardTexture(): THREE.CanvasTexture {
     g.strokeStyle = '#DC2626';
     g.lineWidth = 7;
     g.strokeRect(w * 0.5 - 38, h - 76, 76, 56);
-  });
+  }, { wrap: THREE.ClampToEdgeWrapping, anisotropy: 4 });
 }
 
 function buildGoalNetMaterial(): THREE.MeshBasicMaterial {

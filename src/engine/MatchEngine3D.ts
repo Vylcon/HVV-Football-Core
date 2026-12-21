@@ -2198,9 +2198,12 @@ export class MatchEngine3D {
       });
     }
 
+    const strikerSlot = this.matchMode === 'futsal' ? 4 : 6;
+    const secondarySlot = this.matchMode === 'futsal' ? 3 : 7;
+
     this.controlledPlayer =
       this.players.find((p) => p.team === 'home' && p.id === this.captainId && !p.isGK) ||
-      this.players.find((p) => p.team === 'home' && p.slotIndex === 6) ||
+      this.players.find((p) => p.team === 'home' && p.slotIndex === strikerSlot) ||
       this.players[1];
 
     if (this.isCoop()) {
@@ -2209,14 +2212,14 @@ export class MatchEngine3D {
         (this.coopPartnerId
           ? homeOutfield.find((p) => p.id === this.coopPartnerId && p !== this.controlledPlayer)
           : undefined) ||
-        homeOutfield.find((p) => p.slotIndex === 7 && p !== this.controlledPlayer) ||
+        homeOutfield.find((p) => p.slotIndex === secondarySlot && p !== this.controlledPlayer) ||
         homeOutfield.find((p) => p !== this.controlledPlayer) ||
         this.controlledPlayer;
     } else {
       const awayCapId = this.awayLineup ? `away-${this.awayLineup.captainId}` : '';
       this.awayControlledPlayer =
         this.players.find((p) => p.team === 'away' && p.id === awayCapId && !p.isGK) ||
-        this.players.find((p) => p.team === 'away' && p.slotIndex === 6) ||
+        this.players.find((p) => p.team === 'away' && p.slotIndex === strikerSlot) ||
         this.players.find((p) => p.team === 'away' && !p.isGK)!;
     }
   }
@@ -2411,13 +2414,15 @@ export class MatchEngine3D {
     this.stadiumCtrl?.setExcitement(0.18);
 
     const minKeepOutR = this.modeProfile.centerCircleR + 0.65;
+    const strikerSlot = this.matchMode === 'futsal' ? 4 : 6;
+    const secondarySlot = this.matchMode === 'futsal' ? 3 : 7;
     for (const p of this.players) {
       const attackDir = this.getAttackDir(p.team);
       let tx = this.getTargetHomeX(p);
       const tz = this.getTargetHomeZ(p);
       if (attackDir > 0) tx = Math.min(-1.2, tx * 0.85);
       else tx = Math.max(1.2, tx * 0.85);
-      if (p.team === kickoffTeam && p.slotIndex === 6) {
+      if (p.team === kickoffTeam && p.slotIndex === strikerSlot) {
         tx = -attackDir * 1.45;
         p.x = tx;
         p.z = 0;
@@ -2454,22 +2459,22 @@ export class MatchEngine3D {
 
     const homeOutfield = this.players.filter((p) => p.team === 'home' && !p.isGK);
     this.controlledPlayer =
-      (kickoffTeam === 'home' ? homeOutfield.find((p) => p.slotIndex === 6) : undefined) ||
+      (kickoffTeam === 'home' ? homeOutfield.find((p) => p.slotIndex === strikerSlot) : undefined) ||
       homeOutfield.find((p) => p.id === this.captainId) ||
-      homeOutfield.find((p) => p.slotIndex === 6) ||
+      homeOutfield.find((p) => p.slotIndex === strikerSlot) ||
       homeOutfield[0];
     if (this.isCoop()) {
       this.awayControlledPlayer =
         (this.coopPartnerId
           ? homeOutfield.find((p) => p.id === this.coopPartnerId && p !== this.controlledPlayer)
           : undefined) ||
-        homeOutfield.find((p) => p.slotIndex === 7 && p !== this.controlledPlayer) ||
+        homeOutfield.find((p) => p.slotIndex === secondarySlot && p !== this.controlledPlayer) ||
         homeOutfield.find((p) => p !== this.controlledPlayer) ||
         this.controlledPlayer;
     } else {
       const awayOutfield = this.players.filter((p) => p.team === 'away' && !p.isGK);
       this.awayControlledPlayer =
-        awayOutfield.find((p) => p.slotIndex === 6) || awayOutfield[0];
+        awayOutfield.find((p) => p.slotIndex === strikerSlot) || awayOutfield[0];
     }
     this.ensureDistinctCoopSeats();
     this.resetHomePassStreak();
@@ -7224,7 +7229,7 @@ export class MatchEngine3D {
           this.ballPos.y = BALL_RADIUS;
           this.ballVel.y = Math.abs(this.ballVel.y) > 1.2 ? -this.ballVel.y * 0.38 : 0;
         }
-        const netMaxX = this.pitchHalfX + 2.05;
+        const netMaxX = this.pitchHalfX + Math.max(1.2, this.modeProfile.goalDepth - 0.15);
         if (Math.abs(this.ballPos.x) > netMaxX) {
           this.ballPos.x = Math.sign(this.ballPos.x) * netMaxX;
           this.ballVel.x *= -0.22;
@@ -8518,8 +8523,9 @@ export class MatchEngine3D {
             this.isCoop() && isHostMp
               ? Math.hypot(this.awayControlledPlayer.x - this.ballPos.x, this.awayControlledPlayer.z - this.ballPos.z)
               : Infinity;
+          const strikerSlot = this.matchMode === 'futsal' ? 4 : 6;
           const isKickoffTakerAi =
-            this.kickoffAwaitingTouch && p.team === this.kickoffTeam && p.slotIndex === 6;
+            this.kickoffAwaitingTouch && p.team === this.kickoffTeam && p.slotIndex === strikerSlot;
           const canContestKickoff = !this.kickoffAwaitingTouch || p.team === this.kickoffTeam;
           const isHomeAiPresser =
             canContestKickoff &&

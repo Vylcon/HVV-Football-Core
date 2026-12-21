@@ -329,6 +329,16 @@ export default function App() {
       nextStarters = sanitizeStarterIds(nextStarters, id);
       setStarterIds(nextStarters);
     }
+    if (matchMode === 'futsal' && !futsalStarterIds.includes(id)) {
+      const nextFutsal = [...futsalStarterIds];
+      nextFutsal[nextFutsal.length - 1] = id;
+      if (nextFutsal[0] === 'bram') {
+        const gkIdx = nextFutsal.findIndex((pId) => pId === 'robin' || pId === 'yahya');
+        if (gkIdx > 0) [nextFutsal[0], nextFutsal[gkIdx]] = [nextFutsal[gkIdx], nextFutsal[0]];
+        else nextFutsal[0] = 'robin';
+      }
+      setFutsalStarterIds(nextFutsal);
+    }
     persistSquadConfig(id, formation, nextStarters);
     const playerName = HOUTHALEN_U12_SQUAD.find((p) => p.id === id)?.name || id;
     showToast(`${playerName} gekozen als Kapitein (C).`);

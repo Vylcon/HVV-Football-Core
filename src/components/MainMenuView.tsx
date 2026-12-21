@@ -1,6 +1,18 @@
 import React, { useState } from 'react';
-import { ChevronRight, Coins, Flame, Info, Play, Shield, ShoppingBag, Sparkles, Trophy, Users } from 'lucide-react';
-import { assignStartersToFormation, HOUTHALEN_CLUB, LIMBURG_OPPONENTS } from '../data/houthalenSquad';
+import {
+  ArrowLeft,
+  ArrowRight,
+  ChevronDown,
+  ChevronRight,
+  Play,
+  SlidersHorizontal,
+  Trophy,
+  Users,
+} from 'lucide-react';
+import {
+  HOUTHALEN_CLUB,
+  LIMBURG_OPPONENTS,
+} from '../data/houthalenSquad';
 import { AI_DIFFICULTY_CONFIGS } from '../services/coinsService';
 import { APP_VERSION } from '../version';
 import {
@@ -14,7 +26,6 @@ import {
 } from '../types/game';
 import { ClubCrest } from './ClubCrest';
 import { PlayerAvatarSvg } from './PlayerAvatarSvg';
-import { PlayerCard } from './PlayerCard';
 
 interface MainMenuViewProps {
   squad: PlayerProfile[];
@@ -43,6 +54,14 @@ interface MainMenuViewProps {
   onOpenMultiplayer: () => void;
 }
 
+type WizardStep = 'mode' | 'playstyle' | 'opponent' | 'kickoff';
+
+const DURATION_OPTIONS = [
+  { label: '2×1:30', sec: 180 },
+  { label: '2×2:30', sec: 300 },
+  { label: '2×4:00', sec: 480 },
+];
+
 export const MainMenuView: React.FC<MainMenuViewProps> = ({
   squad,
   captainId,
@@ -53,9 +72,6 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
   difficulty,
   matchMode,
   playStyle,
-  coinsBalance,
-  seasonStats,
-  onSelectCaptain,
   onSelectGoalkeeper,
   onSelectOpponent,
   onSelectFormation,
@@ -66,307 +82,421 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
   onStartFriendly,
   onOpenTournament,
   onOpenCards,
-  onOpenShop,
   onOpenMultiplayer,
 }) => {
+  const [wizardStep, setWizardStep] = useState<WizardStep>('mode');
+  const [showMoreOptions, setShowMoreOptions] = useState(false);
+
   const isFutsal = matchMode === 'futsal';
   const captain = squad.find((p) => p.id === captainId) || squad[0];
-  const [showCaptainInfo, setShowCaptainInfo] = useState(false);
-  const captainSeason = seasonStats.find((s) => s.playerId === captain.id);
   const activeGoalieId = starterIds[0] || 'robin';
   const activeGoalie = squad.find((p) => p.id === activeGoalieId) || squad[0];
-  const starters = starterIds
-    .map((id) => squad.find((p) => p.id === id))
-    .filter((p): p is PlayerProfile => Boolean(p));
   const selectedOpponent: OpponentTeam =
     LIMBURG_OPPONENTS.find((o) => o.id === selectedOpponentId) || LIMBURG_OPPONENTS[0];
-  const assignedStarters = assignStartersToFormation(starters, formation);
-  const benchPlayers = squad.filter((p) => !starterIds.includes(p.id));
+  const formations: FormationId[] = isFutsal
+    ? ['1-2-1', '1-2-2', '1-3-1']
+    : ['1-2-3-2', '1-3-2-2', '1-2-2-3'];
+  const durationLabel =
+    DURATION_OPTIONS.find((opt) => opt.sec === matchMinutes)?.label || '2×2:30';
+  const modeLabel = isFutsal ? 'Zaalvoetbal 5v5' : 'Veldvoetbal 8v8';
+  const styleLabel = playStyle === 'classic' ? 'Klassiek' : '3D Lijn-Tactiek';
+  const diffConfig = AI_DIFFICULTY_CONFIGS[difficulty];
+
+  const handleChooseMode = (mode: MatchMode) => {
+    onSelectMatchMode(mode);
+    setShowMoreOptions(false);
+    setWizardStep('playstyle');
+  };
+
+  const handleChoosePlayStyle = (style: PlayStyleMode) => {
+    onSelectPlayStyle(style);
+    setWizardStep('opponent');
+  };
+
+  const handleBack = () => {
+    if (wizardStep === 'kickoff') setWizardStep('opponent');
+    else if (wizardStep === 'opponent') setWizardStep('playstyle');
+    else if (wizardStep === 'playstyle') setWizardStep('mode');
+  };
+
+  const activeMainStep =
+    wizardStep === 'mode' || wizardStep === 'playstyle'
+      ? 1
+      : wizardStep === 'opponent'
+        ? 2
+        : 3;
+
+  const accentText = isFutsal ? 'text-[#F4C430]' : 'text-[#00A859]';
+  const accentBg = isFutsal
+    ? 'bg-[#D99B26] hover:bg-[#E5A931] text-slate-950 shadow-[#D99B26]/20'
+    : 'bg-[#00A859] hover:bg-[#059669] text-white shadow-[#00A859]/25';
+  const accentBorder = isFutsal ? 'border-[#D99B26]/40' : 'border-[#00A859]/35';
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8 pb-24 md:pb-12">
-      {/* Hero Split: Club Identity + Active Captain Spotlight */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        {/* Left: Mijnstadion Matchday Launchpad */}
-        <div className="lg:col-span-8 rounded-2xl bg-gradient-to-br from-[#11261D] via-[#121A26] to-[#0E141E] border border-slate-800 p-5 sm:p-8 flex flex-col justify-between gap-6">
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-medium">
-              <div className="flex flex-wrap items-center gap-2">
-                <span>Koninklijke Houthalen VV</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono-num text-[#F4C430]">Stamnr. {HOUTHALEN_CLUB.stamnummer}</span>
-                <span aria-hidden="true">·</span>
-                <span>{isFutsal ? 'Sporthal Houthalen 5v5' : `${HOUTHALEN_CLUB.stadium} 8v8`}</span>
-              </div>
-              <span
-                data-testid="app-version"
-                className="font-mono-num text-[11px] font-bold px-2 py-0.5 rounded bg-[#0B1018]/85 border border-white/15 text-emerald-300 tracking-wide"
-              >
-                Versie {APP_VERSION}
-              </span>
-            </div>
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-10 pb-24 md:pb-12 min-h-[calc(100vh-5rem)] flex flex-col justify-center">
+      {/* Compact Wizard Header & Progress */}
+      {wizardStep !== 'mode' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+          <button
+            type="button"
+            onClick={handleBack}
+            className="min-h-[44px] px-2 -ml-2 rounded-lg text-sm font-medium text-slate-300 hover:text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4C430]"
+          >
+            <ArrowLeft className="w-4 h-4 shrink-0" />
+            <span>Terug</span>
+          </button>
 
-            <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-[1.02] max-w-2xl text-balance">
-              {isFutsal ? 'Zaalvoetbal 5 tegen 5' : 'U12 Championship 8 tegen 8'}
+          <nav
+            aria-label="Stappen"
+            className="flex items-center gap-2 sm:gap-3 text-xs font-medium"
+          >
+            {[
+              { num: 1, label: 'Spelvorm', target: 'mode' as WizardStep },
+              { num: 2, label: 'Tegenstander', target: 'opponent' as WizardStep },
+              { num: 3, label: 'Aftrap', target: 'kickoff' as WizardStep },
+            ].map((step, idx) => {
+              const isCurrent = activeMainStep === step.num;
+              const isDone = activeMainStep > step.num;
+              return (
+                <React.Fragment key={step.num}>
+                  {idx > 0 && (
+                    <span aria-hidden="true" className="text-slate-600">
+                      ·
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!isDone}
+                    onClick={() => isDone && setWizardStep(step.target)}
+                    className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                      isCurrent
+                        ? `${isFutsal ? 'border-[#D99B26]' : 'border-[#00A859]'} text-white font-semibold`
+                        : isDone
+                          ? 'border-transparent text-slate-300 hover:text-white cursor-pointer'
+                          : 'border-transparent text-slate-500 cursor-default'
+                    }`}
+                  >
+                    {step.num}. {step.label}
+                  </button>
+                </React.Fragment>
+              );
+            })}
+          </nav>
+        </div>
+      )}
+
+      {/* STEP 1: SPELVORM */}
+      {wizardStep === 'mode' && (
+        <section
+          key="step-mode"
+          className="space-y-6 transition-opacity duration-200"
+        >
+          <div className="space-y-1.5 text-center sm:text-left">
+            <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.05] text-balance">
+              Wat wil je spelen?
             </h1>
-
-            <p className="text-sm sm:text-base text-slate-300 max-w-xl leading-relaxed">
-              {isFutsal
-                ? 'Snel parketspel in Sporthal Houthalen met houten boarding waar de bal tegen afkaatst, zware plofbal met minder stuit en flitsende passes.'
-                : 'Kies jouw kapitein uit de 14-koppige selectie, train je spelers in de Clubwinkel en strijd op het kunstgras van het Mijnstadion om de Beker van België U12.'}
+            <p className="text-sm sm:text-base text-slate-400">
+              Kies een spelvorm om stap voor stap klaar te staan voor de aftrap.
             </p>
           </div>
 
-          {/* Wedstrijdvorm Selector: Veldvoetbal 8v8 vs Zaalvoetbal 5v5 */}
-          <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#0B1018] border border-slate-800" role="group" aria-label="Wedstrijdvorm">
+          <div
+            className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch"
+            role="group"
+            aria-label="Spelvormen"
+          >
+            {/* Veldvoetbal 8v8 */}
             <button
               type="button"
               data-testid="mode-outdoor"
-              onClick={() => onSelectMatchMode('outdoor')}
-              className={`min-h-[46px] px-3 py-2 rounded-lg text-left transition-all flex flex-col justify-center ${
+              onClick={() => handleChooseMode('outdoor')}
+              className={`min-h-[152px] sm:min-h-[168px] p-6 rounded-2xl border text-left transition-all duration-150 flex flex-col justify-between gap-4 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00A859] ${
                 !isFutsal
-                  ? 'bg-[#00A859] text-white shadow-md'
-                  : 'text-slate-300 hover:bg-slate-800/70'
+                  ? 'bg-gradient-to-br from-[#122B20] to-[#111B24] border-[#00A859]/80 hover:border-[#00A859]'
+                  : 'bg-[#121A26] border-slate-800 hover:border-[#00A859]/70'
               }`}
             >
-              <span className="text-xs sm:text-sm font-bold leading-tight">Veldvoetbal 8v8</span>
-              <span className={`text-[10px] leading-tight mt-0.5 ${!isFutsal ? 'text-emerald-100' : 'text-slate-400'}`}>
-                Mijnstadion · Kunstgras &amp; zijlijnen
-              </span>
+              <div className="space-y-2">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="font-display text-3xl font-extrabold tracking-wide text-white leading-none">
+                    Veldvoetbal 8v8
+                  </span>
+                  <span className="font-mono-num text-xs font-bold text-[#00A859]">
+                    8v8
+                  </span>
+                </div>
+                <p className="text-sm text-slate-300/90 leading-snug">
+                  Mijnstadion · Kunstgras, zijlijnen &amp; hoekschoppen
+                </p>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-emerald-300">
+                <span>{!isFutsal ? 'Laatst gekozen · Verder' : 'Kies veldvoetbal'}</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </div>
             </button>
+
+            {/* Zaalvoetbal 5v5 */}
             <button
               type="button"
               data-testid="mode-futsal"
-              onClick={() => onSelectMatchMode('futsal')}
-              className={`min-h-[46px] px-3 py-2 rounded-lg text-left transition-all flex flex-col justify-center ${
+              onClick={() => handleChooseMode('futsal')}
+              className={`min-h-[152px] sm:min-h-[168px] p-6 rounded-2xl border text-left transition-all duration-150 flex flex-col justify-between gap-4 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D99B26] ${
                 isFutsal
-                  ? 'bg-gradient-to-r from-[#C87D28] to-[#D99B26] text-slate-950 shadow-md'
-                  : 'text-slate-300 hover:bg-slate-800/70'
+                  ? 'bg-gradient-to-br from-[#2B2012] to-[#171B24] border-[#D99B26]/80 hover:border-[#D99B26]'
+                  : 'bg-[#121A26] border-slate-800 hover:border-[#D99B26]/70'
               }`}
             >
-              <span className="text-xs sm:text-sm font-bold leading-tight">Zaalvoetbal 5v5</span>
-              <span className={`text-[10px] leading-tight mt-0.5 ${isFutsal ? 'text-slate-900 font-medium' : 'text-slate-400'}`}>
-                Sporthal · Parket, boarding &amp; plofbal
-              </span>
+              <div className="space-y-2">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="font-display text-3xl font-extrabold tracking-wide text-white leading-none">
+                    Zaalvoetbal 5v5
+                  </span>
+                  <span className="font-mono-num text-xs font-bold text-[#F4C430]">
+                    5v5
+                  </span>
+                </div>
+                <p className="text-sm text-slate-300/90 leading-snug">
+                  Sporthal Houthalen · Parket, boarding &amp; plofbal
+                </p>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-amber-300">
+                <span>{isFutsal ? 'Laatst gekozen · Verder' : 'Kies zaalvoetbal'}</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </div>
+            </button>
+
+            {/* Beker van België */}
+            <button
+              type="button"
+              data-testid="mode-tournament"
+              onClick={onOpenTournament}
+              className="min-h-[152px] sm:min-h-[168px] p-6 rounded-2xl border border-slate-800 hover:border-[#F4C430]/75 bg-[#121A26] text-left transition-all duration-150 flex flex-col justify-between gap-4 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4C430]"
+            >
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-display text-3xl font-extrabold tracking-wide text-white leading-none">
+                    Beker van België
+                  </span>
+                  <Trophy className="w-5 h-5 text-[#F4C430] shrink-0" />
+                </div>
+                <p className="text-sm text-slate-300/90 leading-snug">
+                  Toernooi U12 · Poules &amp; knock-out om de beker
+                </p>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#F4C430]">
+                <span>Open toernooi</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </div>
+            </button>
+
+            {/* 1v1 & Co-Op */}
+            <button
+              type="button"
+              data-testid="mode-multiplayer"
+              onClick={onOpenMultiplayer}
+              className="min-h-[152px] sm:min-h-[168px] p-6 rounded-2xl border border-slate-800 hover:border-sky-400/75 bg-[#121A26] text-left transition-all duration-150 flex flex-col justify-between gap-4 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            >
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-display text-3xl font-extrabold tracking-wide text-white leading-none">
+                    1v1 &amp; Co-Op
+                  </span>
+                  <Users className="w-5 h-5 text-sky-400 shrink-0" />
+                </div>
+                <p className="text-sm text-slate-300/90 leading-snug">
+                  Online met kamercode · Zonder account spelen
+                </p>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sky-300">
+                <span>Open online kamer</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </div>
             </button>
           </div>
+        </section>
+      )}
 
-          {/* Match Setup Controls */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 pt-2 border-t border-white/10">
-            <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1.5">
-                Tegenstander
-              </label>
-              <select
-                value={selectedOpponentId}
-                onChange={(e) => onSelectOpponent(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-lg bg-[#0B1018] border border-slate-700 text-sm text-white focus:outline-none focus:border-[#00A859]"
-              >
-                {LIMBURG_OPPONENTS.map((opp) => (
-                  <option key={opp.id} value={opp.id}>
-                    {opp.name} ({opp.rating})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1.5">
-                Doelman (DM)
-              </label>
-              <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0B1018] border border-slate-800">
-                {[
-                  { id: 'robin', label: 'Robin', sub: 'Standaard' },
-                  { id: 'yahya', label: 'Yahya', sub: 'Keuze' },
-                ].map((gk) => {
-                  const selected = activeGoalieId === gk.id;
-                  return (
-                    <button
-                      key={gk.id}
-                      type="button"
-                      onClick={() => onSelectGoalkeeper(gk.id)}
-                      className={`min-h-[36px] px-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap flex items-center justify-center gap-1 ${
-                        selected
-                          ? 'bg-[#D4E830] text-slate-950 font-bold'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                      title={`${gk.label} (${gk.sub})`}
-                    >
-                      <span>{gk.label}</span>
-                      {gk.id === 'robin' && (
-                        <span className={`text-[9px] ${selected ? 'text-slate-800' : 'text-slate-500'}`}>
-                          ★
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1.5">
-                {isFutsal ? 'Formatie (5v5)' : 'Formatie (8v8)'}
-              </label>
-              <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0B1018] border border-slate-800">
-                {(isFutsal
-                  ? (['1-2-1', '1-2-2', '1-3-1'] as FormationId[])
-                  : (['1-2-3-2', '1-3-2-2', '1-2-2-3'] as FormationId[])
-                ).map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => onSelectFormation(f)}
-                    className={`min-h-[36px] rounded-md font-mono-num text-xs font-semibold transition-colors whitespace-nowrap ${
-                      formation === f
-                        ? isFutsal
-                          ? 'bg-[#D99B26] text-slate-950 font-bold'
-                          : 'bg-[#00A859] text-white'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {f}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1.5">
-                Wedstrijdduur
-              </label>
-              <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0B1018] border border-slate-800">
-                {[
-                  { label: '2×1:30', sec: 180 },
-                  { label: '2×2:30', sec: 300 },
-                  { label: '2×4:00', sec: 480 },
-                ].map((opt) => (
-                  <button
-                    key={opt.sec}
-                    type="button"
-                    onClick={() => onSelectDuration(opt.sec)}
-                    className={`min-h-[36px] rounded-md font-mono-num text-xs font-semibold transition-colors whitespace-nowrap ${
-                      matchMinutes === opt.sec
-                        ? 'bg-[#F4C430] text-slate-950'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+      {/* SHORT SUB-STEP: BESTURING (Klassiek vs 3D Lijn-Tactiek) */}
+      {wizardStep === 'playstyle' && (
+        <section
+          key="step-playstyle"
+          className="space-y-6 transition-opacity duration-200"
+        >
+          <div className="space-y-1.5">
+            <p className={`text-xs font-semibold ${accentText}`}>
+              {modeLabel} · {isFutsal ? 'Sporthal Houthalen' : HOUTHALEN_CLUB.stadium}
+            </p>
+            <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.05] text-balance">
+              Hoe wil je spelen?
+            </h1>
+            <p className="text-sm sm:text-base text-slate-400">
+              Kies je besturing; daarna kies je direct de tegenstander.
+            </p>
           </div>
 
-          {/* Spelmodus Selector: Klassiek 8v8 vs 3D Lijn-Tactiek */}
-          <div className="rounded-xl bg-[#0B1018]/90 border border-slate-800 p-3 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-300">
-                Spelmodus (Camera &amp; Besturing)
-              </span>
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
-                {playStyle === 'draw3d' ? 'Nieuw: Echt 3D + Lijn Tekenen' : 'Klassieke Stadioncamera'}
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="group" aria-label="Spelmodus">
-              <button
-                type="button"
-                data-testid="playstyle-classic"
-                onClick={() => onSelectPlayStyle('classic')}
-                className={`min-h-[54px] px-3.5 py-2 rounded-lg border text-left transition-all flex flex-col justify-center ${
-                  playStyle === 'classic'
-                    ? 'bg-[#16271F] border-[#00A859] text-white shadow-md'
-                    : 'bg-[#121A26] border-slate-800 text-slate-300 hover:border-slate-600'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold">{isFutsal ? 'Klassiek 5v5 Zaal' : 'Klassiek 8v8'}</span>
-                  {playStyle === 'classic' && (
-                    <span className="text-[10px] font-bold text-[#00A859]">Actief</span>
-                  )}
-                </div>
-                <span className="text-[11px] text-slate-400 leading-tight mt-0.5">
-                  TV-camera met directe pass-, schot- en tackle-knoppen
+          <div
+            className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch"
+            role="group"
+            aria-label="Besturing"
+          >
+            <button
+              type="button"
+              data-testid="playstyle-classic"
+              onClick={() => handleChoosePlayStyle('classic')}
+              className={`min-h-[168px] p-6 rounded-2xl border text-left transition-all duration-150 flex flex-col justify-between gap-5 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00A859] ${
+                playStyle === 'classic'
+                  ? isFutsal
+                    ? 'bg-gradient-to-br from-[#2B2012] to-[#171B24] border-[#D99B26]'
+                    : 'bg-gradient-to-br from-[#122B20] to-[#111B24] border-[#00A859]'
+                  : 'bg-[#121A26] border-slate-800 hover:border-slate-600'
+              }`}
+            >
+              <div className="space-y-2">
+                <span className="font-display text-3xl font-extrabold tracking-wide text-white leading-none block">
+                  Klassiek
                 </span>
-              </button>
+                <p className="text-sm text-slate-300 leading-relaxed">
+                  TV-camera met directe knoppen voor passen, sprinten en schieten.
+                </p>
+              </div>
+              <div className={`flex items-center justify-between gap-2 text-xs font-semibold ${accentText}`}>
+                <span>{playStyle === 'classic' ? 'Laatst gekozen · Verder' : 'Kies Klassiek'}</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </div>
+            </button>
 
-              <button
-                type="button"
-                data-testid="playstyle-draw3d"
-                onClick={() => onSelectPlayStyle('draw3d')}
-                className={`min-h-[54px] px-3.5 py-2 rounded-lg border text-left transition-all flex flex-col justify-center ${
-                  playStyle === 'draw3d'
-                    ? 'bg-gradient-to-r from-[#192D21] to-[#232214] border-[#F4C430] text-white shadow-md'
-                    : 'bg-[#121A26] border-slate-800 text-slate-300 hover:border-slate-600'
-                }`}
+            <button
+              type="button"
+              data-testid="playstyle-draw3d"
+              onClick={() => handleChoosePlayStyle('draw3d')}
+              className={`min-h-[168px] p-6 rounded-2xl border text-left transition-all duration-150 flex flex-col justify-between gap-5 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4C430] ${
+                playStyle === 'draw3d'
+                  ? 'bg-gradient-to-br from-[#2A2413] to-[#141A23] border-[#F4C430]'
+                  : 'bg-[#121A26] border-slate-800 hover:border-[#F4C430]/70'
+              }`}
+            >
+              <div className="space-y-2">
+                <span className="font-display text-3xl font-extrabold tracking-wide text-white leading-none block">
+                  3D Lijn-Tactiek
+                </span>
+                <p className="text-sm text-slate-300 leading-relaxed">
+                  Teken pas- of krulschotlijnen met je vinger of muis op het veld.
+                </p>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#F4C430]">
+                <span>{playStyle === 'draw3d' ? 'Laatst gekozen · Verder' : 'Kies 3D Lijn-Tactiek'}</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </div>
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* STEP 2: TEGENSTANDER & AI-NIVEAU */}
+      {wizardStep === 'opponent' && (
+        <section
+          key="step-opponent"
+          className="space-y-6 transition-opacity duration-200"
+        >
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-slate-400">
+              <span className={accentText}>{modeLabel}</span>
+              <span aria-hidden="true"> · </span>
+              <span>{styleLabel}</span>
+            </p>
+            <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.05] text-balance">
+              Tegenstander &amp; niveau
+            </h1>
+          </div>
+
+          <div
+            className={`rounded-2xl bg-[#121A26] border ${accentBorder} p-6 sm:p-7 space-y-6`}
+          >
+            {/* Opponent Picker */}
+            <div className="space-y-3">
+              <label
+                htmlFor="opponent-select"
+                className="block text-sm font-semibold text-white"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold inline-flex items-center gap-1.5">
-                    <span>3D Lijn-Tactiek</span>
-                    <span className="px-1.5 py-0.5 rounded bg-[#F4C430] text-slate-950 text-[9px] font-extrabold tracking-wide">
-                      3D
+                Kies je tegenstander
+              </label>
+
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                <div className="flex items-center gap-3 shrink-0">
+                  <ClubCrest
+                    isHouthalen={false}
+                    primaryColor={selectedOpponent.primaryColor}
+                    secondaryColor={selectedOpponent.secondaryColor}
+                    label={selectedOpponent.shortName}
+                    size={48}
+                  />
+                </div>
+                <div className="flex-1 min-w-0 space-y-1.5">
+                  <select
+                    id="opponent-select"
+                    value={selectedOpponentId}
+                    onChange={(e) => onSelectOpponent(e.target.value)}
+                    className="w-full min-h-[48px] px-4 rounded-xl bg-[#0B1018] border border-slate-700 text-base font-medium text-white focus:outline-none focus:ring-2 focus:ring-[#00A859]"
+                  >
+                    {LIMBURG_OPPONENTS.map((opp) => (
+                      <option key={opp.id} value={opp.id}>
+                        {opp.name} ({opp.rating})
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-xs text-slate-400">
+                    Sterkte{' '}
+                    <span className="font-mono-num font-semibold text-slate-200">
+                      {selectedOpponent.rating}
                     </span>
-                  </span>
-                  {playStyle === 'draw3d' && (
-                    <span className="text-[10px] font-bold text-[#F4C430]">Actief</span>
-                  )}
+                    <span aria-hidden="true"> · </span>
+                    <span>{selectedOpponent.style}</span>
+                  </p>
                 </div>
-                <span className="text-[11px] text-slate-400 leading-tight mt-0.5">
-                  Achter-speler 3D-camera, pauzeer &amp; teken pas- of krulschotlijnen op het veld
-                </span>
-              </button>
-            </div>
-          </div>
-
-          {/* AI Difficulty Mode + 3-Pass Combo Power-Up Info Strip */}
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-stretch">
-            <div className="md:col-span-7 rounded-xl bg-[#0B1018]/90 border border-slate-800 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-300 inline-flex items-center gap-1.5">
-                  <Flame className="w-3.5 h-3.5 text-[#F4C430]" />
-                  AI Niveau &amp; Muntenbeloning
-                </span>
-                <button
-                  type="button"
-                  onClick={onOpenShop}
-                  className="text-[11px] font-mono-num font-bold text-[#F4C430] hover:text-amber-200 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
-                >
-                  <Coins className="w-3.5 h-3.5" />
-                  <span>{coinsBalance} munten</span>
-                  <span aria-hidden="true" className="text-slate-500">·</span>
-                  <ShoppingBag className="w-3 h-3" />
-                  <span className="font-sans underline underline-offset-2">Clubwinkel</span>
-                </button>
               </div>
-              <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="AI Niveau">
+            </div>
+
+            {/* AI Difficulty */}
+            <div className="space-y-3 pt-5 border-t border-white/10">
+              <span className="block text-sm font-semibold text-white">
+                AI-niveau &amp; beloning
+              </span>
+              <div
+                className="grid grid-cols-3 gap-2.5"
+                role="group"
+                aria-label="AI Niveau"
+              >
                 {(['easy', 'normal', 'hard'] as AiDifficulty[]).map((diffId) => {
                   const cfg = AI_DIFFICULTY_CONFIGS[diffId];
                   const selected = difficulty === diffId;
                   const activeTone =
                     diffId === 'easy'
-                      ? 'bg-[#00A859] border-emerald-300/60 text-white'
+                      ? 'bg-[#00A859] border-[#00A859] text-white'
                       : diffId === 'normal'
-                        ? 'bg-[#F4C430] border-amber-200 text-slate-950'
-                        : 'bg-[#D92B2B] border-red-300/60 text-white';
+                        ? 'bg-[#F4C430] border-[#F4C430] text-slate-950'
+                        : 'bg-[#D92B2B] border-[#D92B2B] text-white';
                   return (
                     <button
                       key={diffId}
                       type="button"
                       data-testid={`difficulty-${diffId}`}
+                      aria-pressed={selected}
                       onClick={() => onSelectDifficulty(diffId)}
-                      className={`min-h-[44px] px-2 py-1.5 rounded-lg border text-center transition-all flex flex-col items-center justify-center ${
+                      className={`min-h-[64px] px-3 py-2.5 rounded-xl border transition-all duration-150 flex flex-col items-center justify-center gap-0.5 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4C430] ${
                         selected
-                          ? `${activeTone} font-bold shadow-md`
-                          : 'bg-[#121A26] border-slate-800 text-slate-300 hover:border-slate-600'
+                          ? `${activeTone} font-bold`
+                          : 'bg-[#0B1018] border-slate-800 text-slate-300 hover:border-slate-600 hover:text-white'
                       }`}
                     >
-                      <span className="text-xs leading-tight">{cfg.label}</span>
+                      <span className="text-sm sm:text-base whitespace-nowrap">
+                        {cfg.label}
+                      </span>
                       <span
-                        className={`text-[10px] font-mono-num leading-tight mt-0.5 ${
+                        className={`text-xs font-mono-num ${
                           selected
                             ? diffId === 'normal'
-                              ? 'text-slate-950 font-semibold'
-                              : 'text-white font-semibold'
+                              ? 'text-slate-900'
+                              : 'text-white/90'
                             : 'text-[#F4C430]'
                         }`}
                       >
@@ -378,305 +508,277 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
               </div>
             </div>
 
-            <div className="md:col-span-5 rounded-xl bg-gradient-to-br from-[#17241B] to-[#0E1621] border border-[#00A859]/35 p-3 flex flex-col justify-center gap-1">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#F4C430]">
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span>3x Pass Combo Power-Up</span>
-              </div>
-              <p className="text-[11px] text-slate-300 leading-snug">
-                Geef <strong className="text-white">3 passes op rij</strong> en ontgrendel een{' '}
-                <strong className="text-[#F4C430]">Superknal</strong> (Schot) of{' '}
-                <strong className="text-sky-300">Magische Truuk</strong> (toets R) voor extra munten!
-              </p>
+            {/* Continue CTA */}
+            <div className="pt-5 border-t border-white/10 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={handleBack}
+                className="min-h-[46px] px-4 rounded-xl text-sm font-medium text-slate-300 hover:text-white hover:bg-white/5 transition-colors whitespace-nowrap"
+              >
+                Andere besturing
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setWizardStep('kickoff')}
+                className={`min-h-[50px] px-7 rounded-xl text-sm sm:text-base font-bold transition-all active:scale-[0.985] inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-lg ${accentBg}`}
+              >
+                <span>Volgende: Aftrap</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </button>
             </div>
           </div>
+        </section>
+      )}
 
-          {/* Primary Match & Tournament Actions */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2">
-            <div className="flex items-center gap-3">
-              <ClubCrest size={34} />
-              <span className="text-xs font-semibold text-slate-400">VS</span>
-              <ClubCrest
-                isHouthalen={false}
-                primaryColor={selectedOpponent.primaryColor}
-                secondaryColor={selectedOpponent.secondaryColor}
-                label={selectedOpponent.shortName}
-                size={34}
-              />
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-white truncate">
-                  {selectedOpponent.name}
-                </p>
-                <p className="text-xs text-slate-400 truncate">
-                  {selectedOpponent.style}
-                </p>
+      {/* STEP 3: AFTRAP (Summary + Optional More Options + Start CTA) */}
+      {wizardStep === 'kickoff' && (
+        <section
+          key="step-kickoff"
+          className="space-y-5 transition-opacity duration-200"
+        >
+          <div className="space-y-1.5">
+            <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.05] text-balance">
+              Klaar voor de aftrap
+            </h1>
+            <p className="text-sm text-slate-400">
+              {modeLabel}
+              <span aria-hidden="true"> · </span>
+              {styleLabel}
+              <span aria-hidden="true"> · </span>
+              {diffConfig.label}
+              <span aria-hidden="true"> · </span>
+              <span className="font-mono-num">{durationLabel}</span>
+            </p>
+          </div>
+
+          <div
+            className={`rounded-2xl border p-6 sm:p-7 space-y-5 ${
+              isFutsal
+                ? 'bg-gradient-to-br from-[#1D1913] via-[#121A26] to-[#0E141E] border-[#D99B26]/40'
+                : 'bg-gradient-to-br from-[#11211A] via-[#121A26] to-[#0E141E] border-[#00A859]/35'
+            }`}
+          >
+            {/* Matchup Row */}
+            <div className="flex items-center justify-center sm:justify-between gap-4 sm:gap-6 py-2">
+              <div className="flex items-center gap-3 min-w-0">
+                <ClubCrest size={48} />
+                <div className="hidden sm:block min-w-0">
+                  <p className="font-display text-2xl font-bold text-white leading-none truncate">
+                    Houthalen VV
+                  </p>
+                  <p className="text-xs text-slate-400 mt-1">
+                    {isFutsal ? 'Sporthal Houthalen' : HOUTHALEN_CLUB.stadium}
+                  </p>
+                </div>
+              </div>
+
+              <span className="font-display text-xl font-bold text-slate-500 shrink-0">
+                vs
+              </span>
+
+              <div className="flex items-center gap-3 min-w-0 sm:flex-row-reverse sm:text-right">
+                <ClubCrest
+                  isHouthalen={false}
+                  primaryColor={selectedOpponent.primaryColor}
+                  secondaryColor={selectedOpponent.secondaryColor}
+                  label={selectedOpponent.shortName}
+                  size={48}
+                />
+                <div className="hidden sm:block min-w-0">
+                  <p className="font-display text-2xl font-bold text-white leading-none truncate">
+                    {selectedOpponent.name}
+                  </p>
+                  <p className="text-xs text-slate-400 mt-1 font-mono-num">
+                    Sterkte {selectedOpponent.rating}
+                  </p>
+                </div>
               </div>
             </div>
 
-            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
+            <p className="sm:hidden text-center text-sm font-semibold text-white">
+              Houthalen VV vs {selectedOpponent.name}
+            </p>
+
+            {/* Compact Captain & Team Summary */}
+            <div className="pt-5 border-t border-white/10 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <PlayerAvatarSvg
+                  avatar={{ ...captain.avatar, isGoalie: activeGoalieId === captain.id }}
+                  number={captain.number}
+                  size={48}
+                />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-white truncate">
+                    Kapitein: {captain.name}{' '}
+                    <span className="font-mono-num text-[#F4C430]">#{captain.number}</span>
+                  </p>
+                  <p className="text-xs text-slate-400 mt-0.5 truncate">
+                    +4 bonus
+                    <span aria-hidden="true"> · </span>
+                    DM: {activeGoalie.name}
+                    <span aria-hidden="true"> · </span>
+                    <span className="font-mono-num">{formation}</span>
+                  </p>
+                </div>
+              </div>
+
               <button
                 type="button"
-                onClick={onOpenMultiplayer}
-                title="Speel 1v1 tegen een vriend zonder account"
-                className="flex-1 sm:flex-none min-h-[46px] px-4 py-2.5 rounded-xl bg-sky-600/20 hover:bg-sky-600/35 border border-sky-400/50 text-sky-200 text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                onClick={onOpenCards}
+                className="min-h-[44px] px-3.5 rounded-lg text-xs sm:text-sm font-semibold text-[#F4C430] hover:text-white hover:bg-white/5 inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
               >
-                <Users className="w-4 h-4 text-sky-400" />
-                1v1 Online
+                <span>Team wijzigen</span>
+                <ChevronRight className="w-4 h-4 shrink-0" />
               </button>
+            </div>
+
+            {/* Collapsible Meer opties (closed by default) */}
+            <div className="pt-4 border-t border-white/10 space-y-4">
               <button
                 type="button"
-                onClick={onOpenTournament}
-                className="flex-1 sm:flex-none min-h-[46px] px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                aria-expanded={showMoreOptions}
+                onClick={() => setShowMoreOptions((prev) => !prev)}
+                className="w-full min-h-[44px] flex items-center justify-between gap-3 text-left text-sm font-medium text-slate-300 hover:text-white transition-colors"
               >
-                <Trophy className="w-4 h-4 text-[#F4C430]" />
-                Beker van België
+                <span className="inline-flex items-center gap-2">
+                  <SlidersHorizontal className="w-4 h-4 text-slate-400 shrink-0" />
+                  <span>Meer opties</span>
+                </span>
+                <span className="inline-flex items-center gap-2 text-xs text-slate-400 font-mono-num">
+                  <span className="hidden sm:inline">
+                    {activeGoalie.name} · {formation} · {durationLabel}
+                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 transition-transform duration-150 ${
+                      showMoreOptions ? 'rotate-180' : ''
+                    }`}
+                  />
+                </span>
               </button>
+
+              {showMoreOptions && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
+                  {/* Doelman (Robin or Yahya — never Bram) */}
+                  <div>
+                    <span className="block text-xs font-medium text-slate-400 mb-1.5">
+                      Doelman (DM)
+                    </span>
+                    <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0B1018] border border-slate-800">
+                      {[
+                        { id: 'robin', label: 'Robin' },
+                        { id: 'yahya', label: 'Yahya' },
+                      ].map((gk) => {
+                        const selected = activeGoalieId === gk.id;
+                        return (
+                          <button
+                            key={gk.id}
+                            type="button"
+                            onClick={() => onSelectGoalkeeper(gk.id)}
+                            className={`min-h-[40px] rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                              selected
+                                ? 'bg-[#D4E830] text-slate-950 font-bold'
+                                : 'text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            {gk.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Formatie */}
+                  <div>
+                    <span className="block text-xs font-medium text-slate-400 mb-1.5">
+                      {isFutsal ? 'Formatie (5v5)' : 'Formatie (8v8)'}
+                    </span>
+                    <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0B1018] border border-slate-800">
+                      {formations.map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => onSelectFormation(f)}
+                          className={`min-h-[40px] rounded-md font-mono-num text-xs font-semibold transition-colors whitespace-nowrap ${
+                            formation === f
+                              ? isFutsal
+                                ? 'bg-[#D99B26] text-slate-950 font-bold'
+                                : 'bg-[#00A859] text-white'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {f}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Wedstrijdduur */}
+                  <div>
+                    <span className="block text-xs font-medium text-slate-400 mb-1.5">
+                      Wedstrijdduur
+                    </span>
+                    <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0B1018] border border-slate-800">
+                      {DURATION_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.sec}
+                          type="button"
+                          onClick={() => onSelectDuration(opt.sec)}
+                          className={`min-h-[40px] rounded-md font-mono-num text-xs font-semibold transition-colors whitespace-nowrap ${
+                            matchMinutes === opt.sec
+                              ? 'bg-[#F4C430] text-slate-950 font-bold'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Primary Start Action */}
+            <div className="pt-5 border-t border-white/10 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={handleBack}
+                className="min-h-[46px] px-4 rounded-xl text-sm font-medium text-slate-300 hover:text-white hover:bg-white/5 transition-colors whitespace-nowrap"
+              >
+                Tegenstander wijzigen
+              </button>
+
               <button
                 type="button"
                 onClick={onStartFriendly}
-                className="flex-1 sm:flex-none min-h-[46px] px-6 py-2.5 rounded-xl bg-[#00A859] hover:bg-[#059669] text-white text-sm font-bold transition-all inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-[#00A859]/25"
+                className={`min-h-[52px] px-8 rounded-xl text-base font-bold transition-all active:scale-[0.985] inline-flex items-center justify-center gap-2.5 whitespace-nowrap shadow-lg ${accentBg}`}
               >
-                <Play className="w-4 h-4 fill-current" />
-                Start Wedstrijd
+                <Play className="w-4 h-4 fill-current shrink-0" />
+                <span>Start Wedstrijd</span>
               </button>
             </div>
           </div>
-        </div>
 
-        {/* Right: Active Captain Card Spotlight */}
-        <div className="lg:col-span-4 flex flex-col">
-          <div className="flex items-center justify-between mb-2 px-1">
-            <h2 className="font-display text-lg font-bold tracking-wide text-[#F4C430]">
-              Gekozen Kapitein (C)
-            </h2>
-            <button
-              type="button"
-              onClick={() => setShowCaptainInfo((v) => !v)}
-              aria-expanded={showCaptainInfo}
-              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#F4C430]/12 border border-[#F4C430]/35 text-xs font-semibold text-[#F4C430] inline-flex items-center gap-1.5 active:scale-95 transition-transform"
-            >
-              <Info className="w-3.5 h-3.5 shrink-0" />
-              <span>+4 Bonus</span>
-            </button>
-          </div>
-          {showCaptainInfo && (
-            <div className="mb-2.5 rounded-xl bg-[#161E17] border border-[#F4C430]/45 px-3.5 py-2.5 text-xs text-slate-200 leading-relaxed space-y-1">
-              <p>
-                <span className="font-bold text-[#F4C430]">+4 op Snelheid, Schot, Pass &amp; Verdediging</span>{' '}
-                (gewone basisspelers krijgen +2).
-              </p>
-              <p className="text-slate-300">
-                Draagt de gouden aanvoerdersband, staat vast in de basisopstelling, start met de bal bij de aftrap en spaart alle punten voor jouw naam op het Leaderboard (zonder inloggen).
-              </p>
-            </div>
-          )}
-          <div className="flex-1">
-            <PlayerCard
-              player={captain}
-              isCaptain={true}
-              isStarter={starterIds.includes(captain.id)}
-              isActiveGoalie={activeGoalieId === captain.id}
-              seasonStat={captainSeason}
-              onSelectCaptain={onSelectCaptain}
-            />
-          </div>
-          <p className="mt-2 px-1 text-[11px] text-slate-400 leading-snug">
-            +4 op Snelheid, Schot, Pass &amp; Verdediging · Gouden band · Scoor punten voor jouw naam op het Leaderboard
+          <p className="text-center text-xs text-slate-400">
+            Tip: geef <span className="text-slate-200 font-medium">3 passes op rij</span> voor een{' '}
+            <span className="text-[#F4C430] font-medium">Superknal</span> (Schot) of gebruik{' '}
+            <span className="text-sky-300 font-medium">Magische Truuk</span> (toets R).
           </p>
-        </div>
-      </section>
+        </section>
+      )}
 
-      {/* Captain Selector Strip in Main Menu (All 14 Players) */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h2 className="font-display text-2xl font-bold text-white">
-              Kapitein Keuze — Selectie U12 (14 spelers)
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-400">
-              Tik op een speler om de gouden aanvoerdersband direct door te geven voor de volgende aftrap.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onOpenCards}
-            className="min-h-[40px] px-3 py-1.5 text-xs sm:text-sm font-semibold text-[#F4C430] hover:text-white transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-          >
-            Alle kaarten
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2.5">
-          {squad.map((player) => {
-            const isCap = player.id === captainId;
-            const isStart = starterIds.includes(player.id);
-            const isGoalie = activeGoalieId === player.id;
-            const roleLabel = isGoalie
-              ? 'DM'
-              : player.role === 'DM' && isStart
-                ? 'VER'
-                : player.role;
-            return (
-              <button
-                key={player.id}
-                type="button"
-                onClick={() => onSelectCaptain(player.id)}
-                className={`min-h-[88px] p-2.5 rounded-xl border text-left transition-all flex flex-col items-center justify-between gap-1 ${
-                  isCap
-                    ? 'bg-[#1D2818] border-[#F4C430] shadow-md shadow-[#F4C430]/15'
-                    : 'bg-[#121A26] border-slate-800 hover:border-slate-600'
-                }`}
-              >
-                <div className="w-full flex items-center justify-between text-[11px]">
-                  <span className="font-mono-num font-bold text-slate-400">
-                    #{player.number}
-                  </span>
-                  {isCap ? (
-                    <span className="font-mono-num font-bold text-[#F4C430]">
-                      (C)
-                    </span>
-                  ) : (
-                    <span className={isGoalie ? 'text-[#D4E830] font-semibold' : 'text-slate-500'}>
-                      {isStart ? roleLabel : 'Bank'}
-                    </span>
-                  )}
-                </div>
-
-                <PlayerAvatarSvg
-                  avatar={{ ...player.avatar, isGoalie }}
-                  number={player.number}
-                  size={46}
-                />
-
-                <span className="font-display text-base font-bold text-white truncate max-w-full">
-                  {player.name}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* 8v8 Tactical Lineup Preview */}
-      <section className="rounded-2xl bg-[#121A26] border border-slate-800 p-5 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <div className="flex items-center gap-2.5">
-            <Users className="w-5 h-5 text-[#00A859]" />
-            <div>
-              <h2 className="font-display text-xl sm:text-2xl font-bold text-white">
-                {isFutsal ? `Basisopstelling 5v5 Zaal (${formation})` : `Basisopstelling 8v8 (${formation})`}
-              </h2>
-              <p className="text-xs text-slate-400">
-                Doelman: <span className="text-[#D4E830] font-semibold">{activeGoalie.name}</span>
-                {activeGoalie.id === 'robin' ? ' (Standaard)' : ''}
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0B1018] border border-slate-800">
-              {(['robin', 'yahya'] as const).map((gkId) => {
-                const gkName = gkId === 'robin' ? 'DM: Robin' : 'DM: Yahya';
-                const active = activeGoalieId === gkId;
-                return (
-                  <button
-                    key={gkId}
-                    type="button"
-                    onClick={() => onSelectGoalkeeper(gkId)}
-                    className={`min-h-[34px] px-2.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-                      active
-                        ? 'bg-[#D4E830] text-slate-950 font-bold'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {gkName}
-                  </button>
-                );
-              })}
-            </div>
-            <button
-              type="button"
-              onClick={onOpenCards}
-              className="min-h-[40px] px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white transition-colors whitespace-nowrap"
-            >
-              Opstelling & Wissels aanpassen
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-          {/* 2D Mini Tactical Pitch */}
-          <div
-            className={`lg:col-span-7 relative w-full aspect-[16/10] rounded-xl border overflow-hidden ${
-              isFutsal
-                ? 'bg-gradient-to-r from-[#7B4B24] via-[#A26835] to-[#7B4B24] border-amber-300/40'
-                : 'bg-gradient-to-r from-[#134E2A] via-[#176134] to-[#134E2A] border-white/15'
-            }`}
-          >
-            {/* Pitch markings */}
-            <div className={`absolute inset-3 border rounded-sm pointer-events-none ${isFutsal ? 'border-white/55' : 'border-white/30'}`} />
-            <div className={`absolute top-3 bottom-3 left-1/2 w-px pointer-events-none ${isFutsal ? 'bg-white/55' : 'bg-white/30'}`} />
-            <div className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-16 h-16 rounded-full border pointer-events-none ${isFutsal ? 'border-white/55' : 'border-white/30'}`} />
-
-            {assignedStarters.map(({ profile: p, slot, isGK }) => {
-              const leftPct = ((slot.x + 1) / 2) * 86 + 7;
-              const topPct = ((slot.z + 1) / 2) * 80 + 10;
-              const isCap = p.id === captainId;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => onSelectCaptain(p.id)}
-                  style={{ left: `${leftPct}%`, top: `${topPct}%` }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center group"
-                >
-                  <span
-                    className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center font-mono-num text-xs font-bold border-2 shadow-md transition-transform group-hover:scale-110 ${
-                      isGK
-                        ? 'bg-[#D4E830] text-slate-950 border-slate-900'
-                        : 'bg-[#00A859] text-white border-white'
-                    } ${isCap ? 'ring-2 ring-[#F4C430] ring-offset-2 ring-offset-[#176134]' : ''}`}
-                  >
-                    {p.number}
-                  </span>
-                  <span className="mt-1 px-1.5 py-0.5 rounded bg-black/75 text-[10px] sm:text-[11px] font-semibold text-white whitespace-nowrap">
-                    {p.name}
-                    {isCap ? ' (C)' : ''}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Bench & Quick Info */}
-          <div className="lg:col-span-5 space-y-3">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
-              <Shield className="w-4 h-4 text-[#F4C430]" />
-              <span>Wisselspelers op de bank ({benchPlayers.length})</span>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2.5">
-              {benchPlayers.map((sub) => (
-                  <div
-                    key={sub.id}
-                    className="p-2.5 rounded-lg bg-[#0B1018] border border-slate-800 flex items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-display text-base font-bold text-white truncate">
-                        {sub.name}
-                      </p>
-                      <p className="text-[11px] text-slate-400">
-                        {sub.role} · #{sub.number}
-                      </p>
-                    </div>
-                    <span className="font-mono-num text-sm font-bold text-[#00A859]">
-                      {sub.ovr}
-                    </span>
-                  </div>
-                ))}
-            </div>
-          </div>
-        </div>
-      </section>
+      {/* Quiet Club Footer */}
+      <footer className="mt-8 pt-4 border-t border-white/5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+        <span>
+          Koninklijke Houthalen VV
+          <span aria-hidden="true"> · </span>
+          Stamnr. <span className="font-mono-num text-slate-400">{HOUTHALEN_CLUB.stamnummer}</span>
+        </span>
+        <span data-testid="app-version" className="font-mono-num">
+          Versie {APP_VERSION}
+        </span>
+      </footer>
     </div>
   );
 };
