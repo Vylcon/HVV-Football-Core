@@ -2554,7 +2554,9 @@ export const MatchView: React.FC<MatchViewProps> = ({
             <div className="flex items-center justify-between border-b border-slate-800 pb-4">
               <div>
                 <p className="text-xs font-semibold text-[#F4C430]">
-                  {mode === 'tournament' ? stageLabel : stageLabel || 'Vriendschappelijke 8v8'} · Kapitein: {scoreboard.activeCaptainName}
+                  {mode === 'tournament'
+                    ? stageLabel
+                    : stageLabel || (matchMode === 'futsal' ? 'Vriendschappelijke 5v5 Zaal' : 'Vriendschappelijke 8v8')} · Kapitein: {scoreboard.activeCaptainName}
                 </p>
                 <h2 className="font-display text-3xl font-extrabold text-white mt-0.5">
                   {scoreboard.status === 'halftime'

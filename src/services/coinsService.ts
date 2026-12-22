@@ -44,7 +44,7 @@ export const AI_DIFFICULTY_CONFIGS: Record<AiDifficulty, DifficultyConfig> = {
   hard: {
     id: 'hard',
     label: 'Moeilijk',
-    shortDesc: 'Snelle druk & topkeeper · 1,75x munten',
+    shortDesc: 'Snelle druk & topdoelman · 1,75x munten',
     coinMultiplier: 1.75,
     pointsMultiplier: 1.35,
     aiSpeedScale: 1.13,

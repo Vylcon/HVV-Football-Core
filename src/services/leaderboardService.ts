@@ -916,6 +916,14 @@ function describeAuthError(err: unknown): {
       : '';
   const rawMsg = err instanceof Error ? err.message : String(err);
 
+  if (code.includes('api-key-expired')) {
+    return {
+      reason: 'auth_blocked',
+      code,
+      message:
+        'De Firebase API-sleutel is verlopen. Vernieuw de Firebase-configuratie of reset de standen tijdelijk rechtstreeks in Firestore.',
+    };
+  }
   if (code === 'auth/popup-blocked') {
     return {
       reason: 'auth_blocked',
@@ -990,7 +998,7 @@ export async function resetLeaderboardToZero(): Promise<ResetLeaderboardResult> 
       ok: false,
       reason: 'not_admin',
       code: 'auth/not-admin',
-      message: `Je bent ingelogd als ${user?.email || 'onbekend'}, maar alleen ${ADMIN_EMAIL} mag het gedeelde leaderboard op 0 zetten.`,
+      message: 'Alleen de beheerder mag het gedeelde leaderboard op 0 zetten.',
     };
   }
 

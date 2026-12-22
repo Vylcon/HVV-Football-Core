@@ -4,6 +4,7 @@ import {
   Crown,
   ExternalLink,
   Info,
+  Lock,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -114,123 +115,8 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             Vernieuwen
           </button>
-
-          <button
-            type="button"
-            data-testid="leaderboard-reset-trigger"
-            disabled={resetting}
-            onClick={() => {
-              setResetError(null);
-              setConfirmResetOpen((v) => !v);
-            }}
-            className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[#121A26] border border-red-500/40 hover:border-red-400 text-xs font-semibold text-red-300 hover:text-red-200 disabled:opacity-60 inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors"
-          >
-            <RotateCcw className="w-4 h-4 shrink-0" />
-            <span>Reset naar 0</span>
-          </button>
         </div>
       </div>
-
-      {confirmResetOpen && (
-        <div
-          ref={resetDialogRef}
-          role="alertdialog"
-          aria-label="Leaderboard resetten naar 0"
-          className="rounded-2xl bg-[#1F1517] border border-red-500/45 p-4 sm:p-5 space-y-4"
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <p className="text-sm font-bold text-white">
-                Iedereen terugzetten op 0?
-              </p>
-              <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
-                Alle kapiteinspunten, spelerstatistieken en gespeelde matchen in het gedeelde leaderboard worden gewist. Alleen de beheerder (<span className="text-white font-medium">saxoblauw@gmail.com</span>) kan dit uitvoeren via Google-login.
-              </p>
-            </div>
-            <div className="flex items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                disabled={resetting}
-                onClick={() => {
-                  setResetError(null);
-                  setConfirmResetOpen(false);
-                }}
-                className="min-h-[42px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 whitespace-nowrap"
-              >
-                Annuleer
-              </button>
-              <button
-                type="button"
-                data-testid="leaderboard-reset-confirm"
-                disabled={resetting}
-                onClick={async () => {
-                  setResetError(null);
-                  const res = await onResetLeaderboard();
-                  if (res.ok) {
-                    setConfirmResetOpen(false);
-                  } else {
-                    setResetError({ message: res.message, code: res.code });
-                  }
-                }}
-                className="min-h-[42px] px-4 rounded-xl bg-[#D92B2B] hover:bg-red-600 disabled:opacity-60 text-xs font-bold text-white whitespace-nowrap inline-flex items-center gap-1.5"
-              >
-                <RotateCcw className={`w-3.5 h-3.5 ${resetting ? 'animate-spin' : ''}`} />
-                <span>{resetting ? 'Bezig...' : 'Bevestig reset (0)'}</span>
-              </button>
-            </div>
-          </div>
-
-          {resetError && (
-            <div className="pt-3 border-t border-red-500/25 space-y-3">
-              <div className="space-y-1">
-                <p className="text-xs sm:text-sm font-semibold text-red-200">
-                  {resetError.message}
-                </p>
-                {resetError.code && (
-                  <p className="text-[11px] font-mono-num text-red-300/80">
-                    Foutcode: {resetError.code}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                {typeof window !== 'undefined' && (
-                  <a
-                    href={window.location.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-h-[40px] px-3.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                    <span>Open app apart</span>
-                  </a>
-                )}
-
-                <a
-                  href={FIRESTORE_CONSOLE_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[40px] px-3.5 rounded-lg bg-[#F4C430]/15 hover:bg-[#F4C430]/25 border border-[#F4C430]/40 text-xs font-semibold text-[#F4C430] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                  <span>Open Firestore database</span>
-                </a>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClearLocalLeaderboard();
-                    setResetError(null);
-                  }}
-                  className="min-h-[40px] px-3.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 whitespace-nowrap transition-colors"
-                >
-                  Wis lokaal toestel
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
 
       {showScoringInfo && (
         <div className="rounded-2xl bg-[#141D18] border border-[#F4C430]/40 p-4 text-xs sm:text-sm text-slate-200 space-y-1.5 leading-relaxed">
@@ -428,7 +314,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               Nog geen wedstrijden geregistreerd
             </p>
             <p className="text-sm text-slate-400 max-w-md mx-auto">
-              Speel een 8v8 wedstrijd of Beker van België-duel om als eerste op de gedeelde ranglijst te verschijnen.
+              Speel een 8v8 veldmatch, 5v5 zaalmatch of Beker van België-duel om als eerste op de gedeelde ranglijst te verschijnen.
             </p>
           </div>
         ) : (
@@ -530,6 +416,127 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Subtle admin trigger at bottom of leaderboard */}
+      <div className="pt-4 border-t border-white/5 space-y-3">
+        <div className="flex justify-end">
+          <button
+            type="button"
+            data-testid="leaderboard-reset-trigger"
+            disabled={resetting}
+            aria-expanded={confirmResetOpen}
+            onClick={() => {
+              setResetError(null);
+              setConfirmResetOpen((v) => !v);
+            }}
+            className="min-h-[38px] px-2.5 rounded-lg text-xs text-slate-500 hover:text-slate-300 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span>Beheer</span>
+          </button>
+        </div>
+
+        {confirmResetOpen && (
+          <div
+            ref={resetDialogRef}
+            role="alertdialog"
+            aria-label="Leaderboard beheer"
+            className="rounded-2xl bg-[#1F1517] border border-red-500/40 p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-white">
+                  Iedereen terugzetten op 0?
+                </p>
+                <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
+                  Alle kapiteinspunten, spelerstatistieken en gespeelde matchen in het gedeelde leaderboard worden gewist. Alleen de beheerder kan dit uitvoeren via Google-login.
+                </p>
+              </div>
+              <div className="flex items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => {
+                    setResetError(null);
+                    setConfirmResetOpen(false);
+                  }}
+                  className="min-h-[42px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 whitespace-nowrap"
+                >
+                  Annuleer
+                </button>
+                <button
+                  type="button"
+                  data-testid="leaderboard-reset-confirm"
+                  disabled={resetting}
+                  onClick={async () => {
+                    setResetError(null);
+                    const res = await onResetLeaderboard();
+                    if (res.ok) {
+                      setConfirmResetOpen(false);
+                    } else {
+                      setResetError({ message: res.message, code: res.code });
+                    }
+                  }}
+                  className="min-h-[42px] px-4 rounded-xl bg-[#D92B2B] hover:bg-red-600 disabled:opacity-60 text-xs font-bold text-white whitespace-nowrap inline-flex items-center gap-1.5"
+                >
+                  <RotateCcw className={`w-3.5 h-3.5 ${resetting ? 'animate-spin' : ''}`} />
+                  <span>{resetting ? 'Bezig...' : 'Bevestig reset (0)'}</span>
+                </button>
+              </div>
+            </div>
+
+            {resetError && (
+              <div className="pt-3 border-t border-red-500/25 space-y-3">
+                <div className="space-y-1">
+                  <p className="text-xs sm:text-sm font-semibold text-red-200">
+                    {resetError.message}
+                  </p>
+                  {resetError.code && (
+                    <p className="text-[11px] font-mono-num text-red-300/80">
+                      Foutcode: {resetError.code}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {typeof window !== 'undefined' && (
+                    <a
+                      href={`${window.location.origin}${window.location.pathname}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[40px] px-3.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                      <span>Open app apart</span>
+                    </a>
+                  )}
+
+                  <a
+                    href={FIRESTORE_CONSOLE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[40px] px-3.5 rounded-lg bg-[#F4C430]/15 hover:bg-[#F4C430]/25 border border-[#F4C430]/40 text-xs font-semibold text-[#F4C430] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                    <span>Open Firestore database</span>
+                  </a>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearLocalLeaderboard();
+                      setResetError(null);
+                    }}
+                    className="min-h-[40px] px-3.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 whitespace-nowrap transition-colors"
+                  >
+                    Wis lokaal toestel
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

@@ -505,8 +505,33 @@ function handleDisconnect(ws: WebSocket): void {
   }
 }
 
+const MAX_ROOMS = 200;
+const rateBuckets = new Map<string, number[]>();
+
+function getClientIp(req: express.Request): string {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0].trim().slice(0, 64);
+  }
+  return (req.socket?.remoteAddress || 'unknown').slice(0, 64);
+}
+
+function allowRateLimit(key: string, maxRequests: number, windowMs: number): boolean {
+  const now = Date.now();
+  const prev = rateBuckets.get(key) || [];
+  const fresh = prev.filter((ts) => now - ts < windowMs);
+  if (fresh.length >= maxRequests) {
+    rateBuckets.set(key, fresh);
+    return false;
+  }
+  fresh.push(now);
+  rateBuckets.set(key, fresh);
+  return true;
+}
+
 async function startServer(): Promise<void> {
   const app = express();
+  app.disable('x-powered-by');
   app.use(express.json({ limit: '64kb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -514,6 +539,10 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/commentary-pack', async (req, res) => {
+    if (!allowRateLimit(`pack:${getClientIp(req)}`, 20, 60_000)) {
+      res.status(429).json({ error: 'RATE_LIMITED' });
+      return;
+    }
     const opponentName =
       typeof req.body?.opponentName === 'string' && req.body.opponentName.trim()
         ? req.body.opponentName.trim().slice(0, 48)
@@ -635,6 +664,10 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/commentary-tts-stream', async (req, res) => {
+    if (!allowRateLimit(`tts:${getClientIp(req)}`, 60, 60_000)) {
+      res.status(429).json({ error: 'RATE_LIMITED' });
+      return;
+    }
     if (!ttsAi) {
       res.status(503).json({ error: 'TTS_UNAVAILABLE', detail: 'GEMINI_API_KEY not configured' });
       return;
@@ -793,6 +826,10 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/commentary-tts', async (req, res) => {
+    if (!allowRateLimit(`tts:${getClientIp(req)}`, 60, 60_000)) {
+      res.status(429).json({ error: 'RATE_LIMITED' });
+      return;
+    }
     if (!ttsAi) {
       res.status(503).json({ error: 'TTS_UNAVAILABLE', detail: 'GEMINI_API_KEY not configured' });
       return;
@@ -912,7 +949,7 @@ async function startServer(): Promise<void> {
   });
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
 
   let viteReadyPromise: Promise<import('vite').ViteDevServer> | null = null;
   if (!IS_PROD) {
@@ -1020,6 +1057,14 @@ async function startServer(): Promise<void> {
       }
 
       if (type === 'create_room') {
+        if (rooms.size >= MAX_ROOMS) {
+          safeSend(ws, {
+            type: 'error',
+            code: 'SERVER_BUSY',
+            message: 'Er zijn momenteel te veel actieve kamers. Probeer het over enkele minuten opnieuw.',
+          });
+          return;
+        }
         const token = String(msg.token || '').slice(0, 64) || `h_${Date.now()}`;
         const code = generateRoomCode();
         const duration = Number(msg.durationSeconds);
@@ -1266,13 +1311,20 @@ async function startServer(): Promise<void> {
     });
   }, 15 * 1000);
 
-  // Periodic room garbage collection (idle > 30 min)
+  // Periodic room & rate-limit bucket garbage collection
   setInterval(() => {
-    const cutoff = Date.now() - 30 * 60 * 1000;
+    const now = Date.now();
+    const cutoff = now - 30 * 60 * 1000;
     for (const [code, room] of rooms.entries()) {
       if (room.updatedAt < cutoff) {
         rooms.delete(code);
       }
+    }
+    const rateCutoff = now - 60 * 1000;
+    for (const [key, timestamps] of rateBuckets.entries()) {
+      const fresh = timestamps.filter((ts) => ts >= rateCutoff);
+      if (fresh.length === 0) rateBuckets.delete(key);
+      else rateBuckets.set(key, fresh);
     }
   }, 60 * 1000);
 

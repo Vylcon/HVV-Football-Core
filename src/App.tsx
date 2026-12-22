@@ -751,7 +751,6 @@ export default function App() {
     try {
       const result = await resetLeaderboardToZero();
       if (!result.ok) {
-        showToast(result.message);
         return result;
       }
       setLeaderboardEntries([]);
