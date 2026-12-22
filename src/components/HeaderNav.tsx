@@ -6,6 +6,7 @@ import { ClubCrest } from './ClubCrest';
 interface HeaderNavProps {
   activeTab: AppTab;
   coinsBalance: number;
+  pendingChallengeCount?: number;
   onSelectTab: (tab: AppTab) => void;
   onQuickKickoff: () => void;
 }
@@ -21,6 +22,7 @@ const NAV_ITEMS: Array<{ id: AppTab; label: string; shortLabel: string; icon: Re
 export const HeaderNav: React.FC<HeaderNavProps> = ({
   activeTab,
   coinsBalance,
+  pendingChallengeCount = 0,
   onSelectTab,
   onQuickKickoff,
 }) => {
@@ -56,7 +58,12 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                       : 'text-slate-400 border-transparent hover:text-slate-100'
                   }`}
                 >
-                  {item.label}
+                  <span>{item.label}</span>
+                  {item.id === 'leaderboard' && pendingChallengeCount > 0 && (
+                    <span className="ml-1.5 font-mono-num text-[11px] font-bold text-[#F4C430]">
+                      ({pendingChallengeCount})
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -113,6 +120,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                 {item.icon}
                 <span className="text-[10px] font-medium tracking-tight leading-none whitespace-nowrap">
                   {item.shortLabel}
+                  {item.id === 'leaderboard' && pendingChallengeCount > 0 ? ` (${pendingChallengeCount})` : ''}
                 </span>
               </button>
             );

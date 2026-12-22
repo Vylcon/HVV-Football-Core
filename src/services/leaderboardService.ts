@@ -15,6 +15,7 @@ import {
 import { signInWithPopup } from 'firebase/auth';
 import { HOUTHALEN_U12_SQUAD } from '../data/houthalenSquad';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+import { clearLocalChallengesCache } from './challengeService';
 import {
   CaptainLeaderboardStat,
   FormationId,
@@ -901,6 +902,7 @@ export function clearLocalLeaderboardCache(): void {
   setLocalLeaderboardEntries([]);
   setLocalCaptainLeaderboard(createZeroCaptainLeaderboard());
   setLocalPlayerSeasonStats(createZeroPlayerSeasonStats());
+  clearLocalChallengesCache();
 }
 
 const ADMIN_EMAIL = 'saxoblauw@gmail.com';
@@ -1084,6 +1086,20 @@ export async function resetLeaderboardToZero(): Promise<ResetLeaderboardResult> 
       }
       await entryBatch.commit();
       if (entrySnap.size < 200) break;
+    }
+
+    // 3b. Delete all captain challenge duels in bounded batches
+    for (let round = 0; round < 5; round++) {
+      const chalSnap = await getDocs(
+        query(collection(db, 'captainChallenges'), where('isPublic', '==', true), limit(200))
+      );
+      if (chalSnap.empty) break;
+      const chalBatch = writeBatch(db);
+      for (const d of chalSnap.docs) {
+        chalBatch.delete(d.ref);
+      }
+      await chalBatch.commit();
+      if (chalSnap.size < 200) break;
     }
 
     // 4. Clear local cache so this device immediately shows all zeros

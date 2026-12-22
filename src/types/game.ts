@@ -485,4 +485,42 @@ export interface CaptainLeaderboardStat {
   lastOpponent: string;
 }
 
+export type ChallengeStatus =
+  | 'pending'
+  | 'accepted'
+  | 'finished'
+  | 'declined'
+  | 'cancelled'
+  | 'expired';
+
+export interface CaptainChallenge {
+  id: string;
+  fromCaptainId: string;
+  fromCaptainName: string;
+  toCaptainId: string;
+  toCaptainName: string;
+  senderToken: string;
+  receiverToken?: string;
+  status: ChallengeStatus;
+  roomCode: string;
+  mpMode: MultiplayerMode;
+  matchMode: MatchMode;
+  difficulty: AiDifficulty;
+  opponentId: string;
+  durationSeconds: number;
+  hostScore?: number;
+  awayScore?: number;
+  winnerCaptainId?: string;
+  isPublic: boolean;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface CaptainDuelRecord {
+  wins: number;
+  draws: number;
+  losses: number;
+  played: number;
+}
+
 export type AppTab = 'menu' | 'cards' | 'shop' | 'tournament' | 'leaderboard';

@@ -369,6 +369,118 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CaptainChallenge": {
+      "title": "CaptainChallenge",
+      "description": "Direct online duel challenge sent between two official Houthalen VV U12 captains using their last chosen captain identity.",
+      "type": "object",
+      "properties": {
+        "fromCaptainId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "fromCaptainName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "toCaptainId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "toCaptainName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "senderToken": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "receiverToken": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "finished", "declined", "cancelled", "expired"]
+        },
+        "roomCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^[0-9]{4}$"
+        },
+        "mpMode": {
+          "type": "string",
+          "enum": ["1v1", "coop"]
+        },
+        "matchMode": {
+          "type": "string",
+          "enum": ["outdoor", "futsal"]
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "normal", "hard"]
+        },
+        "opponentId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "durationSeconds": {
+          "type": "integer"
+        },
+        "hostScore": {
+          "type": "integer"
+        },
+        "awayScore": {
+          "type": "integer"
+        },
+        "winnerCaptainId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "fromCaptainId",
+        "fromCaptainName",
+        "toCaptainId",
+        "toCaptainName",
+        "senderToken",
+        "status",
+        "roomCode",
+        "mpMode",
+        "matchMode",
+        "difficulty",
+        "opponentId",
+        "durationSeconds",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -391,6 +503,10 @@
     "/multiplayerRooms/{roomCode}": {
       "schema": { "$ref": "#/entities/MultiplayerRoom" },
       "description": "Zero-account 4-digit P2P room signaling document (direct get by 4-digit code only, no listing)."
+    },
+    "/captainChallenges/{challengeId}": {
+      "schema": { "$ref": "#/entities/CaptainChallenge" },
+      "description": "Direct online duel challenges between two official Houthalen VV U12 captains, driving live alerts and W/V/G duel records."
     }
   }
 }

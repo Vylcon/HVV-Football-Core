@@ -2,12 +2,15 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Check,
   ChevronDown,
   ChevronRight,
   Play,
   SlidersHorizontal,
+  Swords,
   Trophy,
   Users,
+  X,
 } from 'lucide-react';
 import {
   HOUTHALEN_CLUB,
@@ -17,6 +20,7 @@ import { AI_DIFFICULTY_CONFIGS } from '../services/coinsService';
 import { APP_VERSION } from '../version';
 import {
   AiDifficulty,
+  CaptainChallenge,
   FormationId,
   MatchMode,
   OpponentTeam,
@@ -52,6 +56,11 @@ interface MainMenuViewProps {
   onOpenCards: () => void;
   onOpenShop: () => void;
   onOpenMultiplayer: () => void;
+  incomingChallenges?: CaptainChallenge[];
+  challengeBusyId?: string | null;
+  onAcceptChallenge?: (challenge: CaptainChallenge) => void;
+  onDeclineChallenge?: (challenge: CaptainChallenge) => void;
+  onOpenLeaderboard?: () => void;
 }
 
 type WizardStep = 'mode' | 'playstyle' | 'opponent' | 'kickoff';
@@ -83,9 +92,15 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
   onOpenTournament,
   onOpenCards,
   onOpenMultiplayer,
+  incomingChallenges = [],
+  challengeBusyId = null,
+  onAcceptChallenge,
+  onDeclineChallenge,
+  onOpenLeaderboard,
 }) => {
   const [wizardStep, setWizardStep] = useState<WizardStep>('mode');
   const [showMoreOptions, setShowMoreOptions] = useState(false);
+  const [showChallengesDrawer, setShowChallengesDrawer] = useState(false);
 
   const isFutsal = matchMode === 'futsal';
   const captain = squad.find((p) => p.id === captainId) || squad[0];
@@ -191,14 +206,88 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
           key="step-mode"
           className="space-y-6 transition-opacity duration-200"
         >
-          <div className="space-y-1.5 text-center sm:text-left">
-            <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.05] text-balance">
-              Wat wil je spelen?
-            </h1>
-            <p className="text-sm sm:text-base text-slate-400">
-              Kies een spelvorm om stap voor stap klaar te staan voor de aftrap.
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div className="space-y-1.5 text-center sm:text-left">
+              <h1 className="font-display text-4xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.05] text-balance">
+                Wat wil je spelen?
+              </h1>
+              <p className="text-sm sm:text-base text-slate-400">
+                Kies een spelvorm om stap voor stap klaar te staan voor de aftrap.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              data-testid="menu-challenges-badge"
+              onClick={() => {
+                if (incomingChallenges.length > 0) {
+                  setShowChallengesDrawer((v) => !v);
+                } else {
+                  onOpenLeaderboard?.();
+                }
+              }}
+              className={`self-center sm:self-end min-h-[42px] px-3.5 rounded-xl border text-xs font-bold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+                incomingChallenges.length > 0
+                  ? 'bg-[#142219] border-[#00A859] text-[#00E076]'
+                  : 'bg-[#121A26] border-slate-800 hover:border-[#F4C430]/50 text-slate-300'
+              }`}
+            >
+              <Swords className={`w-4 h-4 shrink-0 ${incomingChallenges.length > 0 ? 'text-[#F4C430]' : 'text-slate-400'}`} />
+              <span>
+                {incomingChallenges.length > 0
+                  ? `Uitdagingen (${incomingChallenges.length})`
+                  : 'Daag een vriend uit'}
+              </span>
+            </button>
           </div>
+
+          {showChallengesDrawer && incomingChallenges.length > 0 && (
+            <div className="rounded-2xl bg-[#142219] border border-[#00A859]/60 p-4 space-y-2.5">
+              <p className="text-xs font-bold text-[#00E076]">
+                Openstaande uitdagingen voor {captain.name}
+              </p>
+              <div className="divide-y divide-slate-800/70">
+                {incomingChallenges.map((c) => {
+                  const busy = challengeBusyId === c.id;
+                  return (
+                    <div
+                      key={c.id}
+                      className="py-2.5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                    >
+                      <div>
+                        <p className="font-display text-lg font-bold text-white">
+                          {c.fromCaptainName} daagt je uit!
+                        </p>
+                        <p className="text-xs text-slate-300 font-mono-num">
+                          {c.mpMode === '1v1' ? '1v1 duel' : 'Samen Co-op'} · {Math.round(c.durationSeconds / 60)} min · Veld 8v8
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => onDeclineChallenge?.(c)}
+                          className="min-h-[42px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 inline-flex items-center gap-1"
+                        >
+                          <X className="w-4 h-4" />
+                          <span>Weiger</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => onAcceptChallenge?.(c)}
+                          className="min-h-[42px] px-3.5 rounded-xl bg-[#00A859] hover:bg-[#059669] text-xs font-bold text-white inline-flex items-center gap-1"
+                        >
+                          <Check className="w-4 h-4" />
+                          <span>{busy ? 'Bezig...' : 'Accepteer'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div
             className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch"

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Check,
   Cloud,
   Crown,
   ExternalLink,
@@ -8,11 +9,21 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Swords,
   Trophy,
   Users,
+  X,
 } from 'lucide-react';
+import { LIMBURG_OPPONENTS } from '../data/houthalenSquad';
 import { ResetLeaderboardResult } from '../services/leaderboardService';
-import { CaptainLeaderboardStat, LeaderboardEntry, PlayerSeasonStat } from '../types/game';
+import {
+  CaptainChallenge,
+  CaptainDuelRecord,
+  CaptainLeaderboardStat,
+  LeaderboardEntry,
+  PlayerProfile,
+  PlayerSeasonStat,
+} from '../types/game';
 
 const FIRESTORE_CONSOLE_URL =
   'https://console.firebase.google.com/project/gen-lang-client-0425797603/firestore/databases/ai-studio-a30cfd8d-a02e-4de5-b716-0285bd516073/data';
@@ -20,13 +31,21 @@ const FIRESTORE_CONSOLE_URL =
 interface LeaderboardViewProps {
   captainBoard: CaptainLeaderboardStat[];
   currentCaptainId: string;
+  squad: PlayerProfile[];
   entries: LeaderboardEntry[];
   playerStats: PlayerSeasonStat[];
+  challenges: CaptainChallenge[];
+  duelRecords: Record<string, CaptainDuelRecord>;
+  challengeBusyId: string | null;
   loading: boolean;
   resetting: boolean;
   pendingCount: number;
   onSyncPending: () => void;
   onRefresh: () => void;
+  onChallengePlayer: (player: PlayerProfile) => void;
+  onAcceptChallenge: (challenge: CaptainChallenge) => void;
+  onDeclineChallenge: (challenge: CaptainChallenge) => void;
+  onCancelChallenge: (challenge: CaptainChallenge) => void;
   onResetLeaderboard: () => Promise<ResetLeaderboardResult>;
   onClearLocalLeaderboard: () => void;
 }
@@ -34,17 +53,25 @@ interface LeaderboardViewProps {
 export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   captainBoard,
   currentCaptainId,
+  squad,
   entries,
   playerStats,
+  challenges,
+  duelRecords,
+  challengeBusyId,
   loading,
   resetting,
   pendingCount,
   onSyncPending,
   onRefresh,
+  onChallengePlayer,
+  onAcceptChallenge,
+  onDeclineChallenge,
+  onCancelChallenge,
   onResetLeaderboard,
   onClearLocalLeaderboard,
 }) => {
-  const [subTab, setSubTab] = useState<'captains' | 'matches' | 'players'>('captains');
+  const [subTab, setSubTab] = useState<'captains' | 'duels' | 'matches' | 'players'>('captains');
   const [showScoringInfo, setShowScoringInfo] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [resetError, setResetError] = useState<{ message: string; code?: string } | null>(null);
@@ -138,7 +165,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-3 sm:flex items-center gap-1 p-1 bg-[#121A26] border border-slate-800 rounded-xl w-full sm:w-fit">
+      <div className="grid grid-cols-2 sm:flex items-center gap-1 p-1 bg-[#121A26] border border-slate-800 rounded-xl w-full sm:w-fit">
         <button
           type="button"
           onClick={() => setSubTab('captains')}
@@ -148,6 +175,22 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         >
           <Crown className="w-4 h-4 shrink-0" />
           <span>Kapiteins</span>
+        </button>
+        <button
+          type="button"
+          data-testid="leaderboard-tab-duels"
+          onClick={() => setSubTab('duels')}
+          className={`min-h-[42px] px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap inline-flex items-center justify-center gap-1.5 ${
+            subTab === 'duels' ? 'bg-[#00A859] text-white font-bold' : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          <Swords className="w-4 h-4 shrink-0" />
+          <span>
+            Duels
+            {challenges.filter((c) => c.status === 'pending' && c.toCaptainId === currentCaptainId).length > 0
+              ? ` (${challenges.filter((c) => c.status === 'pending' && c.toCaptainId === currentCaptainId).length})`
+              : ''}
+          </span>
         </button>
         <button
           type="button"
@@ -178,54 +221,70 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             {sortedCaptains.map((cap, idx) => {
               const isCurrent = cap.playerId === currentCaptainId;
               const goalDiff = cap.goalsScored - cap.goalsConceded;
+              const rec = duelRecords[cap.playerId] || { wins: 0, draws: 0, losses: 0, played: 0 };
+              const targetProfile = squad.find((p) => p.id === cap.playerId);
               return (
                 <div
                   key={cap.playerId}
-                  className={`rounded-xl border p-3.5 flex items-center justify-between gap-3 ${
+                  className={`rounded-xl border p-3.5 space-y-2.5 ${
                     isCurrent
                       ? 'bg-[#172318] border-[#F4C430]'
                       : 'bg-[#121A26] border-slate-800'
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span
-                      className={`w-7 h-7 rounded-lg font-mono-num text-xs font-extrabold flex items-center justify-center shrink-0 ${
-                        idx === 0
-                          ? 'bg-[#F4C430] text-slate-950'
-                          : idx === 1
-                            ? 'bg-slate-300 text-slate-950'
-                            : idx === 2
-                              ? 'bg-amber-700 text-white'
-                              : 'bg-slate-800 text-slate-300'
-                      }`}
-                    >
-                      {idx + 1}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-display text-lg font-bold text-white truncate">
-                          {cap.playerName}
-                        </span>
-                        {isCurrent && (
-                          <span className="text-[10px] font-bold text-[#F4C430] whitespace-nowrap">
-                            (Jouw C)
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`w-7 h-7 rounded-lg font-mono-num text-xs font-extrabold flex items-center justify-center shrink-0 ${
+                          idx === 0
+                            ? 'bg-[#F4C430] text-slate-950'
+                            : idx === 1
+                              ? 'bg-slate-300 text-slate-950'
+                              : idx === 2
+                                ? 'bg-amber-700 text-white'
+                                : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {idx + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-display text-lg font-bold text-white truncate">
+                            {cap.playerName}
                           </span>
-                        )}
+                          {isCurrent && (
+                            <span className="text-[10px] font-bold text-[#F4C430] whitespace-nowrap">
+                              (Jouw C)
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-400 font-mono-num">
+                          {cap.captainMatches} Wed · {cap.goalsScored}:{cap.goalsConceded} ({goalDiff >= 0 ? `+${goalDiff}` : goalDiff}) · Duels {rec.wins}W/{rec.draws}G/{rec.losses}V
+                        </p>
                       </div>
-                      <p className="text-[11px] text-slate-400 font-mono-num">
-                        {cap.captainMatches} Wed · {cap.captainWins}W/{cap.captainDraws}G · {cap.goalsScored}:{cap.goalsConceded} ({goalDiff >= 0 ? `+${goalDiff}` : goalDiff})
-                      </p>
+                    </div>
+
+                    <div className="text-right shrink-0">
+                      <div className="font-mono-num text-xl font-extrabold text-[#F4C430] leading-none">
+                        {cap.captainPoints}
+                      </div>
+                      <div className="text-[10px] text-slate-400 mt-1 font-mono-num">
+                        Best: {cap.bestMatchPoints}
+                      </div>
                     </div>
                   </div>
 
-                  <div className="text-right shrink-0">
-                    <div className="font-mono-num text-xl font-extrabold text-[#F4C430] leading-none">
-                      {cap.captainPoints}
-                    </div>
-                    <div className="text-[10px] text-slate-400 mt-1 font-mono-num">
-                      Best: {cap.bestMatchPoints}
-                    </div>
-                  </div>
+                  {!isCurrent && targetProfile && (
+                    <button
+                      type="button"
+                      data-testid={`challenge-btn-mobile-${cap.playerId}`}
+                      onClick={() => onChallengePlayer(targetProfile)}
+                      className="w-full min-h-[42px] px-3 rounded-lg bg-[#00A859]/15 hover:bg-[#00A859]/25 border border-[#00A859]/45 text-xs font-bold text-[#00E076] inline-flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <Swords className="w-4 h-4 shrink-0" />
+                      <span>Daag {cap.playerName} uit</span>
+                    </button>
+                  )}
                 </div>
               );
             })}
@@ -243,14 +302,17 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     <th className="py-3 px-3 font-medium text-right">Winst</th>
                     <th className="py-3 px-3 font-medium text-right">Gelijk</th>
                     <th className="py-3 px-3 font-medium text-right">Goals</th>
-                    <th className="py-3 px-3 font-medium text-right">0-Tegengoal</th>
-                    <th className="py-3 px-3 font-medium text-right">Beste Match</th>
-                    <th className="py-3 px-4 font-medium text-right text-[#F4C430]">Totaal Ptn</th>
+                    <th className="py-3 px-3 font-medium text-right">Duels W/G/V</th>
+                    <th className="py-3 px-3 font-medium text-right">Beste</th>
+                    <th className="py-3 px-3 font-medium text-right text-[#F4C430]">Totaal Ptn</th>
+                    <th className="py-3 px-4 font-medium text-right">Actie</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70 tabular-nums">
                   {sortedCaptains.map((cap, idx) => {
                     const isCurrent = cap.playerId === currentCaptainId;
+                    const rec = duelRecords[cap.playerId] || { wins: 0, draws: 0, losses: 0, played: 0 };
+                    const targetProfile = squad.find((p) => p.id === cap.playerId);
                     return (
                       <tr
                         key={cap.playerId}
@@ -288,14 +350,33 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                         <td className="py-3 px-3 text-right font-mono-num text-slate-200">
                           {cap.goalsScored}:{cap.goalsConceded}
                         </td>
-                        <td className="py-3 px-3 text-right font-mono-num text-slate-300">
-                          {cap.cleanSheets}
+                        <td className="py-3 px-3 text-right font-mono-num text-slate-200 whitespace-nowrap">
+                          <span className="text-[#00A859] font-semibold">{rec.wins}</span>
+                          <span className="text-slate-500">/</span>
+                          <span>{rec.draws}</span>
+                          <span className="text-slate-500">/</span>
+                          <span className="text-red-300">{rec.losses}</span>
                         </td>
                         <td className="py-3 px-3 text-right font-mono-num text-slate-200">
                           {cap.bestMatchPoints}
                         </td>
-                        <td className="py-3 px-4 text-right font-mono-num font-extrabold text-[#F4C430] text-base">
+                        <td className="py-3 px-3 text-right font-mono-num font-extrabold text-[#F4C430] text-base">
                           {cap.captainPoints}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          {!isCurrent && targetProfile ? (
+                            <button
+                              type="button"
+                              data-testid={`challenge-btn-${cap.playerId}`}
+                              onClick={() => onChallengePlayer(targetProfile)}
+                              className="min-h-[38px] px-3 rounded-lg bg-[#00A859]/15 hover:bg-[#00A859]/25 border border-[#00A859]/45 text-xs font-bold text-[#00E076] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                            >
+                              <Swords className="w-3.5 h-3.5 shrink-0" />
+                              <span>Daag uit</span>
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-500">Jij</span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -306,6 +387,159 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           </div>
         </>
       )}
+
+      {subTab === 'duels' && (() => {
+        const incoming = challenges.filter(
+          (c) => c.status === 'pending' && c.toCaptainId === currentCaptainId
+        );
+        const outgoing = challenges.filter(
+          (c) => c.status === 'pending' && c.fromCaptainId === currentCaptainId
+        );
+        const finished = challenges.filter((c) => c.status === 'finished');
+
+        if (incoming.length === 0 && outgoing.length === 0 && finished.length === 0) {
+          return (
+            <div className="rounded-2xl bg-[#121A26] border border-slate-800 p-8 text-center space-y-2">
+              <p className="font-display text-2xl font-bold text-white">
+                Nog geen duels gespeeld
+              </p>
+              <p className="text-sm text-slate-400 max-w-md mx-auto">
+                Ga naar <span className="font-semibold text-white">Kapiteins</span> en tik op <span className="font-semibold text-[#00A859]">Daag uit</span> naast een ploeggenoot om een online duel te starten.
+              </p>
+            </div>
+          );
+        }
+
+        return (
+          <div className="space-y-4">
+            {incoming.length > 0 && (
+              <div className="rounded-2xl bg-[#142219] border border-[#00A859]/50 p-4 space-y-3">
+                <p className="text-xs font-bold text-[#00E076]">
+                  Inkomende uitdagingen voor jou ({incoming.length})
+                </p>
+                <div className="divide-y divide-slate-800/70">
+                  {incoming.map((c) => {
+                    const busy = challengeBusyId === c.id;
+                    const oppShort =
+                      LIMBURG_OPPONENTS.find((o) => o.id === c.opponentId)?.shortName || 'AI';
+                    return (
+                      <div
+                        key={c.id}
+                        className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div>
+                          <p className="font-display text-xl font-bold text-white">
+                            {c.fromCaptainName} daagt je uit!
+                          </p>
+                          <p className="text-xs text-slate-300 font-mono-num">
+                            {c.mpMode === '1v1' ? '1v1 duel' : `Co-op vs ${oppShort}`} · {Math.round(c.durationSeconds / 60)} min · Veld 8v8
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => onDeclineChallenge(c)}
+                            className="min-h-[42px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5"
+                          >
+                            <X className="w-4 h-4" />
+                            <span>Weiger</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => onAcceptChallenge(c)}
+                            className="min-h-[42px] px-4 rounded-xl bg-[#00A859] hover:bg-[#059669] text-xs font-bold text-white inline-flex items-center gap-1.5"
+                          >
+                            <Check className="w-4 h-4" />
+                            <span>{busy ? 'Bezig...' : 'Accepteer'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {outgoing.length > 0 && (
+              <div className="rounded-2xl bg-[#121A26] border border-[#F4C430]/40 p-4 space-y-3">
+                <p className="text-xs font-bold text-[#F4C430]">
+                  Verzonden uitdagingen ({outgoing.length})
+                </p>
+                <div className="divide-y divide-slate-800/70">
+                  {outgoing.map((c) => {
+                    const busy = challengeBusyId === c.id;
+                    return (
+                      <div
+                        key={c.id}
+                        className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                      >
+                        <div>
+                          <p className="font-display text-lg font-bold text-white">
+                            Wachten op {c.toCaptainName}
+                          </p>
+                          <p className="text-xs text-slate-400 font-mono-num">
+                            {c.mpMode === '1v1' ? '1v1 duel' : 'Samen Co-op'} · {Math.round(c.durationSeconds / 60)} min · Kamer {c.roomCode}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => onCancelChallenge(c)}
+                          className="min-h-[40px] px-3.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 whitespace-nowrap"
+                        >
+                          Annuleer
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {finished.length > 0 && (
+              <div className="rounded-2xl bg-[#121A26] border border-slate-800 overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-800 text-xs font-semibold text-slate-400">
+                  Recente duels ({finished.length})
+                </div>
+                <div className="divide-y divide-slate-800/70 tabular-nums">
+                  {finished.slice(0, 30).map((c) => {
+                    const winLabel =
+                      c.winnerCaptainId === 'draw'
+                        ? 'Gelijkspel'
+                        : c.winnerCaptainId === 'team_win'
+                          ? 'Samen gewonnen'
+                          : c.winnerCaptainId === 'team_loss'
+                            ? 'Verloren'
+                            : c.winnerCaptainId === c.fromCaptainId
+                              ? `${c.fromCaptainName} wint`
+                              : `${c.toCaptainName} wint`;
+                    return (
+                      <div
+                        key={c.id}
+                        className="px-4 py-3 flex items-center justify-between gap-3 text-sm"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-display text-lg font-bold text-white truncate">
+                            {c.fromCaptainName} vs {c.toCaptainName}
+                          </p>
+                          <p className="text-xs text-slate-400">
+                            {c.mpMode === '1v1' ? '1v1 duel' : 'Co-op'} · {Math.round(c.durationSeconds / 60)} min · {winLabel}
+                          </p>
+                        </div>
+                        <div className="font-mono-num text-base font-extrabold text-[#F4C430] shrink-0">
+                          {c.hostScore ?? 0} - {c.awayScore ?? 0}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {subTab === 'matches' && (
         entries.length === 0 ? (

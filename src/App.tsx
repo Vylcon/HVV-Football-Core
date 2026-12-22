@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { matchAudio } from './audio/matchAudio';
+import { ChallengeInboxBanner } from './components/ChallengeInboxBanner';
+import { ChallengeModal } from './components/ChallengeModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HeaderNav } from './components/HeaderNav';
 import { LeaderboardView } from './components/LeaderboardView';
@@ -12,6 +14,19 @@ import { SquadCardsView } from './components/SquadCardsView';
 import { TournamentView } from './components/TournamentView';
 import { AwayMultiplayerLineup } from './engine/MatchEngine3D';
 import { multiplayerSession } from './services/multiplayerService';
+import {
+  acceptCaptainChallenge,
+  cancelCaptainChallenge,
+  computeDuelOutcomeCoins,
+  computeDuelRecords,
+  createCaptainChallenge,
+  declineCaptainChallenge,
+  fetchCaptainChallenges,
+  finishCaptainChallenge,
+  getLocalChallenges,
+  subscribeChallengeById,
+  subscribeIncomingChallenges,
+} from './services/challengeService';
 import {
   DEFAULT_CAPTAIN_ID,
   DEFAULT_FUTSAL_STARTER_IDS,
@@ -65,6 +80,7 @@ import {
 import {
   AiDifficulty,
   AppTab,
+  CaptainChallenge,
   CaptainLeaderboardStat,
   FormationId,
   LeaderboardEntry,
@@ -101,6 +117,13 @@ interface ActiveMatchConfig {
   coopPartnerId?: string | null;
   awayLineup?: AwayMultiplayerLineup | null;
   roomCode?: string | null;
+  challengeId?: string | null;
+  challengeMeta?: {
+    id: string;
+    mpMode: MultiplayerMode;
+    fromCaptainId: string;
+    toCaptainId: string;
+  } | null;
 }
 
 const LOCAL_SQUAD_CONFIG_KEY = 'hvv_u12_squad_config_v3';
@@ -232,6 +255,31 @@ export default function App() {
   );
   const [loadingBoard, setLoadingBoard] = useState<boolean>(false);
   const [resettingBoard, setResettingBoard] = useState<boolean>(false);
+  const [challenges, setChallenges] = useState<CaptainChallenge[]>(() => getLocalChallenges());
+  const [incomingChallenges, setIncomingChallenges] = useState<CaptainChallenge[]>([]);
+  const [bannerDismissed, setBannerDismissed] = useState<boolean>(false);
+  const [challengeTarget, setChallengeTarget] = useState<PlayerProfile | null>(null);
+  const [challengeModalOpen, setChallengeModalOpen] = useState<boolean>(false);
+  const [challengeBusy, setChallengeBusy] = useState<boolean>(false);
+  const [challengeBusyId, setChallengeBusyId] = useState<string | null>(null);
+  const [challengeError, setChallengeError] = useState<string | null>(null);
+  const [activeOutgoingChallenge, setActiveOutgoingChallenge] =
+    useState<CaptainChallenge | null>(null);
+  const activeChallengeMetaRef = useRef<{
+    id: string;
+    mpMode: MultiplayerMode;
+    fromCaptainId: string;
+    toCaptainId: string;
+  } | null>(null);
+  const activeOutgoingRef = useRef<CaptainChallenge | null>(null);
+  const autoStartedRoomRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    activeOutgoingRef.current = activeOutgoingChallenge;
+  }, [activeOutgoingChallenge]);
+
+  const duelRecords = useMemo(() => computeDuelRecords(challenges), [challenges]);
+
   const [toast, setToast] = useState<string | null>(null);
   const [deepLinkRoomCode, setDeepLinkRoomCode] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -255,14 +303,16 @@ export default function App() {
   const refreshLeaderboard = useCallback(async () => {
     setLoadingBoard(true);
     try {
-      const [captains, entries, stats] = await Promise.all([
+      const [captains, entries, stats, chalList] = await Promise.all([
         fetchCaptainLeaderboard(),
         fetchLeaderboardEntries(),
         fetchPlayerSeasonStats(),
+        fetchCaptainChallenges(),
       ]);
       setLeaderboardEntries(entries);
       setCaptainLeaderboard(reconcileCaptainLeaderboardWithEntries(captains, entries));
       setPlayerSeasonStats(reconcilePlayerStatsWithEntries(stats, entries));
+      setChallenges(chalList);
     } finally {
       setLoadingBoard(false);
     }
@@ -640,6 +690,41 @@ export default function App() {
       syncedToCloud = false;
     }
 
+    let coinsTotal = coinsBreakdown.totalCoins;
+    let duelToastPrefix = '';
+    const duelMeta = matchInfo.challengeMeta || null;
+    if (duelMeta && matchInfo.multiplayerRole) {
+      const isHost = matchInfo.multiplayerRole === 'host';
+      const outcomeInfo = computeDuelOutcomeCoins({
+        mpMode: duelMeta.mpMode,
+        isHost,
+        hostScore: finalState.homeScore,
+        awayScore: finalState.awayScore,
+        penaltyWinner: finalState.penaltyShootout?.winner ?? null,
+      });
+      const withDuelCoins = addCoinsToBalance(outcomeInfo.bonusCoins);
+      setCoinsBalance(withDuelCoins);
+      coinsTotal += outcomeInfo.bonusCoins;
+      if (isHost) {
+        await finishCaptainChallenge({
+          challengeId: duelMeta.id,
+          mpMode: duelMeta.mpMode,
+          fromCaptainId: duelMeta.fromCaptainId,
+          toCaptainId: duelMeta.toCaptainId,
+          hostScore: finalState.homeScore,
+          awayScore: finalState.awayScore,
+          penaltyWinner: finalState.penaltyShootout?.winner ?? null,
+        }).catch(() => {});
+      }
+      activeChallengeMetaRef.current = null;
+      duelToastPrefix =
+        outcomeInfo.outcome === 'win'
+          ? `Duel gewonnen (+${outcomeInfo.bonusCoins} bonus)! `
+          : outcomeInfo.outcome === 'draw'
+            ? `Duel gelijkspel (+${outcomeInfo.bonusCoins} bonus)! `
+            : `Duel gespeeld (+${outcomeInfo.bonusCoins} bonus)! `;
+    }
+
     if (matchInfo.multiplayerRole) {
       multiplayerSession.leaveRoom();
     }
@@ -649,8 +734,8 @@ export default function App() {
     setActiveTab(matchInfo.mode === 'tournament' ? 'tournament' : 'leaderboard');
     showToast(
       syncedToCloud
-        ? `+${coinsBreakdown.totalCoins} munten verdiend! Punten opgeslagen voor Kapitein ${finalState.activeCaptainName}.`
-        : `+${coinsBreakdown.totalCoins} munten verdiend! Wedstrijd lokaal bewaard.`
+        ? `${duelToastPrefix}+${coinsTotal} munten verdiend! Punten opgeslagen voor Kapitein ${finalState.activeCaptainName}.`
+        : `${duelToastPrefix}+${coinsTotal} munten verdiend! Wedstrijd lokaal bewaard.`
     );
   };
 
@@ -668,10 +753,16 @@ export default function App() {
     const hostStarters = sanitizeStarterIds(room.host.starterIds, room.host.captainId);
 
     setMultiplayerOpen(false);
+    setChallengeModalOpen(false);
+    setActiveOutgoingChallenge(null);
+    activeOutgoingRef.current = null;
+    autoStartedRoomRef.current = null;
     setDeepLinkRoomCode(null);
     if (typeof window !== 'undefined' && window.location.search.includes('room=')) {
       window.history.replaceState({}, '', window.location.pathname);
     }
+
+    const challengeMeta = activeChallengeMetaRef.current;
 
     if (mpMode === 'coop') {
       const coopOpponent =
@@ -684,7 +775,9 @@ export default function App() {
         matchMode: 'outdoor',
         playStyle: 'classic',
         opponent: coopOpponent,
-        stageLabel: `Co-Op Kamer ${room.roomCode}`,
+        stageLabel: challengeMeta
+          ? `Duel Co-op Kamer ${room.roomCode}`
+          : `Co-Op Kamer ${room.roomCode}`,
         difficulty: coopDifficulty,
         homeStarterIds: hostStarters,
         homeCaptainId: room.host.captainId,
@@ -695,6 +788,8 @@ export default function App() {
         coopPartnerId,
         awayLineup: null,
         roomCode: room.roomCode,
+        challengeId: challengeMeta?.id ?? null,
+        challengeMeta,
       });
       return;
     }
@@ -723,7 +818,9 @@ export default function App() {
       matchMode: 'outdoor',
       playStyle: 'classic',
       opponent: awayOpponent,
-      stageLabel: `1v1 Kamer ${room.roomCode}`,
+      stageLabel: challengeMeta
+        ? `Duel 1v1 Kamer ${room.roomCode}`
+        : `1v1 Kamer ${room.roomCode}`,
       difficulty: 'normal',
       homeStarterIds: hostStarters,
       homeCaptainId: room.host.captainId,
@@ -733,8 +830,242 @@ export default function App() {
       multiplayerMode: '1v1',
       awayLineup,
       roomCode: room.roomCode,
+      challengeId: challengeMeta?.id ?? null,
+      challengeMeta,
     });
   }, [hydratedSquad]);
+
+  // Listen for live incoming challenges targeting the current captain (paused during active match)
+  useEffect(() => {
+    if (activeMatch) return;
+    setBannerDismissed(false);
+    const unsub = subscribeIncomingChallenges(
+      captainId,
+      (list) => {
+        setIncomingChallenges(list);
+        if (list.length > 0) {
+          setBannerDismissed(false);
+        }
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, [captainId, activeMatch]);
+
+  // Watch the challenger's active outgoing challenge so we react on accept/decline
+  useEffect(() => {
+    if (!activeOutgoingChallenge || activeOutgoingChallenge.status !== 'pending') return;
+    const unsub = subscribeChallengeById(activeOutgoingChallenge.id, (next) => {
+      if (!next) return;
+      if (next.status === 'declined') {
+        multiplayerSession.leaveRoom();
+        setActiveOutgoingChallenge(null);
+        activeChallengeMetaRef.current = null;
+        setChallengeModalOpen(false);
+        showToast(`${next.toCaptainName} heeft je uitdaging geweigerd.`);
+      } else if (next.status === 'cancelled' || next.status === 'expired') {
+        multiplayerSession.leaveRoom();
+        setActiveOutgoingChallenge(null);
+        activeChallengeMetaRef.current = null;
+      } else if (next.status === 'accepted') {
+        setActiveOutgoingChallenge(next);
+        showToast(`${next.toCaptainName} heeft geaccepteerd! Match start...`);
+      }
+    });
+    return () => unsub();
+  }, [activeOutgoingChallenge, showToast]);
+
+  const handleOpenChallengeModal = useCallback((target: PlayerProfile) => {
+    if (target.id === captainId) {
+      showToast('Kies eerst een andere kapitein om uit te dagen.');
+      return;
+    }
+    setChallengeTarget(target);
+    setChallengeError(null);
+    setChallengeModalOpen(true);
+  }, [captainId, showToast]);
+
+  const handleSendChallenge = useCallback(
+    async (opts: {
+      targetPlayer: PlayerProfile;
+      mpMode: MultiplayerMode;
+      durationSeconds: number;
+      difficulty: AiDifficulty;
+      opponentId: string;
+    }) => {
+      matchAudio.unlock();
+      setChallengeBusy(true);
+      setChallengeError(null);
+      autoStartedRoomRef.current = null;
+
+      try {
+        const currentName =
+          hydratedSquad.find((p) => p.id === captainId)?.name || 'Elijah';
+
+        multiplayerSession.setCallbacks({
+          onRoomState: (nextRoom) => {
+            const pendingChal = activeOutgoingRef.current;
+            if (
+              pendingChal &&
+              nextRoom.roomCode === pendingChal.roomCode &&
+              nextRoom.guest &&
+              multiplayerSession.getRole() === 'host' &&
+              autoStartedRoomRef.current !== nextRoom.roomCode
+            ) {
+              autoStartedRoomRef.current = nextRoom.roomCode;
+              window.setTimeout(() => {
+                multiplayerSession.startMatch().catch(() => {});
+              }, 250);
+            }
+          },
+          onMatchStarted: handleMultiplayerMatchStarted,
+          onError: (msg) => {
+            setChallengeError(msg);
+          },
+          onRoomClosed: () => {
+            if (activeOutgoingRef.current) {
+              setActiveOutgoingChallenge(null);
+              activeChallengeMetaRef.current = null;
+            }
+          },
+        });
+
+        const room = await multiplayerSession.createRoom(
+          {
+            captainId,
+            captainName: currentName,
+            formation,
+            starterIds,
+          },
+          opts.durationSeconds,
+          {
+            mode: opts.mpMode,
+            difficulty: opts.difficulty,
+            opponentId: opts.opponentId,
+          }
+        );
+
+        const chal = await createCaptainChallenge({
+          fromCaptainId: captainId,
+          fromCaptainName: currentName,
+          toCaptainId: opts.targetPlayer.id,
+          toCaptainName: opts.targetPlayer.name,
+          roomCode: room.roomCode,
+          mpMode: opts.mpMode,
+          matchMode: 'outdoor',
+          difficulty: opts.difficulty,
+          opponentId: opts.opponentId,
+          durationSeconds: opts.durationSeconds,
+        });
+
+        activeChallengeMetaRef.current = {
+          id: chal.id,
+          mpMode: chal.mpMode,
+          fromCaptainId: chal.fromCaptainId,
+          toCaptainId: chal.toCaptainId,
+        };
+        setActiveOutgoingChallenge(chal);
+        setChallenges((prev) => [chal, ...prev.filter((c) => c.id !== chal.id)]);
+        showToast(`Uitdaging verstuurd naar ${opts.targetPlayer.name}!`);
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Uitdaging versturen mislukt.';
+        setChallengeError(msg);
+      } finally {
+        setChallengeBusy(false);
+      }
+    },
+    [captainId, formation, hydratedSquad, starterIds, handleMultiplayerMatchStarted, showToast]
+  );
+
+  const handleCancelChallenge = useCallback(
+    async (chal: CaptainChallenge) => {
+      setChallengeBusy(true);
+      setChallengeBusyId(chal.id);
+      try {
+        await cancelCaptainChallenge(chal.id);
+        if (activeOutgoingRef.current?.id === chal.id) {
+          multiplayerSession.leaveRoom();
+          setActiveOutgoingChallenge(null);
+          activeChallengeMetaRef.current = null;
+          setChallengeModalOpen(false);
+        }
+        setChallenges((prev) =>
+          prev.map((c) => (c.id === chal.id ? { ...c, status: 'cancelled' } : c))
+        );
+        showToast('Uitdaging geannuleerd.');
+      } catch {
+        showToast('Kon uitdaging niet annuleren.');
+      } finally {
+        setChallengeBusy(false);
+        setChallengeBusyId(null);
+      }
+    },
+    [showToast]
+  );
+
+  const handleAcceptChallenge = useCallback(
+    async (chal: CaptainChallenge) => {
+      matchAudio.unlock();
+      setChallengeBusyId(chal.id);
+      try {
+        const currentName =
+          hydratedSquad.find((p) => p.id === captainId)?.name || 'Elijah';
+        activeChallengeMetaRef.current = {
+          id: chal.id,
+          mpMode: chal.mpMode,
+          fromCaptainId: chal.fromCaptainId,
+          toCaptainId: chal.toCaptainId,
+        };
+
+        await acceptCaptainChallenge(chal.id);
+        setIncomingChallenges((prev) => prev.filter((c) => c.id !== chal.id));
+
+        multiplayerSession.setCallbacks({
+          onMatchStarted: handleMultiplayerMatchStarted,
+          onError: (msg) => {
+            showToast(msg);
+          },
+          onRoomClosed: () => {
+            activeChallengeMetaRef.current = null;
+          },
+        });
+
+        await multiplayerSession.joinRoom(chal.roomCode, {
+          captainId,
+          captainName: currentName,
+          formation,
+          starterIds,
+        });
+        showToast(`Verbonden met ${chal.fromCaptainName}! Wedstrijd start...`);
+      } catch {
+        activeChallengeMetaRef.current = null;
+        showToast('Kamer is niet meer actief. Vraag om een nieuwe uitdaging.');
+      } finally {
+        setChallengeBusyId(null);
+      }
+    },
+    [captainId, formation, hydratedSquad, starterIds, handleMultiplayerMatchStarted, showToast]
+  );
+
+  const handleDeclineChallenge = useCallback(
+    async (chal: CaptainChallenge) => {
+      setChallengeBusyId(chal.id);
+      try {
+        await declineCaptainChallenge(chal.id);
+        setIncomingChallenges((prev) => prev.filter((c) => c.id !== chal.id));
+        setChallenges((prev) =>
+          prev.map((c) => (c.id === chal.id ? { ...c, status: 'declined' } : c))
+        );
+        showToast(`Uitdaging van ${chal.fromCaptainName} geweigerd.`);
+      } catch {
+        showToast('Weigeren mislukt.');
+      } finally {
+        setChallengeBusyId(null);
+      }
+    },
+    [showToast]
+  );
 
   const handleSyncPending = async () => {
     const count = await syncPendingLocalEntries();
@@ -756,6 +1087,8 @@ export default function App() {
       setLeaderboardEntries([]);
       setCaptainLeaderboard(createZeroCaptainLeaderboard());
       setPlayerSeasonStats(createZeroPlayerSeasonStats());
+      setChallenges([]);
+      setIncomingChallenges([]);
       showToast('Iedereen staat weer op 0 in het leaderboard.');
       return result;
     } finally {
@@ -768,6 +1101,7 @@ export default function App() {
     setLeaderboardEntries([]);
     setCaptainLeaderboard(createZeroCaptainLeaderboard());
     setPlayerSeasonStats(createZeroPlayerSeasonStats());
+    setChallenges([]);
     showToast('Lokale cache gewist. Vernieuw om de cloudstand te zien.');
   }, [showToast]);
 
@@ -820,6 +1154,7 @@ export default function App() {
             <HeaderNav
               activeTab={activeTab}
               coinsBalance={coinsBalance}
+              pendingChallengeCount={incomingChallenges.length}
               onSelectTab={(tab) => {
                 setActiveTab(tab);
                 if (tab === 'leaderboard') {
@@ -828,6 +1163,17 @@ export default function App() {
               }}
               onQuickKickoff={handleStartFriendly}
             />
+
+            {!bannerDismissed && incomingChallenges.length > 0 && (
+              <ChallengeInboxBanner
+                challenges={incomingChallenges}
+                currentCaptainName={captainName}
+                busyId={challengeBusyId}
+                onAccept={handleAcceptChallenge}
+                onDecline={handleDeclineChallenge}
+                onDismiss={() => setBannerDismissed(true)}
+              />
+            )}
 
             <main className="flex-1">
               {activeTab === 'menu' && (
@@ -874,6 +1220,14 @@ export default function App() {
                   onOpenCards={() => setActiveTab('cards')}
                   onOpenShop={() => setActiveTab('shop')}
                   onOpenMultiplayer={() => setMultiplayerOpen(true)}
+                  incomingChallenges={incomingChallenges}
+                  challengeBusyId={challengeBusyId}
+                  onAcceptChallenge={handleAcceptChallenge}
+                  onDeclineChallenge={handleDeclineChallenge}
+                  onOpenLeaderboard={() => {
+                    setActiveTab('leaderboard');
+                    refreshLeaderboard();
+                  }}
                 />
               )}
 
@@ -934,13 +1288,21 @@ export default function App() {
                 <LeaderboardView
                   captainBoard={captainLeaderboard}
                   currentCaptainId={captainId}
+                  squad={hydratedSquad}
                   entries={leaderboardEntries}
                   playerStats={playerSeasonStats}
+                  challenges={challenges}
+                  duelRecords={duelRecords}
+                  challengeBusyId={challengeBusyId}
                   loading={loadingBoard}
                   resetting={resettingBoard}
                   pendingCount={pendingCount}
                   onSyncPending={handleSyncPending}
                   onRefresh={refreshLeaderboard}
+                  onChallengePlayer={handleOpenChallengeModal}
+                  onAcceptChallenge={handleAcceptChallenge}
+                  onDeclineChallenge={handleDeclineChallenge}
+                  onCancelChallenge={handleCancelChallenge}
                   onResetLeaderboard={handleResetLeaderboard}
                   onClearLocalLeaderboard={handleClearLocalLeaderboard}
                 />
@@ -960,6 +1322,23 @@ export default function App() {
             </footer>
           </>
         )}
+
+        <ChallengeModal
+          isOpen={challengeModalOpen}
+          fromCaptainName={captainName}
+          targetPlayer={challengeTarget}
+          defaultDifficulty={difficulty}
+          defaultOpponentId={selectedOpponentId}
+          activeOutgoingChallenge={activeOutgoingChallenge}
+          busy={challengeBusy}
+          error={challengeError}
+          onClose={() => {
+            setChallengeModalOpen(false);
+            setChallengeError(null);
+          }}
+          onSendChallenge={handleSendChallenge}
+          onCancelChallenge={handleCancelChallenge}
+        />
 
         <MultiplayerModal
           isOpen={multiplayerOpen}

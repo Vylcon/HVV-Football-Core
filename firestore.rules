@@ -323,5 +323,99 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
       allow delete: if isAdmin();
     }
+
+    function isValidCaptainChallenge(data) {
+      return data.keys().hasAll([
+        'fromCaptainId', 'fromCaptainName', 'toCaptainId', 'toCaptainName',
+        'senderToken', 'status', 'roomCode', 'mpMode', 'matchMode',
+        'difficulty', 'opponentId', 'durationSeconds', 'isPublic',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'fromCaptainId', 'fromCaptainName', 'toCaptainId', 'toCaptainName',
+        'senderToken', 'receiverToken', 'status', 'roomCode', 'mpMode', 'matchMode',
+        'difficulty', 'opponentId', 'durationSeconds', 'hostScore', 'awayScore',
+        'winnerCaptainId', 'isPublic', 'createdAt', 'updatedAt'
+      ]) &&
+      isOfficialU12Player(data.fromCaptainId) &&
+      isOfficialU12Player(data.toCaptainId) &&
+      data.fromCaptainId != data.toCaptainId &&
+      data.fromCaptainName is string && data.fromCaptainName.size() >= 1 && data.fromCaptainName.size() <= 32 &&
+      data.toCaptainName is string && data.toCaptainName.size() >= 1 && data.toCaptainName.size() <= 32 &&
+      isValidId(data.senderToken) && data.senderToken.size() >= 4 && data.senderToken.size() <= 64 &&
+      (!('receiverToken' in data) || (isValidId(data.receiverToken) && data.receiverToken.size() >= 4 && data.receiverToken.size() <= 64)) &&
+      data.status in ['pending', 'accepted', 'finished', 'declined', 'cancelled', 'expired'] &&
+      isValidRoomCode(data.roomCode) &&
+      data.mpMode in ['1v1', 'coop'] &&
+      data.matchMode in ['outdoor', 'futsal'] &&
+      data.difficulty in ['easy', 'normal', 'hard'] &&
+      data.opponentId is string && data.opponentId.size() >= 2 && data.opponentId.size() <= 32 && data.opponentId.matches('^[a-z0-9\\-]+$') &&
+      data.durationSeconds is int && data.durationSeconds >= 120 && data.durationSeconds <= 300 &&
+      (!('hostScore' in data) || (data.hostScore is int && data.hostScore >= 0 && data.hostScore <= 50)) &&
+      (!('awayScore' in data) || (data.awayScore is int && data.awayScore >= 0 && data.awayScore <= 50)) &&
+      (!('winnerCaptainId' in data) || isOfficialU12Player(data.winnerCaptainId) || data.winnerCaptainId in ['draw', 'team_win', 'team_loss']) &&
+      data.isPublic == true &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    match /captainChallenges/{challengeId} {
+      allow get: if isValidId(challengeId) && (resource == null || existing().isPublic == true);
+      allow list: if existing().isPublic == true;
+      allow create: if isValidId(challengeId) &&
+        isValidCaptainChallenge(incoming()) &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        !incoming().keys().hasAny(['receiverToken', 'hostScore', 'awayScore', 'winnerCaptainId']);
+      allow update: if isValidId(challengeId) &&
+        isValidCaptainChallenge(incoming()) && (
+          isAdmin() || (
+            incoming().fromCaptainId == existing().fromCaptainId &&
+            incoming().fromCaptainName == existing().fromCaptainName &&
+            incoming().toCaptainId == existing().toCaptainId &&
+            incoming().toCaptainName == existing().toCaptainName &&
+            incoming().senderToken == existing().senderToken &&
+            incoming().roomCode == existing().roomCode &&
+            incoming().mpMode == existing().mpMode &&
+            incoming().matchMode == existing().matchMode &&
+            incoming().difficulty == existing().difficulty &&
+            incoming().opponentId == existing().opponentId &&
+            incoming().durationSeconds == existing().durationSeconds &&
+            incoming().isPublic == existing().isPublic &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time && (
+              // Action: Accept pending challenge
+              (existing().status == 'pending' &&
+                incoming().status == 'accepted' &&
+                ('receiverToken' in incoming()) &&
+                incoming().receiverToken != existing().senderToken &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'receiverToken', 'updatedAt'])) ||
+              // Action: Decline pending challenge
+              (existing().status == 'pending' &&
+                incoming().status == 'declined' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+              // Action: Cancel pending challenge
+              (existing().status == 'pending' &&
+                incoming().status == 'cancelled' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+              // Action: Expire stale pending challenge
+              (existing().status == 'pending' &&
+                incoming().status == 'expired' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+              // Action: Finish accepted challenge with final result
+              (existing().status == 'accepted' &&
+                incoming().status == 'finished' &&
+                ('hostScore' in incoming()) &&
+                ('awayScore' in incoming()) &&
+                ('winnerCaptainId' in incoming()) &&
+                ((existing().mpMode == '1v1' && incoming().winnerCaptainId in [existing().fromCaptainId, existing().toCaptainId, 'draw']) ||
+                 (existing().mpMode == 'coop' && incoming().winnerCaptainId in ['team_win', 'team_loss', 'draw'])) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hostScore', 'awayScore', 'winnerCaptainId', 'updatedAt']))
+            )
+          )
+        );
+      allow delete: if isAdmin() && isValidId(challengeId);
+    }
   }
 }
