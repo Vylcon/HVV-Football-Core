@@ -417,5 +417,44 @@ service cloud.firestore {
         );
       allow delete: if isAdmin() && isValidId(challengeId);
     }
+
+    function isValidCaptainPresence(data) {
+      return data.keys().hasAll([
+        'playerId', 'playerName', 'teamCode', 'sessionToken',
+        'isOnline', 'inMatch', 'lastSeenAt'
+      ]) &&
+      data.keys().hasOnly([
+        'playerId', 'playerName', 'teamCode', 'sessionToken',
+        'isOnline', 'inMatch', 'lastSeenAt'
+      ]) &&
+      isOfficialU12Player(data.playerId) &&
+      data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 32 &&
+      data.teamCode == 'HVV_U12' &&
+      isValidId(data.sessionToken) && data.sessionToken.size() >= 4 && data.sessionToken.size() <= 64 &&
+      data.isOnline is bool &&
+      data.inMatch is bool &&
+      data.lastSeenAt is timestamp;
+    }
+
+    match /captainPresence/{playerId} {
+      allow get: if isOfficialU12Player(playerId) && (resource == null || existing().teamCode == 'HVV_U12');
+      allow list: if existing().teamCode == 'HVV_U12';
+      allow create: if isOfficialU12Player(playerId) &&
+        isValidCaptainPresence(incoming()) &&
+        incoming().playerId == playerId &&
+        incoming().lastSeenAt == request.time;
+      allow update: if isOfficialU12Player(playerId) &&
+        isValidCaptainPresence(incoming()) && (
+          isAdmin() || (
+            incoming().playerId == existing().playerId &&
+            incoming().teamCode == existing().teamCode &&
+            incoming().lastSeenAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'playerName', 'sessionToken', 'isOnline', 'inMatch', 'lastSeenAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isOfficialU12Player(playerId);
+    }
   }
 }

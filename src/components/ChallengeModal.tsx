@@ -8,12 +8,14 @@ import {
   CaptainChallenge,
   MultiplayerMode,
   PlayerProfile,
+  PresenceStatus,
 } from '../types/game';
 
 interface ChallengeModalProps {
   isOpen: boolean;
   fromCaptainName: string;
   targetPlayer: PlayerProfile | null;
+  targetStatus?: PresenceStatus;
   defaultDifficulty: AiDifficulty;
   defaultOpponentId: string;
   activeOutgoingChallenge: CaptainChallenge | null;
@@ -42,6 +44,7 @@ export const ChallengeModal: React.FC<ChallengeModalProps> = ({
   isOpen,
   fromCaptainName,
   targetPlayer,
+  targetStatus = 'online',
   defaultDifficulty,
   defaultOpponentId,
   activeOutgoingChallenge,
@@ -272,6 +275,14 @@ export const ChallengeModal: React.FC<ChallengeModalProps> = ({
                 </span>
               </div>
 
+              {targetStatus !== 'online' && (
+                <p className="text-xs font-semibold text-amber-300">
+                  {targetStatus === 'in_match'
+                    ? `${targetPlayer.name} zit op dit moment in een wedstrijd.`
+                    : `${targetPlayer.name} is nu offline — je kunt alleen spelers uitdagen die online zijn.`}
+                </p>
+              )}
+
               {error && (
                 <p className="text-xs font-medium text-red-300">{error}</p>
               )}
@@ -288,8 +299,9 @@ export const ChallengeModal: React.FC<ChallengeModalProps> = ({
                 <button
                   type="button"
                   data-testid="challenge-send-btn"
-                  disabled={busy}
+                  disabled={busy || targetStatus !== 'online'}
                   onClick={() =>
+                    targetStatus === 'online' &&
                     onSendChallenge({
                       targetPlayer,
                       mpMode,
@@ -298,7 +310,7 @@ export const ChallengeModal: React.FC<ChallengeModalProps> = ({
                       opponentId,
                     })
                   }
-                  className="flex-1 min-h-[46px] px-5 rounded-xl bg-[#00A859] hover:bg-[#059669] disabled:opacity-60 text-sm font-bold text-white inline-flex items-center justify-center gap-2 transition-colors shadow-lg shadow-[#00A859]/20"
+                  className="flex-1 min-h-[46px] px-5 rounded-xl bg-[#00A859] hover:bg-[#059669] disabled:opacity-50 disabled:cursor-not-allowed text-sm font-bold text-white inline-flex items-center justify-center gap-2 transition-colors shadow-lg shadow-[#00A859]/20"
                 >
                   {busy ? (
                     <>

@@ -23,6 +23,7 @@ import {
   LeaderboardEntry,
   PlayerProfile,
   PlayerSeasonStat,
+  PresenceStatus,
 } from '../types/game';
 
 const FIRESTORE_CONSOLE_URL =
@@ -36,6 +37,7 @@ interface LeaderboardViewProps {
   playerStats: PlayerSeasonStat[];
   challenges: CaptainChallenge[];
   duelRecords: Record<string, CaptainDuelRecord>;
+  presenceStatusMap: Record<string, PresenceStatus>;
   challengeBusyId: string | null;
   loading: boolean;
   resetting: boolean;
@@ -58,6 +60,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   playerStats,
   challenges,
   duelRecords,
+  presenceStatusMap,
   challengeBusyId,
   loading,
   resetting,
@@ -165,6 +168,70 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         </div>
       )}
 
+      {/* Compact Online nu strip */}
+      {(() => {
+        const onlineOthers = squad.filter(
+          (p) => p.id !== currentCaptainId && presenceStatusMap[p.id] === 'online'
+        );
+        const inMatchOthers = squad.filter(
+          (p) => p.id !== currentCaptainId && presenceStatusMap[p.id] === 'in_match'
+        );
+        return (
+          <section
+            data-testid="online-now-strip"
+            aria-label="Nu online"
+            className="rounded-2xl bg-[#121A26] border border-slate-800 p-3.5 sm:p-4 space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-white">
+                <span
+                  aria-hidden="true"
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    onlineOthers.length > 0 ? 'bg-[#00A859]' : 'bg-slate-600'
+                  }`}
+                />
+                <span>
+                  Online nu ({onlineOthers.length})
+                </span>
+                {inMatchOthers.length > 0 && (
+                  <span className="text-xs font-medium text-[#F4C430]">
+                    · {inMatchOthers.length} in match
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] text-slate-400">
+                Alleen online spelers kan je uitdagen
+              </span>
+            </div>
+
+            {onlineOthers.length === 0 ? (
+              <p className="text-xs text-slate-400">
+                Op dit moment is er niemand anders online. Zodra een ploeggenoot het spel opent verschijnt die hier.
+              </p>
+            ) : (
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {onlineOthers.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    data-testid={`online-challenge-btn-${p.id}`}
+                    onClick={() => onChallengePlayer(p)}
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#142219] hover:bg-[#193022] border border-[#00A859]/55 text-xs font-bold text-white inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    <span aria-hidden="true" className="w-2 h-2 rounded-full bg-[#00A859] shrink-0" />
+                    <span>{p.name}</span>
+                    <span className="text-[#00E076] inline-flex items-center gap-1">
+                      <Swords className="w-3.5 h-3.5 shrink-0" />
+                      <span>Daag uit</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        );
+      })()}
+
       <div className="grid grid-cols-2 sm:flex items-center gap-1 p-1 bg-[#121A26] border border-slate-800 rounded-xl w-full sm:w-fit">
         <button
           type="button"
@@ -223,6 +290,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               const goalDiff = cap.goalsScored - cap.goalsConceded;
               const rec = duelRecords[cap.playerId] || { wins: 0, draws: 0, losses: 0, played: 0 };
               const targetProfile = squad.find((p) => p.id === cap.playerId);
+              const status: PresenceStatus = isCurrent
+                ? 'online'
+                : presenceStatusMap[cap.playerId] || 'offline';
+              const isOnline = status === 'online';
               return (
                 <div
                   key={cap.playerId}
@@ -248,13 +319,26 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                         {idx + 1}
                       </span>
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-display text-lg font-bold text-white truncate">
                             {cap.playerName}
                           </span>
-                          {isCurrent && (
+                          {isCurrent ? (
                             <span className="text-[10px] font-bold text-[#F4C430] whitespace-nowrap">
-                              (Jouw C)
+                              · Jouw C
+                            </span>
+                          ) : status === 'online' ? (
+                            <span className="text-[11px] font-semibold text-[#00E076] inline-flex items-center gap-1 whitespace-nowrap">
+                              <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#00A859]" />
+                              Online
+                            </span>
+                          ) : status === 'in_match' ? (
+                            <span className="text-[11px] font-semibold text-[#F4C430] whitespace-nowrap">
+                              · In match
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-500 whitespace-nowrap">
+                              · Offline
                             </span>
                           )}
                         </div>
@@ -278,11 +362,22 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     <button
                       type="button"
                       data-testid={`challenge-btn-mobile-${cap.playerId}`}
-                      onClick={() => onChallengePlayer(targetProfile)}
-                      className="w-full min-h-[42px] px-3 rounded-lg bg-[#00A859]/15 hover:bg-[#00A859]/25 border border-[#00A859]/45 text-xs font-bold text-[#00E076] inline-flex items-center justify-center gap-1.5 transition-colors"
+                      disabled={!isOnline}
+                      onClick={() => isOnline && onChallengePlayer(targetProfile)}
+                      className={`w-full min-h-[44px] px-3 rounded-lg border text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                        isOnline
+                          ? 'bg-[#00A859]/15 hover:bg-[#00A859]/25 border-[#00A859]/45 text-[#00E076]'
+                          : 'bg-slate-900/60 border-slate-800 text-slate-500 cursor-not-allowed'
+                      }`}
                     >
                       <Swords className="w-4 h-4 shrink-0" />
-                      <span>Daag {cap.playerName} uit</span>
+                      <span>
+                        {status === 'online'
+                          ? `Daag ${cap.playerName} uit`
+                          : status === 'in_match'
+                            ? 'In wedstrijd'
+                            : 'Offline'}
+                      </span>
                     </button>
                   )}
                 </div>
@@ -313,6 +408,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     const isCurrent = cap.playerId === currentCaptainId;
                     const rec = duelRecords[cap.playerId] || { wins: 0, draws: 0, losses: 0, played: 0 };
                     const targetProfile = squad.find((p) => p.id === cap.playerId);
+                    const status: PresenceStatus = isCurrent
+                      ? 'online'
+                      : presenceStatusMap[cap.playerId] || 'offline';
+                    const isOnline = status === 'online';
                     return (
                       <tr
                         key={cap.playerId}
@@ -322,13 +421,26 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                           {idx + 1}
                         </td>
                         <td className="py-3 px-3">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-display text-lg font-bold text-white">
                               {cap.playerName}
                             </span>
-                            {isCurrent && (
+                            {isCurrent ? (
                               <span className="text-[11px] font-bold text-[#F4C430]">
                                 · Jouw (C)
+                              </span>
+                            ) : status === 'online' ? (
+                              <span className="text-[11px] font-semibold text-[#00E076] inline-flex items-center gap-1">
+                                <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[#00A859]" />
+                                Online
+                              </span>
+                            ) : status === 'in_match' ? (
+                              <span className="text-[11px] font-semibold text-[#F4C430]">
+                                · In match
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-slate-500">
+                                · Offline
                               </span>
                             )}
                           </div>
@@ -368,14 +480,25 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                             <button
                               type="button"
                               data-testid={`challenge-btn-${cap.playerId}`}
-                              onClick={() => onChallengePlayer(targetProfile)}
-                              className="min-h-[38px] px-3 rounded-lg bg-[#00A859]/15 hover:bg-[#00A859]/25 border border-[#00A859]/45 text-xs font-bold text-[#00E076] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                              disabled={!isOnline}
+                              onClick={() => isOnline && onChallengePlayer(targetProfile)}
+                              className={`min-h-[38px] px-3 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                                isOnline
+                                  ? 'bg-[#00A859]/15 hover:bg-[#00A859]/25 border-[#00A859]/45 text-[#00E076]'
+                                  : 'bg-slate-900/60 border-slate-800 text-slate-500 cursor-not-allowed'
+                              }`}
                             >
                               <Swords className="w-3.5 h-3.5 shrink-0" />
-                              <span>Daag uit</span>
+                              <span>
+                                {status === 'online'
+                                  ? 'Daag uit'
+                                  : status === 'in_match'
+                                    ? 'In match'
+                                    : 'Offline'}
+                              </span>
                             </button>
                           ) : (
-                            <span className="text-[11px] text-slate-500">Jij</span>
+                            <span className="text-[11px] text-[#F4C430]">Jij · Online</span>
                           )}
                         </td>
                       </tr>

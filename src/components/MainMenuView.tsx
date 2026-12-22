@@ -57,6 +57,7 @@ interface MainMenuViewProps {
   onOpenShop: () => void;
   onOpenMultiplayer: () => void;
   incomingChallenges?: CaptainChallenge[];
+  onlineOthersCount?: number;
   challengeBusyId?: string | null;
   onAcceptChallenge?: (challenge: CaptainChallenge) => void;
   onDeclineChallenge?: (challenge: CaptainChallenge) => void;
@@ -93,6 +94,7 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
   onOpenCards,
   onOpenMultiplayer,
   incomingChallenges = [],
+  onlineOthersCount = 0,
   challengeBusyId = null,
   onAcceptChallenge,
   onDeclineChallenge,
@@ -229,14 +231,18 @@ export const MainMenuView: React.FC<MainMenuViewProps> = ({
               className={`self-center sm:self-end min-h-[42px] px-3.5 rounded-xl border text-xs font-bold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
                 incomingChallenges.length > 0
                   ? 'bg-[#142219] border-[#00A859] text-[#00E076]'
-                  : 'bg-[#121A26] border-slate-800 hover:border-[#F4C430]/50 text-slate-300'
+                  : onlineOthersCount > 0
+                    ? 'bg-[#121A26] border-[#00A859]/50 hover:border-[#00A859] text-slate-100'
+                    : 'bg-[#121A26] border-slate-800 hover:border-[#F4C430]/50 text-slate-300'
               }`}
             >
-              <Swords className={`w-4 h-4 shrink-0 ${incomingChallenges.length > 0 ? 'text-[#F4C430]' : 'text-slate-400'}`} />
+              <Swords className={`w-4 h-4 shrink-0 ${incomingChallenges.length > 0 ? 'text-[#F4C430]' : onlineOthersCount > 0 ? 'text-[#00A859]' : 'text-slate-400'}`} />
               <span>
                 {incomingChallenges.length > 0
                   ? `Uitdagingen (${incomingChallenges.length})`
-                  : 'Daag een vriend uit'}
+                  : onlineOthersCount > 0
+                    ? `Daag uit · ${onlineOthersCount} online`
+                    : 'Daag uit · 0 online'}
               </span>
             </button>
           </div>

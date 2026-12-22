@@ -481,6 +481,53 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CaptainPresence": {
+      "title": "CaptainPresence",
+      "description": "Live online presence record for each official Houthalen VV U12 captain, updated via a lightweight heartbeat while the app tab is visible.",
+      "type": "object",
+      "properties": {
+        "playerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "teamCode": {
+          "type": "string",
+          "enum": ["HVV_U12"]
+        },
+        "sessionToken": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isOnline": {
+          "type": "boolean"
+        },
+        "inMatch": {
+          "type": "boolean"
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "playerId",
+        "playerName",
+        "teamCode",
+        "sessionToken",
+        "isOnline",
+        "inMatch",
+        "lastSeenAt"
+      ]
     }
   },
   "firestore": {
@@ -507,6 +554,10 @@
     "/captainChallenges/{challengeId}": {
       "schema": { "$ref": "#/entities/CaptainChallenge" },
       "description": "Direct online duel challenges between two official Houthalen VV U12 captains, driving live alerts and W/V/G duel records."
+    },
+    "/captainPresence/{playerId}": {
+      "schema": { "$ref": "#/entities/CaptainPresence" },
+      "description": "Live online status per official Houthalen VV U12 captain (max 14 docs)."
     }
   }
 }

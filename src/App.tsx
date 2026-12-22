@@ -28,6 +28,12 @@ import {
   subscribeIncomingChallenges,
 } from './services/challengeService';
 import {
+  PRESENCE_HEARTBEAT_MS,
+  resolvePresenceStatus,
+  setCaptainPresence,
+  subscribeCaptainPresence,
+} from './services/presenceService';
+import {
   DEFAULT_CAPTAIN_ID,
   DEFAULT_FUTSAL_STARTER_IDS,
   DEFAULT_STARTER_IDS,
@@ -93,6 +99,7 @@ import {
   PlayerProfile,
   PlayerSeasonStat,
   PlayStyleMode,
+  PresenceStatus,
   ShopItem,
   ShopState,
   StatKey,
@@ -273,12 +280,33 @@ export default function App() {
   } | null>(null);
   const activeOutgoingRef = useRef<CaptainChallenge | null>(null);
   const autoStartedRoomRef = useRef<string | null>(null);
+  const prevPresenceCaptainRef = useRef<{ id: string; name: string } | null>(null);
+  const [presenceEntries, setPresenceEntries] = useState<
+    Record<string, import('./types/game').CaptainPresenceEntry>
+  >({});
+  const [presenceNowMs, setPresenceNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
     activeOutgoingRef.current = activeOutgoingChallenge;
   }, [activeOutgoingChallenge]);
 
   const duelRecords = useMemo(() => computeDuelRecords(challenges), [challenges]);
+
+  const presenceStatusMap = useMemo(() => {
+    const map: Record<string, PresenceStatus> = {};
+    for (const p of HOUTHALEN_U12_SQUAD) {
+      map[p.id] = resolvePresenceStatus(presenceEntries[p.id], presenceNowMs);
+    }
+    return map;
+  }, [presenceEntries, presenceNowMs]);
+
+  const onlineOthersCount = useMemo(
+    () =>
+      HOUTHALEN_U12_SQUAD.filter(
+        (p) => p.id !== captainId && presenceStatusMap[p.id] === 'online'
+      ).length,
+    [captainId, presenceStatusMap]
+  );
 
   const [toast, setToast] = useState<string | null>(null);
   const [deepLinkRoomCode, setDeepLinkRoomCode] = useState<string | null>(() => {
@@ -835,6 +863,81 @@ export default function App() {
     });
   }, [hydratedSquad]);
 
+  // Subscribe to all captains' live presence & tick local expiry check every 15s
+  useEffect(() => {
+    const unsub = subscribeCaptainPresence(
+      (nextMap) => {
+        setPresenceEntries(nextMap);
+        setPresenceNowMs(Date.now());
+      },
+      () => {}
+    );
+    const tickTimer = window.setInterval(() => {
+      setPresenceNowMs(Date.now());
+    }, 15_000);
+    return () => {
+      unsub();
+      window.clearInterval(tickTimer);
+    };
+  }, []);
+
+  // Broadcast current captain heartbeat every 30s while visible + mark offline on close/switch
+  useEffect(() => {
+    const currentName =
+      HOUTHALEN_U12_SQUAD.find((p) => p.id === captainId)?.name || captainId;
+    const inMatch = Boolean(activeMatch);
+
+    const prev = prevPresenceCaptainRef.current;
+    if (prev && prev.id !== captainId) {
+      setCaptainPresence({
+        playerId: prev.id,
+        playerName: prev.name,
+        isOnline: false,
+        inMatch: false,
+      }).catch(() => {});
+    }
+    prevPresenceCaptainRef.current = { id: captainId, name: currentName };
+
+    const sendHeartbeat = () => {
+      if (document.visibilityState === 'visible') {
+        setCaptainPresence({
+          playerId: captainId,
+          playerName: currentName,
+          isOnline: true,
+          inMatch,
+        }).catch(() => {});
+      }
+    };
+
+    const sendOffline = () => {
+      setCaptainPresence({
+        playerId: captainId,
+        playerName: currentName,
+        isOnline: false,
+        inMatch: false,
+      }).catch(() => {});
+    };
+
+    sendHeartbeat();
+    const interval = window.setInterval(sendHeartbeat, PRESENCE_HEARTBEAT_MS);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', sendOffline);
+    window.addEventListener('beforeunload', sendOffline);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', sendOffline);
+      window.removeEventListener('beforeunload', sendOffline);
+    };
+  }, [captainId, activeMatch]);
+
   // Listen for live incoming challenges targeting the current captain (paused during active match)
   useEffect(() => {
     if (activeMatch) return;
@@ -880,10 +983,19 @@ export default function App() {
       showToast('Kies eerst een andere kapitein om uit te dagen.');
       return;
     }
+    const targetStatus = presenceStatusMap[target.id] || 'offline';
+    if (targetStatus === 'offline') {
+      showToast(`${target.name} is op dit moment offline.`);
+      return;
+    }
+    if (targetStatus === 'in_match') {
+      showToast(`${target.name} zit op dit moment in een wedstrijd.`);
+      return;
+    }
     setChallengeTarget(target);
     setChallengeError(null);
     setChallengeModalOpen(true);
-  }, [captainId, showToast]);
+  }, [captainId, presenceStatusMap, showToast]);
 
   const handleSendChallenge = useCallback(
     async (opts: {
@@ -893,6 +1005,15 @@ export default function App() {
       difficulty: AiDifficulty;
       opponentId: string;
     }) => {
+      const targetStatus = presenceStatusMap[opts.targetPlayer.id] || 'offline';
+      if (targetStatus !== 'online') {
+        setChallengeError(
+          targetStatus === 'in_match'
+            ? `${opts.targetPlayer.name} zit nu in een wedstrijd.`
+            : `${opts.targetPlayer.name} is nu offline.`
+        );
+        return;
+      }
       matchAudio.unlock();
       setChallengeBusy(true);
       setChallengeError(null);
@@ -975,7 +1096,7 @@ export default function App() {
         setChallengeBusy(false);
       }
     },
-    [captainId, formation, hydratedSquad, starterIds, handleMultiplayerMatchStarted, showToast]
+    [captainId, formation, hydratedSquad, starterIds, presenceStatusMap, handleMultiplayerMatchStarted, showToast]
   );
 
   const handleCancelChallenge = useCallback(
@@ -1221,6 +1342,7 @@ export default function App() {
                   onOpenShop={() => setActiveTab('shop')}
                   onOpenMultiplayer={() => setMultiplayerOpen(true)}
                   incomingChallenges={incomingChallenges}
+                  onlineOthersCount={onlineOthersCount}
                   challengeBusyId={challengeBusyId}
                   onAcceptChallenge={handleAcceptChallenge}
                   onDeclineChallenge={handleDeclineChallenge}
@@ -1293,6 +1415,7 @@ export default function App() {
                   playerStats={playerSeasonStats}
                   challenges={challenges}
                   duelRecords={duelRecords}
+                  presenceStatusMap={presenceStatusMap}
                   challengeBusyId={challengeBusyId}
                   loading={loadingBoard}
                   resetting={resettingBoard}
@@ -1327,6 +1450,11 @@ export default function App() {
           isOpen={challengeModalOpen}
           fromCaptainName={captainName}
           targetPlayer={challengeTarget}
+          targetStatus={
+            challengeTarget
+              ? presenceStatusMap[challengeTarget.id] || 'offline'
+              : 'offline'
+          }
           defaultDifficulty={difficulty}
           defaultOpponentId={selectedOpponentId}
           activeOutgoingChallenge={activeOutgoingChallenge}

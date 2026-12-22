@@ -523,4 +523,16 @@ export interface CaptainDuelRecord {
   played: number;
 }
 
+export type PresenceStatus = 'online' | 'in_match' | 'offline';
+
+export interface CaptainPresenceEntry {
+  playerId: string;
+  playerName: string;
+  teamCode: 'HVV_U12';
+  sessionToken: string;
+  isOnline: boolean;
+  inMatch: boolean;
+  lastSeenAtMs: number;
+}
+
 export type AppTab = 'menu' | 'cards' | 'shop' | 'tournament' | 'leaderboard';
